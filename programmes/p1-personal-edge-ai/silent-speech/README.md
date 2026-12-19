@@ -1,10 +1,47 @@
-# P1.2 murmur · talking to the assistant without being heard
+# P1.2 silent speech · commands nobody can hear
 
-## The idea
+## Goal
+
+Give my assistant commands without anyone around hearing that I said anything, in a quiet room or a loud one, and have them carried out. The sensor sits on my skin, so it also hears only me.
+
+## The ladder
+
+| Stage | What I do | What the sensor picks up | Heard by others | Sensor | When |
+| --- | --- | --- | --- | --- | --- |
+| 1 · Murmur | Speak with almost no breath and no voice | Vibration through the soft tissue behind the ear | Barely | Microphone coupled to the skin | Now |
+| 2 · Silent mouthing | Move lips, tongue and jaw with no air | Muscle activity, no sound at all | No | Surface EMG on jaw, chin and neck | After the stage 1 release |
+| 3 · Reduced articulation | Barely move | Weaker muscle activity | No | Surface EMG | Open research question |
+
+Each stage keeps the same command set and the same evaluation, so the results line up.
+
+## Three properties that come from physics, not software
+
+1. **Works in noise.** Airborne sound loses about 30 dB getting into tissue (the impedance table below), so a skin sensor is largely deaf to the room. This is why throat microphones are used in aircraft, on motorcycles and by the military. Test: play café babble from the MR4 at 60, 70 and 80 dB SPL and compare command accuracy with the room mic array.
+2. **Hears only the wearer.** Another person's voice reaches the sensor through the air and takes the same 30 dB loss. Speaker verification comes from where the sensor is. It still needs on-body detection, so it never acts after being taken off.
+3. **Private both ways.** Paired with bone-conduction output (P1.3), I murmur a command and the reply goes straight into my ear.
+
+## Commands first, dictation later
+
+Choosing one of 128 commands carries log₂ 128 = 7 bits. An open 10-word sentence carries roughly ten times that. On a weak, noisy signal a closed command set is far easier to get right, and the assistant can read the command back in my ear before acting. That is how production voice systems work: they map speech to intents and slots, and AlterEgo (MIT, 2018) also used a limited vocabulary.
+
+- **Command set v0:** about 100 commands with slots ("remind me at {time} to {task}", "message {person} {text}", "next", "stop"), written in `commands.yaml`.
+- **Main metric:** command accuracy (intent and slots both right) and false triggers per hour. Word error rate is reported too.
+- **Safety:** anything that sends, deletes, buys or posts is read back and needs a yes (Programme 1 rules).
+
+## Stage 2 and 3 notes (EMG, not started)
+
+- Surface EMG is tens of microvolts to a few millivolts, with most energy between about 20 and 450 Hz: sample at 1 kHz or more through a biopotential front end (instrumentation amplifier with high common-mode rejection; ADS1299-class boards are common).
+- **Electrical safety:** electrodes on the skin are only ever connected to battery-powered electronics. Never wire them to a mains-powered computer without a USB isolator or a wireless link.
+- Electrodes on the face are visible; under the chin and on the neck are the places to try hiding them. Measure what that costs in accuracy.
+- Work to read first: Gaddy and Klein (2020), digital voicing of silent speech from EMG, with an open dataset; the EMG speech recognition work of Schultz and Wand (KIT); Kapur et al. (2018), AlterEgo. Verify the references before citing them.
+
+---
+
+# Stage 1 · Murmur
 
 Non-audible murmur (NAM) is speech articulated with very little breath and no vocal-fold vibration. Someone a metre away hears almost nothing, but the vibration still travels through the soft tissue of the head and neck. Nakajima and colleagues picked it up in 2003 with a "stethoscopic" microphone held on the skin just below the mastoid bone, behind the ear, and recognised it with a recogniser adapted to that signal.
 
-Speech recognition has changed since then. Large pretrained models such as Whisper are trained on air-conducted speech, and as far as I know almost no body-conducted murmur is in their training data. This project asks whether a sensor costing under £10, plus a small amount of personal data, can make murmur a usable input to a private assistant, and releases the data so others can check.
+Large pretrained speech models such as Whisper are trained on air-conducted speech, and as far as I know almost no body-conducted murmur is in their training data. Stage 1 asks whether a sensor costing under £10, plus a small amount of personal data, makes murmur a usable command input, and releases the data so others can check.
 
 ## Research questions
 
@@ -17,6 +54,7 @@ Write the prediction in the last column **before** running each experiment.
 | RQ3 | Which sensor design gives the lowest error per pound and per milliwatt? | Word error rate by sensor, same prompts | |
 | RQ4 | Does it run on the edge fast enough for conversation? | Real-time factor and latency on jetson1 | |
 | RQ5 | How private is it really? | Sound level and a listener's transcription at 0.5 m and 1 m | |
+| RQ6 | Does it keep working in a loud room, and how does it compare with the room mic array? | Command accuracy with babble at 60, 70 and 80 dB SPL | |
 
 ## Why the coupling material matters (first principles)
 
@@ -54,7 +92,7 @@ These are starting thresholds; adjust them once after the first recordings and l
 
 ## Data protocol
 
-- **Prompts:** CC0 sentences from the Mozilla Common Voice text corpus (check the licence of the exact file used), plus about 200 assistant commands I write myself.
+- **Prompts:** the command set (`commands.yaml`, each command several times with different slot values) plus CC0 sentences from the Mozilla Common Voice text corpus (check the licence of the exact file used).
 - **Session** = one placement of the sensor. Log: sensor ID, placement, band tension, posture, activity, room, time.
 - **Conditions per prompt:** murmur (sensor), whisper (sensor + air mic), normal voice (sensor + air mic). This gives paired recordings for later work on converting murmur to audible speech.
 - **Format:** 16 kHz FLAC plus a JSON sidecar per utterance.
@@ -74,7 +112,7 @@ Compute: tiny and base can train slowly on a Jetson or the Mac; small with LoRA 
 - Dataset card: single speaker, consent, read prompts only, known limits (placement sensitivity, seated only).
 - Model card with the learning curve and failure cases.
 - Preprint (arXiv eess.AS or cs.SD). First-time submitters may need an endorsement; arrange this early.
-- A one-minute demo video: murmuring a request while a second person 1 m away hears nothing.
+- A one-minute demo video: murmuring a request in a noisy room while a second person 1 m away hears nothing, and the task gets done.
 
 ## Related work (from memory; verify every reference before citing)
 

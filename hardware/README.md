@@ -4,6 +4,8 @@
 
 | Item | Role |
 | --- | --- |
+| MacBook Pro M1 Max, 64 GB, 32-core GPU | Large language model, computer use, development, small training runs (MLX) |
+| RTX 4090 desktop (borrowed, when idle) | Training and fine-tuning |
 | Raspberry Pi 5 8 GB + AI HAT+ (Hailo-8) | Coordinator: wake word, audio I/O, camera, screens |
 | 2 × Jetson Orin Nano Super 8 GB (JetPack 6.2, MAXN SUPER) | jetson1: speech-to-text. jetson2: language model, memory, speech synthesis |
 | reSpeaker Flex XVF3800, linear 4-mic | Room capture: beamforming, echo cancellation, direction of arrival |

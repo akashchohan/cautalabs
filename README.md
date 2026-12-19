@@ -17,8 +17,8 @@ CautaLabs is a personal research programme. It is not a company and has no produ
 | Code | Project | What it should produce | Status |
 | --- | --- | --- | --- |
 | P1.1 | [home](programmes/p1-personal-edge-ai/home/) – desk voice assistant | A voice loop with every stage timed, and word error rate measured against distance | Waiting for the mic and speakers |
-| P1.2 | [murmur](programmes/p1-personal-edge-ai/murmur/) – non-audible murmur interface | A skin-contact sensor, an open dataset, a fine-tuned speech model, a preprint | Starting |
-| P1.3 | [wear](programmes/p1-personal-edge-ai/wear/) – behind-the-ear wearable | Hidden audio out and murmur in, linked to the home system | After the P1.2 sensor gate |
+| P1.2 | [silent-speech](programmes/p1-personal-edge-ai/silent-speech/) – commands nobody can hear | A skin-contact sensor, an open dataset, a fine-tuned speech model, a preprint. Murmur first, then muscle signals (EMG) | Starting |
+| P1.3 | [wear](programmes/p1-personal-edge-ai/wear/) – behind-the-ear wearable | Hidden audio out and silent-speech in, linked to the home system | After the P1.2 sensor gate |
 | P1.4 | [ring](programmes/p1-personal-edge-ai/ring/) – control ring | Press to wake, double press to stop, hold to mute | Later |
 
 ## Layout

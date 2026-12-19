@@ -24,6 +24,8 @@ The room endpoint and the backbone every other project plugs into.
 | Output buffer | Pi | 20–50 |
 | **Total, end of speech → first sound** | | **≈ 0.6–1.4 s** |
 
+Replies that need the large model on the Mac (D-009) take longer; the assistant starts with a short spoken holding phrase so the silence never passes about a second.
+
 The typical gap between turns in human conversation is about 200 ms (Stivers et al., PNAS 2009). The end-of-turn step is usually the largest term and the least visible one: a silence timer that is too short cuts people off, and one that is too long feels slow. Predicting the end of a turn from the words and prosody, rather than waiting for silence, is a research question this project can measure.
 
 ## Measurements

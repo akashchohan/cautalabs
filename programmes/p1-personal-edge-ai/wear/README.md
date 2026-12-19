@@ -1,6 +1,6 @@
 # P1.3 wear · behind-the-ear wearable
 
-Goal: hear and talk to the assistant anywhere, with nothing visible from the front and the ear canal left open to the world. Input is the murmur sensor from P1.2; output is described below.
+Goal: hear and talk to the assistant anywhere, with nothing visible from the front and the ear canal left open to the world. Input is the silent-speech sensor from P1.2; output is described below.
 
 ## Output options
 
@@ -26,11 +26,11 @@ Bone-conducted sound reaches both inner ears. Attenuation across the skull is sm
 | Cell volume needed | ≈ 13–21 mL |
 | A behind-the-ear hearing aid, whole device | ≈ 2 mL, running on a few milliwatts |
 
-An all-day Wi-Fi device does not fit behind an ear. So v0 puts the battery and the ESP32-S3 in a neckband at the back of the neck, and only the bone-conduction pad and the murmur sensor sit behind the ear, on thin silicone wire. v1 tries Bluetooth Low Energy to a phone, which needs far less power, to shrink the electronics.
+An all-day Wi-Fi device does not fit behind an ear. So v0 puts the battery and the ESP32-S3 in a neckband at the back of the neck, and only the bone-conduction pad and the silent-speech sensor sit behind the ear, on thin silicone wire. v1 tries Bluetooth Low Energy to a phone, which needs far less power, to shrink the electronics.
 
 ## The echo problem
 
-The output pad and the murmur sensor both sit on the skull, so the sensor hears the output loudly.
+The output pad and the silent-speech sensor both sit on the skull, so the sensor hears the output loudly.
 
 - v0: half duplex. The sensor is muted while the assistant speaks; a tap or the ring interrupts it.
 - v1: echo cancellation using the playback signal as the reference. The path through tissue is short and close to linear at low drive. Measure echo return loss enhancement.
