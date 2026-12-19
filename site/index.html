@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CautaLabs · independent research by Akash Chohan</title>
+<meta name="description" content="Independent research on private, on-device AI that extends what a person can do. By Akash Chohan.">
+<meta property="og:title" content="CautaLabs">
+<meta property="og:description" content="Independent research on private, on-device AI. By Akash Chohan.">
+<meta name="theme-color" content="#f3f1ec">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111'/%3E%3Cpath d='M5 16h4l2-6 3 12 3-9 2 5 2-2h7' fill='none' stroke='%23e8590c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #f3f1ec; --ink: #141414; --body: #3a3a3a; --dim: #7a776f;
+    --line: #d9d5cc; --accent: #e8590c;
+    --sans: ui-sans-serif, -apple-system, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--body); font: 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 0 24px; }
+  header { padding: 40px 0 0; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  .mark { font-weight: 650; letter-spacing: -0.01em; color: var(--ink); font-size: 18px; }
+  .mark span { color: var(--accent); }
+  .byline { font-family: var(--mono); font-size: 12.5px; color: var(--dim); }
+  .hero { padding: 96px 0 56px; border-bottom: 1px solid var(--line); }
+  h1 { color: var(--ink); font-weight: 600; font-size: clamp(32px, 6vw, 52px); line-height: 1.08; letter-spacing: -0.025em; max-width: 17ch; }
+  .wave { display: block; width: 100%; height: 40px; margin-top: 40px; }
+  .wave path { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+  section { padding: 48px 0; border-bottom: 1px solid var(--line); }
+  .label { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-bottom: 20px; }
+  h2 { color: var(--ink); font-size: 22px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; margin-bottom: 10px; }
+  p + p { margin-top: 12px; }
+  ul.projects { list-style: none; margin-top: 24px; }
+  ul.projects li { display: grid; grid-template-columns: 56px 1fr auto; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); align-items: baseline; }
+  .code { font-family: var(--mono); font-size: 13px; color: var(--dim); }
+  .name { color: var(--ink); font-weight: 550; }
+  .desc { display: block; font-size: 15px; color: var(--body); }
+  .status { font-family: var(--mono); font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .status.live { color: var(--accent); }
+  .principles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .principles h3 { color: var(--ink); font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+  .principles p { font-size: 15px; }
+  footer { padding: 40px 0 64px; font-family: var(--mono); font-size: 12.5px; color: var(--dim); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  a { color: var(--ink); text-decoration-color: var(--accent); text-underline-offset: 3px; }
+  a:hover { color: var(--accent); }
+  @media (max-width: 640px) {
+    .hero { padding: 64px 0 40px; }
+    .principles { grid-template-columns: 1fr; }
+    ul.projects li { grid-template-columns: 44px 1fr; }
+    .status { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="mark">Cauta<span>Labs</span></div>
+    <div class="byline">Independent research by Akash Chohan</div>
+  </header>
+
+  <div class="hero">
+    <h1>Private, on-device AI that extends what a person can do.</h1>
+    <svg class="wave" viewBox="0 0 760 40" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 20 H260 L270 14 L280 27 L290 6 L300 34 L310 11 L320 29 L330 16 L340 23 L350 19 L360 21 H760"/>
+    </svg>
+  </div>
+
+  <section>
+    <div class="label">Now · Programme 1 · Personal edge AI</div>
+    <h2>An assistant that runs only on hardware I own.</h2>
+    <p>It listens across the room, answers in a natural voice, remembers, sees, and acts on my screens. A behind-the-ear wearable takes it outside. Every stage is measured and the numbers are published with the code that produced them.</p>
+    <ul class="projects">
+      <li><span class="code">P1.2</span><span><span class="name">murmur</span><span class="desc">Talking to the assistant in a murmur nobody nearby can hear, through a sensor on the skin.</span></span><span class="status live">starting</span></li>
+      <li><span class="code">P1.1</span><span><span class="name">home</span><span class="desc">A desk voice assistant on a Raspberry Pi and two Jetsons, timed stage by stage.</span></span><span class="status">hardware arriving</span></li>
+      <li><span class="code">P1.3</span><span><span class="name">wear</span><span class="desc">Hidden behind-the-ear audio, linked to the home system.</span></span><span class="status">next</span></li>
+      <li><span class="code">P1.4</span><span><span class="name">ring</span><span class="desc">Press to wake, hold to mute.</span></span><span class="status">later</span></li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="label">How the work is done</div>
+    <div class="principles">
+      <div><h3>On my own hardware</h3><p>Nothing leaves the room unless I say yes.</p></div>
+      <div><h3>Numbers with sources</h3><p>Every result links to its script and raw log.</p></div>
+      <div><h3>Failures included</h3><p>Negative results go in the lab notebook too.</p></div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Lab notes from early 2027 · <a href="https://github.com/akashchohan/cautalabs">github.com/akashchohan/cautalabs</a></span>
+    <span>© 2026 Akash Chohan</span>
+  </footer>
+</div>
+</body>
+</html>

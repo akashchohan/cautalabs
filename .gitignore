@@ -1,0 +1,41 @@
+# OS and editors
+.DS_Store
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Node
+node_modules/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Data and weights (decision D-007): datasets go to Hugging Face, weights to HF or release assets
+data/
+datasets/
+recordings/
+runs/
+checkpoints/
+wandb/
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.gguf
+*.onnx
+*.engine
+*.trt
