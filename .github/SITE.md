@@ -5,6 +5,7 @@ The site is plain HTML in `site/`, with no build step. Pushing changes under `si
 ## One-time setup
 
 1. Repository **Settings → Pages → Source: GitHub Actions**.
+   - Alternatively, set a repository secret named `PAGES_TOKEN` to a token with Pages and repository administration write access. The workflow can then enable Pages automatically if it is not already enabled. Without this secret, Pages must be enabled manually first.
 2. **Settings → Pages → Custom domain:** `cautalabs.com`. With Actions deployment this setting is what counts; `site/CNAME` is kept for reference.
 3. DNS at the domain registrar:
    - `A` records for `cautalabs.com` → `185.199.108.153`, `185.199.109.153`, `185.199.110.153`, `185.199.111.153`
