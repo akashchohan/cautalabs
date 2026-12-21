@@ -20,6 +20,7 @@ CautaLabs is a personal research programme. It is not a company and has no produ
 | P1.2 | [silent-speech](programmes/p1-personal-edge-ai/silent-speech/) – commands nobody can hear | A skin-contact sensor, an open dataset, a fine-tuned speech model, a preprint. Murmur first, then muscle signals (EMG) | Starting |
 | P1.3 | [wear](programmes/p1-personal-edge-ai/wear/) – behind-the-ear wearable | Hidden audio out and silent-speech in, linked to the home system | After the P1.2 sensor gate |
 | P1.4 | [ring](programmes/p1-personal-edge-ai/ring/) – control ring | Press to wake, double press to stop, hold to mute | Later |
+| P1.5 | [agent](programmes/p1-personal-edge-ai/agent/) – action layer | Commands carried out on the Mac; local vs cloud vs router measured | Starting (timeboxed) |
 
 ## Layout
 

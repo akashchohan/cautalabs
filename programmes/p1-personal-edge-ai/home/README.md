@@ -28,6 +28,19 @@ Replies that need the large model on the Mac (D-009) take longer; the assistant 
 
 The typical gap between turns in human conversation is about 200 ms (Stivers et al., PNAS 2009). The end-of-turn step is usually the largest term and the least visible one: a silence timer that is too short cuts people off, and one that is too long feels slow. Predicting the end of a turn from the words and prosody, rather than waiting for silence, is a research question this project can measure.
 
+## Mac helper (stage 4)
+
+- **Push to talk:** hold a key (for example right Option) to speak, release to send. Hammerspoon handles the hotkey and an on-screen overlay; a small Swift menu-bar app can replace it later.
+- **Typed commands:** a Spotlight-style box for when speaking is not an option.
+- **Actions:** each one is a macOS Shortcut (add reminder, calendar event, draft message, open project). The agent calls `shortcuts run "<name>"`, and the same Shortcut works by hand. Clicking on screenshots is the last resort (D-009).
+- **The agent's browser** runs under Playwright on the second Mac screen, with its own profile and logins.
+- **Approvals:** anything that sends, deletes, buys or posts shows a Yes/No prompt and is read aloud.
+- **Model server:** an OpenAI-compatible endpoint on the Mac, started at login, reachable only over Tailscale.
+
+**Will the model fit next to daily work?** Weights take about total parameters × bits ÷ 8, plus about 10 %. At 4-bit: 16B ≈ 9 GB, 30B ≈ 17 GB, 70B ≈ 38 GB. Keep the model and its cache under about half of the Mac's 64 GB so the browser and other apps never swap. Speed depends on the parameters active per token, so mixture-of-experts models with a few billion active parameters reply fastest.
+
+**Choosing the model:** run 30 real commands from the silent-speech `commands.yaml` against each candidate. Measure task success, valid tool calls and time to first action, and publish the table. Leaderboards measure someone else's tasks.
+
 ## Measurements
 
 - Time every stage for every turn. Log on the Pi with one clock where possible; where a stage runs on a Jetson, sync clocks with chrony and record the offset.

@@ -51,3 +51,70 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 - **Why:** text generation speed is limited by memory bandwidth (tokens per second ≈ bandwidth ÷ bytes read per token). The Mac has about 4 times the bandwidth and 8 times the memory of a Jetson Orin Nano, so it runs a much stronger model. Computer use has to run on the machine being controlled. The always-on layer must not depend on a laptop that sleeps or leaves the house.
 - **Considered:** adding a GPU to an older office desktop (power supply and case too limited), running everything on the Jetsons (8 GB caps the model size).
 - **Revisit:** if a dedicated always-on machine with 24 GB or more of GPU memory becomes available.
+
+### D-010 · 2026-12-19 · Screens, and how the Mac takes commands
+- **What:**
+  - Pi screen (MSI 1080p): the assistant's face. Listening and thinking state, replies, graphs, reminders.
+  - Second 1080p screen (HP), on the Mac: the agent's workspace. Its own browser (Playwright, with a separate profile and its own logins), its logs, and approval prompts.
+  - 49" monitor: my own work.
+  - On the Mac: a push-to-talk hotkey and a typed command box; actions built as macOS Shortcuts that the agent runs by name; the local model served over Tailscale only.
+- **Why:** the agent's real work happens on the Mac, so that is where it needs to be visible. Playwright drives a browser without moving the system cursor, so the agent and I can work at the same time. A second kiosk screen on the Pi would add rendering load to the machine that has to keep audio real-time.
+- **Revisit:** if the Mac is away from the desk often enough that the room needs a second display.
+
+### D-011 · 2026-12-21 · Build the action layer (P1.5 agent) as a hybrid, starting from a fork
+- **What:** fork an open-source Mac agent (licence checked first), make it mine module by module, and route between cloud and local models.
+- **Why:** in testing, local models felt slow mainly because each agent step re-reads a long prompt (tools, screen state); cloud models read prompts far faster. Simple and private requests can still stay local.
+- **Cost of the choice:** screen, camera or audio sent to a cloud model leaves the house. That is allowed only with a visible indicator and a block list of private apps.
+- **Revisit:** when a local model reaches the cloud model's task success on the 30-command test.
+
+### D-012 · 2026-12-21 · Build P1.5 agent from scratch instead of forking (replaces the starting point in D-011)
+- **What:** own architecture and code, built in layers L0–L6 (agent README). Existing agents are reference only.
+- **Why:** each layer teaches one concept and leaves a measured, tagged result in git, so the history itself shows the work. A fork would hide what is mine.
+- **Cost:** about 100–135 hours. The voice loop of P1.1 is shared with L2, so the overlap is counted once.
+- **Revisit:** if L1 is not working by 2027-01-10.
+
+### D-013 · 2026-12-21 · The agent becomes its own public repository once L1 works
+- **What:** `cauta-agent` (working name) moves out of this repo into its own Apache-2.0 repository with issues, releases and contribution guides. This repo keeps the research notes and evaluation results. Design: `programmes/p1-personal-edge-ai/agent/DESIGN.md`.
+- **Why:** this is the case D-002 named for splitting: a tool other people install and contribute to needs its own issues and releases.
+- **Logins:** backends use the user's own API keys or local models. The app never reuses another app's login tokens.
+
+### D-014 · 2026-12-21 · Two kinds of backend: model backends and agent backends
+- **What:** with API keys and local models, our own agent loop runs. With personal subscriptions (Claude Code, Antigravity), the vendor's agent runs and our app is a thin client: an Agent Client Protocol (ACP) client plus an MCP server that exposes our Mac tools.
+- **Why:** subscription terms, as reported, allow driving the official CLI only while the vendor's agent keeps its own prompt, tools and history. Speaking ACP also makes any compatible agent pluggable.
+- **To verify:** the exact terms for Claude Code and Antigravity (web search was off when this was decided).
+- **Research angle:** compare our own loop with the vendor agents on the same 30 commands.
+- **Update (same day):** Claude Code does not speak ACP natively; it gets its own stream-json adapter behind the same `AgentBackend` interface.
+- **Verified 2026-12-21 (web):** Anthropic's Claude Code legal page allows an end user to sign in to the unmodified Claude Code binary with their own subscription, forbids apps from collecting or relaying Claude credentials, and says products using the Agent SDK should use API keys. Antigravity's 30 November 2026 terms (as quoted by a secondary source) allow third-party interfaces over ACP and MCP servers, and forbid using the harness as a raw model for another agent loop. Personal logins are for interactive use; background jobs use API keys or local models.
+- **Prior art found:** Linger (SimplexAI Labs), AgentS (one interface over Claude Code, Antigravity and local models), Agent! (native Swift Mac agent). The agent itself is therefore not novel; its value here is learning, measurement and the silent-speech input.
+
+### D-015 · 2026-12-21 · The agent is called Cauta; it never drives Claude's or Google's chat apps by clicking
+- **Name:** Cauta (wake word "Hey Cauta"), shared with the research programme.
+- **Rule:** computer use covers ordinary Mac apps only. File and project updates go through Claude Code and GitHub, never by automating the claude.ai site, the Claude desktop chat or the Antigravity app.
+- **Why:** automating consumer chat apps breaks their terms; Claude Code is the sanctioned route and is more reliable than clicking.
+
+### D-016 · 2026-12-21 · The Pi owns the room hardware; other machines reach it over the network
+- **Camera:** the webcam plugs into the Pi. One streaming service on the Pi opens the camera once and serves it to everything else (the vision pipeline on the Pi, the Mac, a video call on the Mac through a virtual camera). Prefer the camera's own compressed output (MJPEG or H.264) passed through, because the Pi 5 has no hardware H.264 encoder.
+- **Speakers:** the MR4 is fed by the Pi's USB DAC, so the Pi's echo canceller knows everything the room hears. The Mac sends sound to the Pi over the network when needed.
+- **Code:** each machine has its own git clone; changes move by commit, push and pull. No shared network drive for code: two agents editing the same files over a network share, macOS/Linux file differences and per-machine Python environments make that fragile. Large data (recordings, datasets) can sync with rsync or Syncthing.
+- **Claude Code:** the main session runs on the Mac and reaches the Pi over SSH via Tailscale. A session on the Pi itself is only for Pi-specific debugging, never at the same time on the same files.
+
+### D-017 · 2026-12-21 · Start with mic and speakers on the Mac; move them to the Pi together later (changes D-016)
+- **What:** for agent layers L0–L2 the mic array and the MR4 (through the USB DAC) plug into the Mac, where the agent core runs. Once the voice loop works, both move to the Pi together. The camera can stay on the Pi.
+- **Why:** fewer moving parts while the core is being written. The Pi's advantage is being always on when the laptop sleeps or leaves, which only matters once there is something worth keeping on.
+- **Rule:** mic and speakers always sit on the same machine, because echo cancellation needs the played signal and the recorded signal on one clock.
+- **Working folder:** one copy, on the Mac, with one Claude Code session at a time. Other machines reach it by SSH into the Mac or Claude Code Remote Control. The Pi runs a deployed git clone, never code from a network share.
+- **Revisit:** when L2 is tagged.
+
+### D-018 · 2026-12-21 · Cauta's core lives on the Raspberry Pi; every other machine is a "node" (replaces D-017, changes the Mac-first design)
+- **What:**
+  - **Pi 5 = the core:** conversation, memory, router, approvals, usage meter, web interface. It also owns the room mic array, camera and speakers.
+  - **Mac = a "hands" node:** a small helper that connects out to the Pi and runs Shortcuts, AppleScript and Playwright. A large local model on the Mac is optional.
+  - **Jetsons = compute nodes:** speech-to-text and speech synthesis.
+  - **Pendant, phone, screens = endpoints** of the same conversation.
+- **Why:** the laptop travels, the wearable needs the same conversation whether or not the laptop is there, and a Pi-first agent is something other people can install. Claude Code officially supports Linux on ARM64 with 4 GB+ RAM, so the Pi can run it directly; D-017 was made without checking this.
+- **Interface:** a web page served by the Pi, opened from any device. It replaces the SwiftUI app as the first interface; the Mac part shrinks to the helper.
+- **Network:** the web interface and node connections listen on Tailscale only and require a token.
+- **Working copies:** agent code is edited in the Pi's clone (Claude Code over SSH from the desktop app, or directly on the Pi). Everything else is edited on the Mac. Git moves changes between them.
+- **Speakers:** the Pi's DAC and the Mac's headphone output use different MR4 inputs; the manual says inputs can be used in parallel.
+- **Cost of the choice:** actions on the Mac fail when the Mac is asleep or away, and the core must say so plainly. The Pi must be backed up.
+- **Revisit:** if measured load on the Pi makes audio drop out.

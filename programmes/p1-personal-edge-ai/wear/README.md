@@ -12,6 +12,8 @@ Goal: hear and talk to the assistant anywhere, with nothing visible from the fro
 
 **v0: bone conduction.** It keeps the canal open and the transducer is on hand.
 
+**v0 build (first day):** the original ESP32 DevKit as a Bluetooth audio receiver (A2DP sink) → I2S → MAX98357A → bone-conduction transducer. A phone pairs with it like headphones, so any app's voice (including Claude's voice mode) plays through the pad. Use the original ESP32, not the ESP32-S3: the S3 has Bluetooth Low Energy only and cannot receive classic Bluetooth audio. Start at the lowest amplifier gain. Input stays on the phone's microphone until the silent-speech sensor exists.
+
 ## Experiment: same side or opposite side
 
 Bone-conducted sound reaches both inner ears. Attenuation across the skull is small at speech frequencies (audiology texts give roughly 0–10 dB, more at high frequencies). Measure word recognition on a fixed word list at a fixed level with the pad on the same side as the listening ear and on the opposite side. If the opposite side works, the listening ear stays completely free.
