@@ -55,6 +55,10 @@ A personal agent whose **core runs on a Raspberry Pi 5** and is always on. Comma
 - **Clicking and dragging (computer use):** allowed for ordinary Mac apps as the last resort, after Shortcuts, AppleScript and Playwright. **Never** automate the claude.ai website, the Claude desktop chat, or the Antigravity app by clicking and typing: that is automated use of consumer apps. To change project files, Cauta asks Claude Code, which edits the folders and pushes to GitHub; claude.ai Projects read the same files from GitHub.
 - **Pendant endpoint (today's hardware):** Waveshare ESP32-S3-Touch-AMOLED-1.75: dual microphones (ES7210), speaker output (ES8311, MX1.25 header), IMU, battery, round touch display. Firmware streams 16 kHz mic audio to the Pi over Wi-Fi, plays replies, and shows Cauta's state and the current command on the display. It is an audio endpoint in the sense of D-006. The speaker header can later drive the bone-conduction transducer (check its power rating first).
 
+- **Delegation:** use Claude Code's own subagents (`model: haiku` for searches, logs and small edits; Sonnet as the main session; Opus for hard planning). Do not build a second system for this.
+- **Gemini:** Antigravity's Google AI Pro quota includes Gemini Helium and refreshes every 5 hours with weekly limits, so meter it like the others. Use it for tasks started by the user. Live voice and video goes through the Gemini API, which is billed separately (check before L6).
+- **Echo and recording:** follow D-019.
+
 ## Next step
 
 L0, on the Pi: a systemd service with a web page (text box and live log). A typed command is stored with timestamps, then either runs one harmless command on the Pi or is sent to the Mac helper, which runs one macOS Shortcut. Show the time of every hop. Tag `L0`, write `docs/L0.md`.

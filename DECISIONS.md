@@ -118,3 +118,11 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 - **Speakers:** the Pi's DAC and the Mac's headphone output use different MR4 inputs; the manual says inputs can be used in parallel.
 - **Cost of the choice:** actions on the Mac fail when the Mac is asleep or away, and the core must say so plainly. The Pi must be backed up.
 - **Revisit:** if measured load on the Pi makes audio drop out.
+
+### D-019 · 2026-12-21 · Echo reference and recording rules
+- **Echo:** the canceller can only remove sound it has a copy of. For Cauta to ignore the Mac's sound, that sound must reach the MR4 through the Pi, not through a separate cable (corrects the speaker note in D-018). A direct cable stays as the simple option until L2.
+- **On a call:** the Mac helper tells the core that the Mac's microphone is in use. Cauta then answers only to the wake word in the owner's voice, and replies on screen instead of aloud.
+- **Speech without the wake word** is dropped from a short in-memory buffer, never stored.
+- **Recording for training:** deliberate sessions of prompted speech only, own voice, started and stopped by hand with a visible light. No all-day recording: it captures other people without consent, and unlabelled room audio does not teach a murmur model.
+- **Backup:** encrypt recordings before they go to any cloud drive.
+- **Revisit:** all-day capture only if on-device voice detection plus speaker verification can discard everyone else before anything is saved, and that has been measured.
