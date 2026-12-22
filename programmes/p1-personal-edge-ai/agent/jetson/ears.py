@@ -353,7 +353,7 @@ class Listener:
             if self._speech() > SURE_SECONDS:
                 self._learn_microphone(voice)
             if facts["alike"] < (SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME):
-                logging.info("Someone else spoke, alike %.2f", facts["alike"])
+                logging.info("Someone else spoke, alike %.2f, loudness %.4f", facts["alike"], np.sqrt(np.mean(sound**2)))
                 self._drop_reading()
                 return [{"other": True, "alike": facts["alike"]}]
         if self.models.reader and not self.learning:
@@ -366,7 +366,8 @@ class Listener:
             except Exception:
                 logging.exception("The careful reader failed, so the quick text is used")
             self.reading = None
-        logging.info("Finished a sentence in %.0f ms, alike %s", (time.perf_counter() - start) * 1000, facts.get("alike"))
+        took, loud = (time.perf_counter() - start) * 1000, np.sqrt(np.mean(sound**2))
+        logging.info("Finished a sentence in %.0f ms, alike %s, loudness %.4f", took, facts.get("alike"), loud)
         return [{"final": text, **facts}]
 
 
@@ -389,7 +390,7 @@ def serve(models: Models) -> None:
                     listeners[number] = Listener(models)
                 if "owner" in message:  # the Pi keeps the owner's voice and sends it for each microphone
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
-                    listeners[number].near = None
+                    listeners[number].near = np.array(message["near"]) if message.get("near") else None
                 if "names" in message:
                     listeners[number].names = message["names"]
                 if "speaking" in message:

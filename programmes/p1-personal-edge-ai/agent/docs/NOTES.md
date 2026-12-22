@@ -82,6 +82,7 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 - **Gemini's login:** outside SSH, `agy` looks for a desktop keyring. `clean_environment()` sets an undocumented switch, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`. Check it when `agy` updates.
 - **Gemini's files:** it saves camera photos as files, so it may read only its own `brain` folder. Private folders are denied by name. Google documents that anything unlisted is refused without a person to ask; that part has not been tested.
 - **Camera:** it turns and follows only while it is switched on. The camera's own "pan" counts the opposite way to the picture. While following, a manual move must switch following off first.
+- **Webcam microphone, how far it hears** (`Gimbal.hear`): same channel, device `05`: `00 03` sets and `00 04` reads 1 noise cancelling, 2 live, 3 original. Bytes from pixycamos and emeet-pixyd (both MIT), checked on this camera. Set each time the microphone opens. Its level (ALSA) is already at the top. The ears' log shows `alike` and `loudness` for each sentence.
 - **Camera motors** (`core/gimbal.py`): the standard zoom and tilt commands jerk, so it uses the camera's own channel (`/dev/hidraw*`), found by reading its replies. A command gets lost now and then, so `Camera._arrive` looks and sends it again. Never send its firmware or reset messages.
 - **Pages that fill late:** the BBC page read as empty until `_settle` in `mac/browser.py` waited for the page to stand still.
 - **Pi desktop:** after a user switch, the top bar or wallpaper was missing. The likely cause is the Pi's own starter script giving up when the login screen's session ends.
@@ -144,7 +145,8 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) wri
 | Voice check, 24 people, 2 s of speech | misses the owner 1%, lets a stranger in 1.7% |
 | Stopping an answer | 0.01 s |
 | Summarising a short conversation | 0.5 s |
-| Camera: photo 2560x1440 / closer look | 1.1 s / 2.1 s |
+| Camera: photo 2560x1440 / closer look (before 4K for everything) | 1.1 s / 2.1 s |
+| Camera on the Pi's USB: 4K / 2560x1440, 30 a second | 18 / 10 MB a second |
 | Camera: photo when it was off | 0.6 s |
 | Camera: 30 random turns | none missed, middle 1.1 s |
 | Joystick: starts / stands still after letting go | about 0.4 s / 0.3 to 0.7 s |

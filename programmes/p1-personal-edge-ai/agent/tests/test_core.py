@@ -316,6 +316,9 @@ class CoreTest(AioHTTPTestCase):
                 moves.append(f"tracking {on}")
                 return on
 
+            def hear(self, mode):
+                moves.append(f"hears {mode}")
+
             def close(self):
                 pass
 
@@ -412,7 +415,7 @@ class CoreTest(AioHTTPTestCase):
                 closer = await call("look", part="top left")
                 self.assertEqual(await self.client.app[CAMERA].next_frame(), b"JPEG")
             self.assertEqual(closer["content"][0]["data"], "UEFSVA==")
-            self.assertEqual(self.sizes[-2:], ["3840x2160", "2560x1440"])
+            self.assertEqual(set(self.sizes), {"3840x2160"})
             self.assertTrue((await call("look", part="behind"))["isError"])
             await call("move_camera", right=-90, relative=False)
             self.assertEqual(moves[-1], {"right": -90})
@@ -780,9 +783,43 @@ class CoreTest(AioHTTPTestCase):
         told = (await self.send("what were you told"))["result"]["text"]
         self.assertIn("The end of the previous conversation:\n\nAbout Mina.\nUser: Mina again", told)
 
+    async def test_how_far_the_webcam_hears_and_whom(self):
+        """Its microphone hears the whole room unless the owner chose otherwise, and has its own print of their voice."""
+        await self.log_in()
+        room, recordings, sent = self.client.app[ROOM], self.client.app[RECORDINGS], []
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        room.command = (sys.executable, "-c", "import sys, time\nwhile True: sys.stdout.buffer.write(bytes(3200)); sys.stdout.flush(); time.sleep(.01)")
+
+        def hear(message):
+            sent.append(message)
+            learning = [m["learning"] for m in sent if "learning" in m][-1:] == [True]
+            return [{"final": "hello", "voice": [3.0, 4.0]}] if learning and "audio" in message else []
+
+        with self.fake_camera() as moves:
+            async with self.helper(EARS, hear):
+                recordings.learn([[1.0, 0.0]])
+                line = await self.client.ws_connect("/listen?mic=pi", headers=ours)
+                self.assertGreaterEqual((await line.receive_json())["loud"], 0)
+                self.assertEqual(moves, ["hears room"])
+                self.assertEqual((sent[0]["owner"], sent[0]["near"]), ([1.0, 0.0], None))
+                await line.send_str("learn")
+                while "enough" not in (news := await line.receive_json()) or not news["enough"]:
+                    pass
+                await asyncio.sleep(0.05)
+                [taught] = [m for m in sent if m.get("learning") is False]
+                self.assertEqual((taught["owner"], taught["near"]), ([1.0, 0.0], [0.6, 0.8]))  # the first print stays
+                await line.close()
+            self.assertEqual((await self.client.put("/choice/reach/near")).status, 200)
+            self.assertEqual(moves[-1], "hears near")
+            self.assertEqual((await self.client.put("/choice/reach/far")).status, 400)
+        status = await (await self.client.get("/status")).json()
+        self.assertEqual((status["reach"], status["knows_webcam_voice"]), ("near", True))
+        recordings.forget()
+        self.assertIsNone(recordings.owner(room=True))
+
     async def test_the_webcam_is_lent_only_while_an_app_wants_it(self):
         await self.log_in()
-        room, asked, sound, wants = self.client.app[ROOM], [], [], [True, True, False]
+        room, asked, sound, wants = self.client.app[ROOM], [], [], [True] * 8 + [False]
         room.command = (sys.executable, "-c", "import sys, time\nwhile True: sys.stdout.buffer.write(bytes(3200)); sys.stdout.flush(); time.sleep(.01)")
 
         def mac(job):
@@ -800,7 +837,7 @@ class CoreTest(AioHTTPTestCase):
             await asyncio.sleep(0.15)
             self.assertEqual(asked, [])  # off, until the owner wants it
             self.assertEqual((await self.client.put("/choice/lend/yes")).status, 200)
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(1.2)
             self.assertTrue(sound)
             before = len(sound)
             await asyncio.sleep(0.15)

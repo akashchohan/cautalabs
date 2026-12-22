@@ -1356,6 +1356,11 @@ byId("learn-voice").addEventListener("click", async () => {
     if (confirm("Forget my voice? Cauta will then listen to everyone again.")) await ask("/voice-print", { method: "DELETE" });
     return showStatus();
   }
+  teach();
+});
+byId("learn-webcam").addEventListener("click", teach);
+byId("reach").addEventListener("change", event => ask(`/choice/reach/${event.target.value}`, { method: "PUT" }).then(showStatus));
+async function teach() { // through the microphone that is chosen now
   byId("sound-menu").hidePopover();
   hush();
   stopListening();
@@ -1363,7 +1368,7 @@ byId("learn-voice").addEventListener("click", async () => {
   byId("learn").showModal();
   await startListening();
   if (!listening) byId("learn-line").textContent = byId("state").textContent;
-});
+}
 function learned({ learned, enough }) {
   document.querySelectorAll("#learn-dots li").forEach((dot, i) => dot.classList.toggle("done", i < learned));
   byId("learn-line").textContent = enough ? "Thank you. I know your voice now." : TO_READ[learned];
@@ -1372,13 +1377,17 @@ function learned({ learned, enough }) {
 byId("learn").addEventListener("close", () => listening?.line.readyState === WebSocket.OPEN && listening.line.send("done"));
 byId("keep-voice").addEventListener("change", event => ask(`/choice/keep_voice/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
 let knowsVoice = false;
-function showVoice({ knows_voice: known, keep_voice: keep, lend, recordings }) {
+function showVoice({ knows_voice: known, knows_webcam_voice: knownThere, reach, keep_voice: keep, lend, recordings }) {
   knowsVoice = known;
   byId("learn-voice").textContent = known ? "Forget my voice" : "Teach it my voice";
   byId("learn-voice").dataset.known = known ? "yes" : "";
   byId("learn-note").textContent = known ? "Only your voice is answered." : "Five sentences, about a minute. Until then it listens to everyone.";
   byId("keep-voice").checked = keep === "yes";
   byId("lend").checked = lend === "yes";
+  byId("reach").value = reach;
+  byId("reach-row").hidden = localStorage.getItem("microphone") !== WEBCAM;
+  byId("learn-webcam").hidden = !known;
+  byId("learn-webcam").textContent = knownThere ? "Teach it again through the webcam" : "Teach it my voice through the webcam";
   byId("keep-note").textContent = `${recordings.sentences} ${recordings.sentences === 1 ? "sentence" : "sentences"} (${recordings.minutes} minutes) kept on your Pi. Only what you say to Cauta.`;
 }
 

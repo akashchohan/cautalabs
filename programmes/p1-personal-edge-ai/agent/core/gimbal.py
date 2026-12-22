@@ -1,8 +1,8 @@
-"""The EMEET Pixy's own motor channel: turn at a chosen speed, ask where it points, follow a person.
+"""The EMEET Pixy's own channel: turn at a chosen speed, ask where it points, follow a person, and how far it hears.
 
 EMEET documents this only through its app. The messages were worked out by open-source projects (emeet-pixyd,
 pixycamos and pixy-control, MIT; Aperio's notes, Apache 2.0) and checked on this camera. Only position, speed,
-following and reading are used: other messages can change its firmware. It works only while the camera is on,
+following, the microphone's mode and reading are used: other messages can change its firmware. It works only while the camera is on,
 and Cauta may use it once pi-camera.rules is installed.
 """
 
@@ -16,6 +16,8 @@ CAMERA_ID = "0000328F:000000C0"
 MOTORS = {"right": (1, -1), "up": (2, 1)}  # the motor's number, and which way it counts
 TURN_TO, WHERE, SPEED = (0x63, 1, 0), (0x63, 1, 1), (0x63, 1, 2)
 SET_MODE, ASK_MODE = "09 01 01 00 00 01 00 01", "09 01 01 01"  # SET_MODE is followed by 0: normal, 1: following
+SET_HEARING, ASK_HEARING = "09 05 00 03 00 01 00 01", "09 05 00 04"
+HEARING = {"near": 1, "live": 2, "room": 3}  # noise cancelling, live, and the plain sound of the whole room
 SLOWEST = 1.0  # degrees a second
 
 
@@ -52,6 +54,21 @@ class Gimbal:
             time.sleep(0.2)
             answer = self._answer_to(bytes.fromhex(ASK_MODE), lambda m: m[1] & 0x1F == 1 and m[2:4] == b"\x01\x01")
             return answer[8] == 1
+
+    def hear(self, mode: str) -> None:
+        """How far the microphone hears. The camera remembers it; this works while its picture is off, too."""
+        ask = bytes.fromhex(ASK_HEARING)
+        with self.lock:
+            for _ in range(3):
+                self._write(bytes.fromhex(f"{SET_HEARING} {HEARING[mode]:02x}"))
+                time.sleep(0.2)
+                try:
+                    answer = self._answer_to(ask, lambda m: m[1] & 0x1F == 5 and m[2:4] == ask[2:4], 0.5)
+                except GimbalError:
+                    continue
+                if answer[8] == HEARING[mode]:
+                    return
+        raise GimbalError("The webcam's microphone did not change its mode")
 
     def close(self) -> None:
         with self.lock:

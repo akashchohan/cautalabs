@@ -22,7 +22,8 @@ class WebcamTest(unittest.TestCase):
             self.open = []
 
         # OBS itself switches its camera on as well
-        fakes = {"obs": lambda: list(self.open), "camera_used": lambda: self.app or bool(self.open), "cable_used": lambda: False}
+        self.ours = False
+        fakes = {"started_here": lambda one: self.ours, "obs": lambda: list(self.open), "camera_used": lambda: self.app or bool(self.open), "cable_used": lambda: False}
         for name, fake in fakes.items():
             patch.object(webcam, name, fake).start()
         patch.object(webcam.calls, "call", lambda: self.call).start()
@@ -53,6 +54,13 @@ class WebcamTest(unittest.TestCase):
         for now in (0, 1000, 9000):
             self.picture.look(now)
         self.assertEqual(self.stopped, [])
+
+    def test_it_knows_its_own_obs_again_after_a_restart(self):
+        self.open, self.ours = [77], True
+        self.picture.look(1000)
+        self.assertEqual(self.stopped, [])
+        self.picture.look(1000 + webcam.QUIET + 1)
+        self.assertEqual(self.stopped, [77])
 
     def test_a_camera_without_a_call_is_looked_at_rarely(self):
         self.app = True

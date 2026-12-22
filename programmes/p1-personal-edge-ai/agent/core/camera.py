@@ -11,13 +11,14 @@ from contextlib import asynccontextmanager
 from core.gimbal import Gimbal, GimbalError
 
 DEVICE = "/dev/video0"
-VIEW, DETAIL = "2560x1440", "3840x2160"  # the camera is 4K; the full size is used only to look closer
+SIZE = "3840x2160"  # everything the camera has, which it gives 30 times a second
 # Which quarter of the full picture to cut out: how far from the left and from the top.
 PARTS = {
     f"{high} {wide}".strip() or "middle": (x, y)
     for high, y in (("top", 0), ("", 0.25), ("bottom", 0.5))
     for wide, x in (("left", 0), ("", 0.25), ("right", 0.5))
 }
+CLEAN_AFTER = 6  # in 4K the first four arrive damaged
 WARM_UP_FRAMES = 10  # the first frames are dark while it adjusts to the light
 STAY_ON_SECONDS = 4
 # Directions are as seen in the picture: "right" brings what is at the right edge to the middle.
@@ -56,7 +57,6 @@ class Camera:
         self.frame = b""
         self.count = 0  # frames ever seen
         self.began = 0  # what the count was when it was last switched on
-        self.size = VIEW
         self.problem = ""
         self.users = 0
         self.process: asyncio.subprocess.Process | None = None
@@ -103,26 +103,13 @@ class Camera:
         """One quarter of the picture in the camera's full 4K, for small print and far away things."""
         x, y = PARTS[part]
         async with self.on():
-            try:
-                await self._change_size(DETAIL)
-                photo = await self.next_frame(WARM_UP_FRAMES)
-            finally:
-                await self._change_size(VIEW)
+            photo = await self.next_frame(WARM_UP_FRAMES)
         cut = f"crop=iw/2:ih/2:iw*{x}:ih*{y}"
         process = await _start("ffmpeg", "-loglevel", "error", "-f", "mjpeg", "-i", "-", "-vf", cut, "-q:v", "2", "-f", "mjpeg", "-", send=True)
         picture, words = await process.communicate(photo)
         if process.returncode or not picture:
             raise CameraError("The picture could not be cut out")
         return picture
-
-    async def _change_size(self, size: str) -> None:
-        """Start the camera again in another size. A live view that is open just carries on."""
-        async with self.starting:
-            old, self.process, self.size = self.process, None, size
-            if old and old.returncode is None:
-                old.terminate()
-                await old.wait()
-            await self._switch_on()
 
     async def move(self, direction: str, wait: bool = True) -> None:
         """One step in a direction, back to the middle, or tracking on and off."""
@@ -309,7 +296,7 @@ class Camera:
         self.began, self.problem = self.count, ""
         self.process = await _start(
             "ffmpeg", "-loglevel", "error", "-f", "v4l2", "-input_format", "mjpeg",
-            "-video_size", self.size, "-framerate", "30", "-i", DEVICE,
+            "-video_size", SIZE, "-framerate", "30", "-i", DEVICE,
             "-c", "copy", "-f", "mpjpeg", "-",
         )  # fmt: skip
         self.reader = asyncio.create_task(self._read(self.process))
@@ -339,8 +326,6 @@ class Camera:
         except asyncio.IncompleteReadError:
             words = (await process.stderr.read()).decode(errors="replace")
             await process.wait()
-            if process is not self.process:
-                return  # it was only changing its size
             self.problem = _explain(words)
             async with self.news:
                 self.news.notify_all()

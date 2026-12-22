@@ -2,7 +2,7 @@
 
 import asyncio
 from array import array
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 # 16,000 samples a second is what the hearing programs want. A piece is a tenth of a second.
 COMMAND = ("ffmpeg", "-nostdin", "-loglevel", "error", "-f", "alsa", "-channels", "1", "-sample_rate", "48000",
@@ -24,6 +24,7 @@ def loudness(piece: bytes) -> float:
 class RoomMicrophone:
     def __init__(self, command: tuple[str, ...] = COMMAND):
         self.command = command
+        self.prepare: Callable[[], Awaitable[None]] | None = None  # done each time before it opens
         self.listeners: set[asyncio.Queue] = set()
         self.reader: asyncio.Task | None = None
 
@@ -46,6 +47,8 @@ class RoomMicrophone:
     async def _read(self) -> None:
         process = None
         try:
+            if self.prepare:
+                await self.prepare()
             process = await asyncio.create_subprocess_exec(
                 *self.command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
             )

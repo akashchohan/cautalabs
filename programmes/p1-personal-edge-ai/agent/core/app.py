@@ -20,8 +20,9 @@ from core.actions import run_on_pi
 from core.backends import MANNER, BackendError
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
-from core.camera import DIRECTIONS, Camera, CameraError
+from core.camera import CLEAN_AFTER, DIRECTIONS, Camera, CameraError
 from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
+from core.gimbal import HEARING, GimbalError
 from core.keeper import Keeper
 from core.link import Link, LinkError
 from core.memory import Memory, MemoryProblem, names_in
@@ -518,6 +519,8 @@ async def show_status(request: web.Request) -> web.Response:
             "voice": request.app[VOICE].connected,
             "ears": "Mac" if request.app[MAC_EARS].connected else "Jetson" if request.app[EARS].connected else "",
             "knows_voice": request.app[RECORDINGS].owner() is not None,
+            "knows_webcam_voice": request.app[RECORDINGS].owner(room=True) is not None,
+            "reach": store.setting("reach", "room"),
             "keep_voice": store.setting("keep_voice", "yes"),
             "lend": store.setting("lend", "no"),
             "recordings": request.app[RECORDINGS].count(),
@@ -531,10 +534,15 @@ async def save_choice(request: web.Request) -> web.Response:
     name, value = request.match_info["name"], request.match_info["value"]
     model = request.app[STORE].setting("model", "auto")
     efforts = OFFERED.get(model, EFFORTS)
-    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no"), "lend": ("yes", "no")}.get(name, ()):
+    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no"), "lend": ("yes", "no"), "reach": tuple(HEARING)}.get(name, ()):
         raise web.HTTPBadRequest(text="Unknown choice")
     # Each model remembers its own effort.
     request.app[STORE].save_setting(f"effort_{model}" if name == "effort" else name, value)
+    if name == "reach":
+        try:
+            await asyncio.to_thread(request.app[CAMERA].gimbal.hear, value)
+        except GimbalError as error:
+            raise web.HTTPServiceUnavailable(text=str(error))
     if name == "lend":  # at once, not after the running question to the Mac
         if old := request.app[LENDING].get("task"):
             old.cancel()
@@ -594,7 +602,7 @@ async def live_view(request: web.Request) -> web.StreamResponse:
     )
     try:
         async with camera.on():
-            frame = await camera.next_frame()
+            frame = await camera.next_frame(CLEAN_AFTER)
             await reply.prepare(request)
             while True:
                 heading = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n"
@@ -608,6 +616,14 @@ async def live_view(request: web.Request) -> web.StreamResponse:
     except ConnectionError:
         pass  # the page was closed
     return reply
+
+
+async def set_reach(app: web.Application) -> None:
+    """How far the webcam's microphone hears. The camera forgets it, or its own app changes it, so say it each time."""
+    try:
+        await asyncio.to_thread(app[CAMERA].gimbal.hear, app[STORE].setting("reach", "room"))
+    except GimbalError as error:
+        logging.info("%s", error)
 
 
 async def lend_webcam(app: web.Application) -> None:
@@ -732,9 +748,14 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
 async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
     recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
+    webcam = request.query.get("mic") == "pi"
+
+    def owner() -> dict:
+        return {"owner": recordings.owner(), "near": recordings.owner(room=True) if webcam else None}
+
     try:
         number, words = ears.open()
-        ears.send(number, {"owner": recordings.owner(), "names": expected_words(request.app)})
+        ears.send(number, {**owner(), "names": expected_words(request.app)})
     except LinkError as error:
         await line.send_json({"error": str(error)})
         await line.close()
@@ -747,8 +768,8 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 voices.append(message.pop("voice"))
                 message = {"learned": len(voices), "enough": len(voices) >= ENOUGH}
                 if message["enough"]:
-                    recordings.learn(voices)
-                    ears.send(number, {"learning": False, "owner": recordings.owner()})
+                    recordings.learn(voices, room=webcam)
+                    ears.send(number, {"learning": False, **owner()})
                     voices.clear()
             elif message.get("partial") and request.app[MAC].connected and lines[line] != "waits":
                 look_at_mac(request.app)
@@ -791,7 +812,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
             pass
 
     passing = [asyncio.create_task(pass_on()), asyncio.create_task(watch_calls())]
-    if request.query.get("mic") == "pi":
+    if webcam:
         passing.append(asyncio.create_task(from_the_room()))
     try:
         async for message in line:
@@ -1087,6 +1108,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[MAC_VIEW] = {}
     app[LENDING] = {}
     app[ROOM] = RoomMicrophone()
+    app[ROOM].prepare = lambda: set_reach(app)
     app[MAC] = Link(home / "mac.sock", "Your Mac")
     app[MAC].always = {"profile": app[STORE].setting("chrome")}
     app[MEMORY] = Memory(home / "memory", app[STORE])

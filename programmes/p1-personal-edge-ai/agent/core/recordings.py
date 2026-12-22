@@ -19,21 +19,28 @@ class Recordings:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.list = folder / "words.jsonl"
         self.print = folder / "voice-print.json"
+        self.print_room = folder / "voice-print-room.json"  # the same voice through the webcam, which changes it
 
     # ---- Recognising the owner ----
 
-    def owner(self) -> list[float] | None:
-        return json.loads(self.print.read_text())["voice"] if self.print.exists() else None
+    def owner(self, room: bool = False) -> list[float] | None:
+        file = self.print_room if room else self.print
+        return json.loads(file.read_text())["voice"] if file.exists() else None
 
-    def learn(self, voices: list[list[float]]) -> None:
+    def learn(self, voices: list[list[float]], room: bool = False) -> None:
         """The middle of several sentences describes a voice better than one."""
         total = [sum(numbers) for numbers in zip(*voices, strict=True)]
         size = sum(number * number for number in total) ** 0.5
-        self.print.write_text(json.dumps({"voice": [round(n / size, 6) for n in total], "sentences": len(voices)}))
-        self.print.chmod(0o600)
+        files = [self.print_room] if room else [self.print]
+        if room and self.owner() is None:  # without a first print, this one also serves the other microphones
+            files.append(self.print)
+        for file in files:
+            file.write_text(json.dumps({"voice": [round(n / size, 6) for n in total], "sentences": len(voices)}))
+            file.chmod(0o600)
 
     def forget(self) -> None:
         self.print.unlink(missing_ok=True)
+        self.print_room.unlink(missing_ok=True)
 
     # ---- What was said ----
 

@@ -18,7 +18,7 @@ import calls
 import sound
 
 CABLE, CAMERA = "BlackHole", "OBS Virtual Camera"
-OBS = "/Applications/OBS.app"
+OBS, HIDDEN = "/Applications/OBS.app", "--minimize-to-tray"
 QUIET = 90  # seconds without a call before OBS is closed again
 AGAIN = 600  # somebody uses the camera without a call: how long until the next look
 RATE, PIECE = 16000, 3200  # what the Pi sends: 0.1 s in 3200 bytes
@@ -150,21 +150,32 @@ def obs() -> list[int]:
     return [int(one) for one in found]
 
 
+def started_here(one: int) -> bool:
+    """Cauta starts it with a word the owner never uses, so it is known again after Cauta itself was restarted."""
+    return HIDDEN in subprocess.run(["ps", "-o", "command=", "-p", str(one)], capture_output=True, text=True).stdout
+
+
 class Picture:
     """Starts OBS when an app opens its camera, and closes it after the call. An OBS that the owner opened is left alone."""
 
     def __init__(self):
         self.mine: list[int] = []
+        self.known: set[int] = set()  # looked at once already
         self.needed = 0.0  # when a call was last seen
         self.look_after = QUIET
 
     def look(self, now: float) -> None:
         open_ones = obs()
         self.mine = [one for one in self.mine if one in open_ones]
+        for one in set(open_ones) - self.known:
+            if one not in self.mine and started_here(one):
+                self.mine.append(one)
+                self.needed = now
+        self.known = set(open_ones)
         if not open_ones:
             if camera_used():
                 logging.info("webcam: an app opened the camera, so OBS starts")
-                start = ["open", "-g", "-j", "-a", OBS, "--args", "--startvirtualcam", "--minimize-to-tray", "--disable-updater"]
+                start = ["open", "-g", "-j", "-a", OBS, "--args", "--startvirtualcam", HIDDEN, "--disable-updater"]
                 subprocess.run(start, capture_output=True, timeout=10)
                 for _ in range(20):
                     self.mine = obs()

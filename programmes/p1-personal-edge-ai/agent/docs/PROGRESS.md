@@ -11,7 +11,7 @@ Last updated: 2026-12-22
 | Password login | Working. The first password can be chosen only on the Pi's own screen |
 | Claude (Haiku, Sonnet, Opus), web search | Working. In Auto, Haiku (medium thinking) starts at once and hands over when the *meaning* deserves it: Sonnet for thinking, code and comparisons, Opus for big decisions (`CHOOSING` in `core/backends`, `think_deeper` in `core/tools.py`). Before 2026-12-22 it almost never did; now 6 of 6 hard test questions moved and 11 of 11 simple ones stayed |
 | Gemini (Helium, Hydrogen), web search | Working. Used when chosen, or when the message says "Gemini" |
-| Camera: live view and photos at 2560x1440, closer look at a part in 4K, any angle, zoom, click to turn | Working, checked in daylight on 2026-12-22. It sets automatic exposure, automatic white balance and neutral colours each time it switches on; another program had left it on manual |
+| Camera: live view and photos in 4K (3840x2160, 30 a second), closer look at a part, any angle, zoom, click to turn | Working. 4K measured on 2026-12-22: 360 pictures in 12 s, 4 damaged ones right after the start, which are skipped. It sets automatic exposure, automatic white balance and neutral colours each time it switches on; another program had left it on manual |
 | Camera steering by hand: joystick, arrow keys, click in the picture, hold to zoom | Working on the real camera through the page. 30 pictures a second while it turns |
 | Claude and Gemini turn the camera and see through it | Tested on the Pi with a test picture |
 | Camera follows a person ("track me") | Rule installed; switches on (0.8 s) and off (0.5 s) on the real camera. Following a person not seen yet |
@@ -111,7 +111,9 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
-**First (2026-12-22, 22:25):** the author installs `dist/Cauta.dmg` (the installed app of 17:46 does not take newer programs) and quits OBS once; then test with Zoom.
+**First (2026-12-22, 22:40):** the new `Cauta.app` is installed and takes new programs by itself. The author teaches their voice through the webcam (sound menu), tries it from across the room, and tests a call in Zoom or WhatsApp (BlackHole 16ch + OBS Virtual Camera). Not deployed yet, because the author was in a call: the helper knows its own OBS again after a restart (`started_here`).
+
+The webcam's microphone was in its noise cancelling mode, which cuts far voices. It is now "The whole room" (`reach`, sound menu; `Gimbal.hear`). It has its own voice print (`voice-print-room.json`); through it the author matched the first print only 0.27 to 0.42, and 0.40 is needed. Range not measured yet.
 
 **Watch:** at about 22:18 the Pi still answered ping, but SSH was reset and `/login` gave 500, until a restart. Cause unknown: Raspberry Pi OS keeps its log only in memory (`40-rpi-volatile-storage.conf`), so it was lost. After the restart: 5 A supply, not throttled, 48 C, no disk errors, database intact. If it comes back, keep the log on disk first (`Storage=persistent`, needs sudo and the author's yes).
 
