@@ -10,14 +10,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from core.backends import LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
+from core.backends import CHOOSING, LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
 
 INSTRUCTIONS = (
     "You are answering through Cauta, a personal assistant. "
     "Use plain words, with the answer first. " + SPEAKING +
     "You can search the web, and do so for anything recent. After a search, end with a line "
     "'Sources:' and a list of markdown links to the pages you used. "
-    + TOOLS_HELP
+    + TOOLS_HELP + CHOOSING
 )
 OPTIONS = [
     "-p",
@@ -56,7 +56,7 @@ class Claude:
         servers = {"cauta": {"command": tools[0], "args": tools[1:]}}
         self.tools = ["--mcp-config", json.dumps({"mcpServers": servers})]
         self.model = "haiku"
-        self.effort = "low"
+        self.effort = "medium"
         self.session = session
         self.save_session = save_session
         self.program = program

@@ -294,11 +294,12 @@ class Browser:
             if not 1 <= number <= len(tabs):
                 raise ValueError(f"There is no tab {number}. {self._tab_list()}")
             return tabs[number - 1]["targetId"]
-        wish = re.findall(r"\w+", str(job.get("words") or "").lower())
-        if not wish:
+        words = re.findall(r"\w+", str(job.get("words") or "").lower())
+        if not words:
             return self.tab
+        wish = [word for word in words if len(word) > 2] or words  # "of" and "to" are in every title
         scores = [sum(word in f"{tab['title']} {tab['url']}".lower() for word in wish) for tab in tabs]
-        if not max(scores, default=0):
+        if max(scores, default=0) < len(wish) / 2:
             raise ValueError(f"No tab fits those words. {self._tab_list()}")
         return tabs[scores.index(max(scores))]["targetId"]
 

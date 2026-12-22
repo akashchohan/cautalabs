@@ -71,6 +71,7 @@ class Screen:
         self.pictures = {}  # the same for each display, so a drag can go from one to the other
         self.marks = {}
         self.ring, self.hiding = None, None  # Cauta's sign beside the cursor, and the clock that takes it away
+        self.opened = -60.0  # when an app was opened last; it needs a moment to appear
         self.known, self.known_at = [], 0.0  # the displays, looked up again after a few seconds
 
     def do(self, job: dict) -> dict:
@@ -320,7 +321,7 @@ class Screen:
         for fits in (lambda w: wanted == w["app"].lower(), lambda w: wanted in w["title"].lower(), lambda w: wanted in w["app"].lower()):
             if found := [w for w in windows if fits(w)] if wanted else windows:
                 return found[0], windows
-        raise ValueError(f"No open window fits “{wish}”. If the app has none, open it first" if wish else "No window is open")
+        raise ValueError(f"No open window fits “{wish}”. Open are: {', '.join(dict.fromkeys(w['app'] for w in windows))}. If they mean one of those, use it" if wish else "No window is open")
 
     def _middle(self, job: dict) -> dict:
         """Where to scroll when no place is given: the middle of the window that is meant, brought to the front."""
@@ -377,10 +378,17 @@ class Screen:
             tabs.ask(browser, pid, "new", "", address)
             self._hands("front", app=str(pid), window="")
             return "Opened a new tab."
-        all_tabs = tabs.ask(browser, pid) if pid else []
-        if OWN.search(tabs.pick(all_tabs, "")["address"]) and not job.get("words") and job.get("number") is None and way == "close":
-            raise ValueError("The tab in front is Cauta itself. Say which tab to close")
-        tab = tabs.pick(all_tabs, str(int(job["number"])) if job.get("number") is not None else str(job.get("words") or ("" if way == "close" else "next")))
+        all_tabs, words, number = tabs.ask(browser, pid) if pid else [], str(job.get("words") or ""), job.get("number")
+        try:
+            if way == "close" and not words and number is None and (not all_tabs or OWN.search(tabs.pick(all_tabs, "")["address"])):
+                raise ValueError(f"The tab in front is Cauta itself. Say which tab to close: {self._tab_list(all_tabs)}")
+            tab = tabs.pick(all_tabs, str(int(number)) if number is not None else words or ("" if way == "close" else "next"))
+        except ValueError:
+            if number is not None or not self._own_pid() or way == "switch" and not words:
+                raise
+            # It is not in the owner's browser, so they mean the page in Cauta's own Chrome window.
+            done = self.browser.do({"action": way, **({"words": words} if words else {})})["text"]
+            return f"{'Closed it' if way == 'close' else 'In front now'} in your own browser window. {done[:300]}"
         tabs.ask(browser, pid, way, str(tab["number"]))
         if way == "switch":
             self._hands("front", app=str(pid), window="")
@@ -531,6 +539,16 @@ class Screen:
         return str(self._own_pid() or app) if app and "cauta" in app.lower() else str(app or "")
 
     def _hands(self, action: str, **details) -> dict:
+        """One step by Cauta Hands. An app that was opened a moment ago gets a few seconds to appear."""
+        while True:
+            try:
+                return self._hand(action, **details)
+            except ValueError as problem:
+                if action != "see" or "is not open" not in str(problem) or time.monotonic() - self.opened > 5:
+                    raise
+                time.sleep(0.3)
+
+    def _hand(self, action: str, **details) -> dict:
         if self.process is None or self.process.poll() is not None:
             if not APP.exists():
                 raise ValueError("Cauta Hands is not built yet. The user runs mac/hands/build.sh once")

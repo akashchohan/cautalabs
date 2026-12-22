@@ -97,7 +97,7 @@ class CoreTest(AioHTTPTestCase):
 
     async def test_model_and_conversation_are_kept(self):
         await self.log_in()
-        self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, new")
+        self.assertEqual((await self.send("options"))["result"]["text"], "haiku medium, new")
         self.assertEqual((await self.client.put("/choice/model/opus")).status, 200)
         self.assertEqual((await self.send("options"))["result"]["text"], "claude-opus-5-6 high, new")  # no restart
         self.assertEqual((await self.client.put("/choice/effort/max")).status, 200)
@@ -123,7 +123,7 @@ class CoreTest(AioHTTPTestCase):
         found = await (await self.client.get("/conversations")).json()
         self.assertEqual([c["title"] for c in found["list"]], ["what were you told", "my word is mango"])
         self.assertEqual((await self.client.post(f"/conversations/{first}")).status, 200)
-        self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, resumed s1")
+        self.assertEqual((await self.send("options"))["result"]["text"], "haiku medium, resumed s1")
         self.assertEqual(len(await (await self.client.get("/commands")).json()), 2)
         found = await (await self.client.get("/conversations", params={"words": "mango"})).json()
         self.assertIn(first, [c["id"] for c in found["list"]])
@@ -194,7 +194,7 @@ class CoreTest(AioHTTPTestCase):
         await self.log_in()
         self.client.app[CLAUDE].session = "gone"
         await self.client.app[CLAUDE].stop()
-        self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, new")
+        self.assertEqual((await self.send("options"))["result"]["text"], "haiku medium, new")
 
     async def test_status_reports_facts_without_personal_details(self):
         await self.log_in()
@@ -686,6 +686,7 @@ class CoreTest(AioHTTPTestCase):
         memory.change_facts([("Who I am", "I build Cauta.")])
         told = (await self.send("what were you told"))["result"]["text"]
         self.assertIn("- I build Cauta.", told)
+        self.assertIn("(quick start)", told)  # the quick model is told that it may hand over
         self.assertNotIn("I build Cauta.", (await self.send("what were you told"))["result"]["text"])  # once
         memory.change_facts([("Preferences", "I like tea.")])
         self.assertIn("- I like tea.", (await self.send("what were you told"))["result"]["text"])  # it changed

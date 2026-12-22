@@ -8,9 +8,9 @@ Open the voice window with ⌘J (Ctrl+J), or press the ring. It can stay on top 
 
 **Wake by name.** With "Wake when I say “Cauta”" on (sound menu, the usual setting), any open Cauta page listens for the name, without a click, once the browser has microphone permission. Only one page listens at a time. While it waits, sound goes to the Pi and the Mac only, and sentences without the name are dropped. After 60 quiet seconds in a talk it goes back to waiting.
 
-**Talking over Cauta.** It stops in about 0.2 to 0.6 s and answers what you said instead. While it speaks, the last second of sound is compared with the owner's voice every 0.2 s, and "stop", "wait" and similar words count from any voice at the microphone. Weak spot: a lone "Stop" under a loud speaker is sometimes missed (3 of 8 in rehearsal with Turbo, 6 of 8 with VoxCPM2); "Cauta, stop" or a few words work better. Rehearsed with computer voices only.
+**Talking over Cauta.** It stops in about 0.2 to 0.6 s and answers what you said instead. While it speaks, the last 0.7 s of sound are compared with the owner's voice every 0.13 s: one clear look (0.42) or two weaker ones in a row (0.3) stop it, and from 0.24 it turns its own voice down, which makes the next look clearer. Cauta alone stays below 0.25 in 95% of the looks. On recordings: stopped 18 of 24 times (before 16), Cauta stopped itself 0 times in 140 s of talking. A sentence that is clearly the owner's (0.45) also teaches how they sound through today's microphone. Also, "stop", "wait" and similar words count from any voice at the microphone. Weak spot: a lone "Stop" under a loud speaker is sometimes missed (still so after the change of 2026-12-22); "Cauta, stop" or a few words work better. Rehearsed with computer voices only.
 
-**The quick voice plays while it is being made** (`Turbo._speak`). The first piece is 18 steps (0.7 s of sound), then up to 46, 120 and 300, because each piece costs the work of all the steps before it. Fixed small pieces fell to 1.4 times real time. First sound 0.37 s for any length; 24 sentences checked, no wrong words that can be heard. A saved big Drama voice was moved once to the same speaker in the quick voice.
+**The quick voice plays while it is being made** (`Turbo._speak`). The first piece is 18 steps (0.7 s of sound), then up to 46, 120 and 300, because each piece costs the work of all the steps before it. Fixed small pieces fell to 1.4 times real time. First sound 0.37 s for any length; 24 sentences checked, no wrong words that can be heard. It plays at 0.92 of its own speed (`CALM` in `app.js`), because the author found it hurried.
 
 **Hearing** ends 0.43 s after the last word (before: 0.49 s, slowest 0.81, now 0.50): a sure judge waits no longer, and nobody waits more than 0.45 s for the careful reader.
 
@@ -69,8 +69,8 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 | Voice | Size, licence | First sound | Speed | Notes |
 | --- | --- | --- | --- | --- |
-| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 0.37 s | 2.5 times real time while streaming | Performs sighs and chuckles |
-| Quick Drama: bright, warm, deep | 3 GB, runs in Turbo | 0.5 s | 3.6 | Drama's three speakers inside Turbo, from clips `quick-1` to `quick-3` that Drama recorded. Turbo repeats words of its clip when a sentence is similar, so these clips tell a story about a walrus in a bakery. 24 test sentences without a wrong word |
+| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 0.37 s | 2.5 times real time while streaming | The author's favourite. Performs sigh, chuckle, laugh, gasp, sniff, cough, groan, clear throat, shush, sneeze, and moods (below) |
+| Quick Drama: bright, warm, deep | 3 GB, runs in Turbo | 0.5 s | 3.6 | **Taken out of the menu on 2026-12-22: the author hears a robot.** Drama's three speakers inside Turbo, from clips `quick-1` to `quick-3` that Drama recorded. Turbo repeats words of its clip when a sentence is similar, so these clips tell a story about a walrus in a bakery. 24 test sentences without a wrong word |
 | VoxCPM2, woman and man | 3.2 GB | 1.7 s | 2.1 to 2.3 | Makes its own pauses; it does not perform [sigh] or [chuckle] |
 | Orpheus: Tara, Leah, Leo, Dan | 2.2 GB, Apache 2.0 | 0.35 to 0.9 s | 1.05 to 1.25, slower while other programs use the graphics chip | Performs sighs and chuckles; Tara speaks slowly |
 | Drama 3, three speakers | 24 GB, free for personal use | 0.4 s once loaded | 1.0 to 1.4 | Many moods; needs 15 to 26 s to load |
@@ -82,6 +82,10 @@ Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB on disk, ch
 The voice copies the *manner* of its clip, not only its sound. The first clips were flat readings, so it sounded robotic; the lively ones replaced them on 2026-12-22 and the old ones are in `voices/before/` (copy them back and restart the voice to undo).
 
 The models write sounds and moods such as [breath], [sigh], [chuckle] or [curious]. The rule is `SPEAKING` in `core/backends/__init__.py`; `SOUNDS` and `MOODS` in `mac/voice.py` translate them. They are performed, not read out, and hidden in the page.
+
+**Feelings of the simple voice** (`Turbo.FEELS`). It has its own marks for moods; measured on one sentence: "happy" is a quarter higher and louder, "sarcastic" also higher and livelier, "surprised" a little livelier, "whispering" flat and soft; angry, scared and dramatic change little. It has no mark for breathing in, so `mac/sounds/breath-1` to `4` were cut from its own gasps and are played for [breath] and before a long sentence. A sneeze is "[gasp] Ah-choo!" and comes out differently each time. A sound always starts its own piece, because Turbo can swallow the words after it.
+
+**How it talks** (`SPEAKING`). One to three short sentences; anything longer goes below a line with `---`, which the page shows but does not read aloud (`aloud` in `app.js`).
 
 **Only one voice is in memory at a time** (author's wish, 2026-12-22, after 25 + 24 + 3 GB were loaded together). The old one leaves before the next loads, and after 5 unused minutes (`LEAVES`) the last one leaves too. Nothing loads at login. When a talk begins, the chosen voice loads again: Turbo 2 s, VoxCPM2 4 s, Orpheus 5 to 6 s, Drama 15 to 26 s. Measured with the small ones: 2.7 to 3.6 GB while loaded, 0.25 GB afterwards. Never test a big voice while the running program may hold one. Until it leaves, `stay_awake` keeps macOS from putting it to sleep, which once made the first sentence take 8.8 s.
 

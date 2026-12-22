@@ -2,7 +2,7 @@
 
 In automatic mode the fast model always starts, because it answers in under a second. It reads the
 question with your memory and judges its meaning: is this worth a stronger model? If so, it hands over
-in the middle of the answer with the think_deeper tool (core/tools.py). Length and keywords do not count.
+with the think_deeper tool (core/tools.py), by the rules in CHOOSING (core/backends). Length and keywords do not count.
 """
 
 import re
@@ -14,7 +14,7 @@ MODELS = ("auto", *CLAUDE, *GEMINI)
 EFFORTS = ("auto", "low", "medium", "high", "xhigh", "max")
 # What each program really offers (Claude Code 2.1.352 and `agy models`, 2026-12-22). Gemini has no "max".
 OFFERED = {**{m: EFFORTS for m in CLAUDE}, **{m: EFFORTS[:-1] for m in GEMINI}}
-USUAL_EFFORT = {"haiku": "low", "sonnet": "medium", "opus": "high", "helium": "medium", "hydrogen": "medium"}
+USUAL_EFFORT = {"haiku": "medium", "sonnet": "medium", "opus": "high", "helium": "medium", "hydrogen": "medium"}
 
 
 @dataclass(frozen=True)

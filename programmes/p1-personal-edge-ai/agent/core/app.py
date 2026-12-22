@@ -363,7 +363,7 @@ async def ask_model(
         known = store.fact(f"{who}_memory")  # which version of the memory it has seen in this conversation
         heard = f"(I interrupted your last answer while you were saying “{cut}”. I heard nothing after that.) " if cut else ""
         tabs = "" if overheard is not None else await open_tabs(app[MAC])
-        question = catch_up(store, who) + f"({clock()}) {tabs}{overheard_note(overheard)}{heard}{text}"
+        question = catch_up(store, who) + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}{overheard_note(overheard)}{heard}{text}"
         if known != version:
             question = memory.briefing(new_conversation=not known, before=ending_before(store)) + question
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]

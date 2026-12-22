@@ -492,7 +492,10 @@ class Tools:
         if self.stronger is None:
             return "The user chose this model, so answer it fully yourself."
         await self.stronger("opus" if level == "deep" else "sonnet", why[:80])
-        return "You are now the stronger model. Answer the question fully, without repeating what was said."
+        return (
+            "You are now the stronger model. Think it through, then answer in the same short, spoken way: the gist first, "
+            "and details only below a line with ---. Do not repeat what was said."
+        )
 
 
 def _text(words: str) -> dict:

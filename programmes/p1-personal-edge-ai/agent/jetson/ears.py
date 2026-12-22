@@ -43,9 +43,12 @@ CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still s
 # How alike two voices must be, for normal and for very short sentences. Measured with 24 people:
 # the owner is missed 1 to 2% of the time, and a stranger gets in 2 to 4% of the time.
 SAME_VOICE, MAYBE_SAME = 0.4, 0.3
-# While Cauta speaks, its own voice can come back through the microphone. So every 0.2 s the last second is
-# compared with the owner. Measured: Cauta alone scores up to 0.2, the owner talking over it 0.5 to 0.75.
-BREAKS_IN, LAST_SECONDS, EVERY = 0.33, 1.0, 6  # EVERY is in windows of 32 ms
+# While Cauta speaks, its own voice can come back through the microphone. So every 0.13 s the last 0.7 s are compared
+# with the owner. Measured: Cauta alone stays below 0.25 in 95% of the looks and below 0.37 in 99%; the owner talking over
+# it reaches 0.3 to 0.55 within half a second. One clear look stops Cauta, or two weaker ones in a row.
+CLEARLY, BREAKS_IN, LAST_SECONDS, EVERY = 0.42, 0.3, 0.7, 4  # EVERY is in windows of 32 ms
+PERHAPS = 0.24  # this may be the owner: Cauta turns its voice down, which makes the next look much clearer
+SURELY = 0.45  # this alike, a sentence also teaches how the owner sounds through today's microphone
 STOP = re.compile(r"\b(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)\b", re.IGNORECASE)
 SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough|cancel|yes|yeah|no|cauta)( it| that| please)?\W*", re.IGNORECASE)
 # It has never heard of Cauta and writes something close to it. These were collected from six voices.
@@ -194,6 +197,18 @@ class Listener:
         self.speaking = False  # Cauta itself is speaking just now
         self.latest = np.zeros(0, dtype=np.float32)  # the last second and a bit, whoever it was
         self.windows = 0
+        self.hints = 0  # how many looks in a row sounded like the owner
+        self.near: np.ndarray | None = None  # the owner's voice through this microphone, learned while they talk
+
+    def _alike(self, voice: np.ndarray) -> float:
+        """How much this voice is the owner's. Another microphone changes a voice, so both prints count."""
+        return max(float(voice @ self.owner), float(voice @ self.near) if self.near is not None else 0.0)
+
+    def _learn_microphone(self, voice: np.ndarray) -> None:
+        """Only from sentences that fit the owner's own print, so nobody else can slip in step by step."""
+        if float(voice @ self.owner) >= SURELY:
+            mixed = voice if self.near is None else self.near * 0.8 + voice * 0.2
+            self.near = mixed / np.linalg.norm(mixed)
 
     def hear(self, sound: np.ndarray) -> list[dict]:
         news = []
@@ -204,13 +219,18 @@ class Listener:
             self.detector.accept_waveform(piece)
             speaking = self.detector.is_speech_detected()
             self.latest = np.concatenate([self.latest, piece])[-int(RATE * (LAST_SECONDS + 0.3)) :]
-            if self.speaking and self._breaks_in(speaking):
+            alike = self._breaks_in(speaking) if self.speaking else None
+            if looked := alike is not None:
+                self.hints = self.hints + 1 if alike > BREAKS_IN else 0
+            if looked and (alike > CLEARLY or self.hints > 1):
                 news.append({"interrupt": True})
                 self._drop_reading()
                 self.before = self.latest  # what came before was Cauta, so the sentence starts here
                 self._begin()
-                self.speaking, self.other, self.checks = False, False, len(CHECK_SECONDS)
+                self.speaking, self.other, self.checks, self.hints = False, False, len(CHECK_SECONDS), 0
                 continue
+            if looked and alike > PERHAPS:
+                news.append({"perhaps": True})
             while not self.detector.empty():
                 self.detector.pop()  # the detector's own copy is not needed
             if self.stream is None:
@@ -250,12 +270,12 @@ class Listener:
         self.told, self.seen, self.quiet, self.wait, self.loudest = "", "", 0.0, 0.0, 0.0
         self.checks, self.other = 0, True  # a stranger until the first check says otherwise
 
-    def _breaks_in(self, speaking: bool) -> bool:
-        """Is the owner talking over Cauta? Looked at every 0.2 s, and once more right after a short word."""
+    def _breaks_in(self, speaking: bool) -> float | None:
+        """How much it sounds like the owner talking over Cauta. Looked at every 0.13 s, and once more after a short word."""
         before, self.windows = self.windows, self.windows + 1 if speaking else 0
         if self.owner is None or self.learning or (self.windows % EVERY if speaking else not before):
-            return False
-        return float(self.models.voices.print_of(self.latest[-int(RATE * LAST_SECONDS) :]) @ self.owner) > BREAKS_IN
+            return None  # not looked this time
+        return self._alike(self.models.voices.print_of(self.latest[-int(RATE * LAST_SECONDS) :]))
 
     def _start_reading(self) -> None:
         self._drop_reading()
@@ -290,7 +310,7 @@ class Listener:
             return False
         if self.checks < len(CHECK_SECONDS) and self._speech() > CHECK_SECONDS[self.checks]:
             self.checks += 1
-            self.other = float(self.models.voices.print_of(self._sound()) @ self.owner) < MAYBE_SAME
+            self.other = self._alike(self.models.voices.print_of(self._sound())) < MAYBE_SAME
         return self.other
 
     def _read(self) -> str:
@@ -322,7 +342,10 @@ class Listener:
         if self.learning:
             facts["voice"] = [round(float(n), 5) for n in self.models.voices.print_of(sound)]
         elif self.owner is not None:
-            facts["alike"] = round(float(self.models.voices.print_of(sound) @ self.owner), 2)
+            voice = self.models.voices.print_of(sound)
+            facts["alike"] = round(self._alike(voice), 2)
+            if self._speech() > SURE_SECONDS:
+                self._learn_microphone(voice)
             if facts["alike"] < (SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME):
                 logging.info("Someone else spoke, alike %.2f", facts["alike"])
                 self._drop_reading()
@@ -337,7 +360,7 @@ class Listener:
             except Exception:
                 logging.exception("The careful reader failed, so the quick text is used")
             self.reading = None
-        logging.info("Finished a sentence in %.0f ms", (time.perf_counter() - start) * 1000)
+        logging.info("Finished a sentence in %.0f ms, alike %s", (time.perf_counter() - start) * 1000, facts.get("alike"))
         return [{"final": text, **facts}]
 
 
@@ -360,6 +383,7 @@ def serve(models: Models) -> None:
                     listeners[number] = Listener(models)
                 if "owner" in message:  # the Pi keeps the owner's voice and sends it for each microphone
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
+                    listeners[number].near = None
                 if "names" in message:
                     listeners[number].names = message["names"]
                 if "speaking" in message:

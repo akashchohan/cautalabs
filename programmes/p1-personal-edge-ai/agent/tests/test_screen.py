@@ -1,6 +1,7 @@
 """Windows and displays, with a pretend screen. Run with: uv run python -m unittest tests.test_screen"""
 
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -178,6 +179,53 @@ class ScreenTest(unittest.TestCase):
             tabs.pick(TABS, "weather")
         with self.assertRaisesRegex(ValueError, "claude.ai.*another tab"):
             screen._allowed({"app": "Safari", "address": "https://claude.ai/chat/1"})
+
+    def test_a_tab_is_closed_where_it_is(self):
+        asked = []
+
+        class Own:  # Cauta's own Chrome window
+            def do(self, job):
+                asked.append(job)
+                return {"text": "Closed it."}
+
+        def close(open_tabs, own=9, **job):
+            screen, closed = Pretend(), []
+            screen.browser = Own()
+            screen._their_browser, screen._own_pid = lambda job: ("Google Chrome", 1), lambda: own
+
+            def ask(browser, pid, way="list", tab="", address=""):
+                closed.extend([tab] if way == "close" else [])
+                return open_tabs
+
+            with patch("screen.tabs.ask", ask):
+                return screen._tab({"way": "close", **job}), closed
+
+        cauta = [{**TABS[0], "title": "Cauta", "address": "http://localhost:8420/", "front": True}, {**TABS[2], "front": False}]
+        self.assertEqual(close(TABS, words="bbc")[1], ["1"])
+        self.assertEqual(asked, [])
+        said, closed = close(TABS, words="weather")  # not in the owner's browser
+        self.assertIn("your own browser window", said)
+        self.assertEqual((closed, asked.pop()), ([], {"action": "close", "words": "weather"}))
+        self.assertEqual((close(cauta)[1], asked.pop()), ([], {"action": "close"}))  # never Cauta's own page
+        with self.assertRaisesRegex(ValueError, "Say which tab"):
+            close(cauta, own=None)
+
+    def test_an_opened_app_gets_a_moment(self):
+        screen, tries = Screen(None), []
+
+        def hand(action, **details):
+            tries.append(action)
+            if len(tries) < 3:
+                raise ValueError("Freeform is not open")
+            return {}
+
+        screen._hand = hand
+        with patch("screen.time.sleep"):
+            with self.assertRaises(ValueError):
+                screen._hands("see")  # nothing was opened just now
+            screen.opened = time.monotonic()
+            self.assertEqual(screen._hands("see"), {})
+        self.assertEqual(len(tries), 3)
 
 
 if __name__ == "__main__":

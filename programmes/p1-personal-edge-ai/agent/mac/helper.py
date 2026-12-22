@@ -52,6 +52,7 @@ def open_it(target: str) -> str:
         run("open", target)
     elif re.fullmatch(r"[\w .&+'()-]{1,60}", target) and not target.startswith("-"):
         run("open", "-a", target)
+        screen.opened = time.monotonic()
     else:
         raise ValueError("That is not an app's name or a web address")
     return f"Opened {target}."

@@ -449,9 +449,6 @@ const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
 const HUMAN = [ // name, choice, what to expect
   ["Simple", NATURAL, "Chatterbox Turbo. The quickest. 3 GB"],
-  ["Quick Drama, bright", "natural-turbo-2", "Drama's speaker, and it starts in 0.4 s. 3 GB"],
-  ["Quick Drama, warm", "natural-turbo-3", "Drama's speaker, and it starts in 0.4 s. 3 GB"],
-  ["Quick Drama, deep", "natural-turbo-4", "Drama's speaker, and it starts in 0.4 s. 3 GB"],
   ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. Slower to start. 3 GB"],
   ["VoxCPM2, man", "natural-vox-2", "Studio sound, natural pauses. Slower to start. 3 GB"],
   ["Orpheus, Tara", "natural-orpheus-1", "Made for human speech, laughs and sighs. 3 GB"],
@@ -465,14 +462,11 @@ const HUMAN = [ // name, choice, what to expect
 let onMac = null; // the voices that are really on the Mac
 const offered = () => HUMAN.filter(([, choice]) => !onMac || onMac.includes(choice.split("-")[1] ?? "turbo"));
 if (localStorage.getItem("voice") === "natural-turbo") localStorage.setItem("voice", NATURAL);
-// Once: from the big Drama, which is barely quicker than speech, to the same speaker in the quick voice. It can be chosen again.
-if (!localStorage.getItem("quick-drama")) {
-  const big = /^natural-drama-(\d)$/.exec(localStorage.getItem("voice"));
-  if (big) localStorage.setItem("voice", `natural-turbo-${Number(big[1]) + 1}`);
-  localStorage.setItem("quick-drama", "yes");
-}
+// "Quick Drama" sounded like a machine, so it is gone. The simple voice has the feelings now.
+if (/^natural-turbo-\d$/.test(localStorage.getItem("voice"))) localStorage.setItem("voice", NATURAL);
 
 // How loud and how fast you want it. Both work at once, also in the middle of an answer.
+const CALM = 0.92; // the voices hurry a little by themselves
 const loudness = () => Number(localStorage.getItem("loud") ?? 1), pace = () => Number(localStorage.getItem("pace") ?? 1);
 for (const [name, show] of [["loud", n => `${Math.round(n * 100)}%`], ["pace", n => n === 1 ? "normal" : `${n.toFixed(2)}×`]]) {
   const slider = byId(name), write = () => (byId(`${name}-now`).textContent = show(Number(slider.value)));
@@ -510,7 +504,7 @@ function stretcher(rate) {
       out.push(slice);
       next = from + 2 * half;
       end = wave.slice(from + half, next);
-      at += half * pace();
+      at += half * pace() * CALM;
     }
     if (last) out.push(...(end ? [end] : []), wave.slice(next));
     else { const cut = Math.max(0, Math.min(Math.round(at) - reach, next)); wave = wave.slice(cut); at -= cut; next -= cut; }
@@ -519,7 +513,7 @@ function stretcher(rate) {
     return all;
   };
 }
-const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|cheerful|amused|curious|gentle|serious|excited)\]/gi;
+const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|cheerful|amused|curious|gentle|serious|excited|surprised|sad|whispering|sarcastic|angry|scared|dramatic|sneeze)\]/gi;
 // Sounds and moods are for the voice, not for reading. The last one may still be half written.
 const unspoken = text => text.replace(SOUNDS, "").replace(/\s*\[[a-z ]{0,12}$/i, "").trimStart();
 let talking = false; // is this answer being read aloud?
@@ -538,8 +532,11 @@ function hush() {
 }
 
 // Speak the first sentence as soon as it is written, then longer pieces, which sound more natural.
+// Below a line with --- come the details: shown, but not read aloud.
+const aloud = text => text.split(/^\s*-{3,}\s*$/m)[0];
 function sayNewSentences(text, isLast = false) {
   if (!talking) return;
+  text = aloud(text);
   for (;;) {
     const fresh = text.slice(said);
     const ends = [...fresh.matchAll(/[.!?]["')\]]*(?=\s)|\n+/g)].map(m => m.index + m[0].length);
@@ -864,6 +861,13 @@ async function startListening(quietly = false) { // quietly: only wait for the n
     const news = JSON.parse(data), { partial, final, error } = news;
     if (error) { stopListening(); return setState("idle", error); }
     if (news.interrupt) return cutIn();
+    if (news.perhaps) { // it may be you: quieter at once, and back to normal if it was not
+      if (!playing) return;
+      turnTo(0.15);
+      clearTimeout(quiet);
+      quiet = setTimeout(() => turnTo(1), 900);
+      return;
+    }
     if (news.other) {
       if (!busy && !waiting) { byId("hear").textContent = ""; setState("idle", "Listening. Someone else spoke, so I ignored it"); }
       return;

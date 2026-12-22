@@ -9,13 +9,13 @@ Last updated: 2026-12-22
 | --- | --- |
 | Service on the Pi, page, storage, timing | Working |
 | Password login | Working. The first password can be chosen only on the Pi's own screen |
-| Claude (Haiku, Sonnet, Opus), web search | Working. In Auto, Haiku starts at once and hands over to Sonnet or Opus in the middle of the answer when the *meaning* deserves it (`think_deeper` in `core/tools.py`) |
+| Claude (Haiku, Sonnet, Opus), web search | Working. In Auto, Haiku (medium thinking) starts at once and hands over when the *meaning* deserves it: Sonnet for thinking, code and comparisons, Opus for big decisions (`CHOOSING` in `core/backends`, `think_deeper` in `core/tools.py`). Before 2026-12-22 it almost never did; now 6 of 6 hard test questions moved and 11 of 11 simple ones stayed |
 | Gemini (Helium, Hydrogen), web search | Working. Used when chosen, or when the message says "Gemini" |
 | Camera: live view and photos at 2560x1440, closer look at a part in 4K, any angle, zoom, click to turn | Working, checked in daylight on 2026-12-22. It sets automatic exposure, automatic white balance and neutral colours each time it switches on; another program had left it on manual |
 | Camera steering by hand: joystick, arrow keys, click in the picture, hold to zoom | Working on the real camera through the page. 30 pictures a second while it turns |
 | Claude and Gemini turn the camera and see through it | Tested on the Pi with a test picture |
 | Camera follows a person ("track me") | Rule installed; switches on (0.8 s) and off (0.5 s) on the real camera. Following a person not seen yet |
-| Natural voice | Working from the Pi to the Mac and back. Chatterbox Turbo ("Simple") is the usual one since 2026-12-22, for speed and memory. VoxCPM2, Orpheus and Drama 3 can be chosen; the author now likes Drama's sound best but finds it heavy and slow; sound menu, "Compare the voices" plays the same words with each. Loudness (40 to 250%) and pace (0.7 to 1.5, same pitch) are sliders there. See `NOTES.md` |
+| Natural voice | Working from the Pi to the Mac and back. Chatterbox Turbo ("Simple") is the usual one and the author's favourite, now with moods, breaths and a calmer pace. VoxCPM2, Orpheus and Drama 3 can be chosen; sound menu, "Compare the voices" plays the same words with each. Loudness (40 to 250%) and pace (0.7 to 1.5, same pitch) are sliders there. See `NOTES.md` |
 | Under every answer: Speak, Copy, Again (newest only), tokens and tokens a second | Working |
 | Pi desktop: icons for Cauta and Switch user, top bar check at login | Installed. The check has not been through a real login yet |
 | Memory: facts, current work, files, daily conversations, search | Working. Tested with real models: Claude learned a fact, Gemini knew it in a new conversation |
@@ -27,7 +27,7 @@ Last updated: 2026-12-22
 | Voice window: always listening, ignores what is not meant for it | Working in rehearsal with computer voices, and 34 of 36 test sentences judged correctly by the real Haiku. Not yet tried with the author's voice. See `NOTES.md` |
 | Wake on "Cauta" without a click; stop when talked over | Working in rehearsal with computer voices. Limits in `NOTES.md` |
 | Look: black and white with the logo's colours for what is chosen or alive. Green glow = on and at home, blue = cloud, amber = needs a yes. Your words: white on dark, black on light. The cursor is a small logo | Working, light and dark |
-| The owner's own Safari and Chrome: knows the tabs, scrolls, clicks, switches, closes. "Scroll down" and "next tab" need no model | Working, checked in the author's Chrome on 2026-12-22 |
+| The owner's own Safari and Chrome: knows the tabs, scrolls, clicks, switches, closes. A tab that is not there is looked for in Cauta's own window. "Scroll down" and "next tab" need no model | Working, checked in the author's Chrome on 2026-12-22 |
 | Two displays: move, resize and zoom windows, drop files across displays | Working, checked on the author's real displays on 2026-12-22 |
 | Answers as cards, numbered sources, tables, Copy on code, jump to the newest | Working, light, dark and phone size |
 | Pages reload themselves after an update | Working |

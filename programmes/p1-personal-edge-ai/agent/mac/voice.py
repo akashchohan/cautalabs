@@ -14,6 +14,7 @@ import base64
 import contextlib
 import gc
 import io
+import itertools
 import json
 import logging
 import os
@@ -43,7 +44,7 @@ SPEAKERS = Path(os.environ.get("CAUTA_SPEAKERS") or Path.home() / "Library/Appli
 SOUNDS = {
     "breath": "breath", "pause": "pause",
     "sigh": "sighs", "chuckle": "chuckles", "laugh": "laughs", "gasp": "gasps", "clear throat": "clears throat",
-    "sniff": "sniffs", "cough": "coughs", "groan": "groans", "shush": "shushes",
+    "sniff": "sniffs", "cough": "coughs", "groan": "groans", "shush": "shushes", "sneeze": "sneezes",
 }  # fmt: skip
 
 
@@ -51,6 +52,8 @@ SOUNDS = {
 MOODS = {
     "cheerful": "cheerful, smiling", "amused": "amused, holding back a laugh", "curious": "curious, leaning in",
     "gentle": "gentle, quiet, close", "serious": "serious, calm", "excited": "excited, talking a little faster",
+    "surprised": "surprised, voice going up", "sad": "sad, slow and quiet", "whispering": "whispering", "sarcastic": "sarcastic, dry",
+    "angry": "angry", "scared": "scared, breathing fast", "dramatic": "dramatic, like a film trailer",
 }  # fmt: skip
 USUAL = "relaxed, warm, talking to a friend"
 LEAVES = 5 * 60  # seconds without use, then the voice leaves the memory. The next talk loads it again
@@ -65,11 +68,17 @@ def tidy(text: str, sounds: dict[str, str]) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def load_sound(file: Path) -> np.ndarray:
+    with wave.open(str(file)) as sound:
+        return np.frombuffer(sound.readframes(sound.getnframes()), dtype="<i2").astype(np.float32) / 32768
+
+
 def sentences(text: str, least: int = 60, cut: bool = True) -> list[str]:
     """For voices that make a whole sentence at a time: the first one alone, so it is heard soon, then longer pieces."""
     pieces: list[str] = []
     for part in re.split(r"(?<=[.!?…])\s+", text):
-        if len(pieces) > 1 and len(pieces[-1]) < least or pieces and len(pieces[-1]) < 12:
+        joins = len(pieces) > 1 and len(pieces[-1]) < least or pieces and len(pieces[-1]) < 12
+        if joins and not part.startswith("["):  # Turbo can swallow the words after a sound in the middle of a piece
             pieces[-1] += " " + part
         elif part:
             pieces.append(part)
@@ -82,6 +91,10 @@ class Turbo:
     MODEL = "mlx-community/chatterbox-turbo-fp16"
     KNOWS = {"sigh", "chuckle", "laugh", "gasp", "clear throat", "sniff", "cough", "groan", "shush"}
 
+    # The feelings it can put in a voice. Measured: "happy" speaks a quarter higher and louder, "whispering" flat and soft.
+    FEELS = {"cheerful": "happy", "excited": "happy", "amused": "happy", "surprised": "surprised", "whispering": "whispering",
+             "sarcastic": "sarcastic", "angry": "angry", "scared": "fear", "dramatic": "dramatic"}  # fmt: skip
+
     # These speak like Drama's three speakers. Drama recorded their clips, about a walrus in a bakery: Turbo repeats words
     # of its clip when it has to say something similar, so the clip must be about something Cauta never talks about.
     LIKE = {"2": "quick-1", "3": "quick-2", "4": "quick-3"}
@@ -89,6 +102,8 @@ class Turbo:
     def __init__(self):
         self.model = load_model(self.MODEL)
         self.who = {"1": self.model._conds}
+        # It has no mark for breathing in. These breaths were cut from its own gasps, so they are the same person.
+        self.breaths = itertools.cycle([load_sound(file) for file in sorted(Path(__file__).with_name("sounds").glob("breath-*.wav"))] or [None])
 
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
         clip = SPEAKERS / f"{self.LIKE.get(speaker)}.wav"
@@ -97,10 +112,25 @@ class Turbo:
             self.who[speaker] = self.model._conds
         self.model._conds = self.who.get(speaker, self.who["1"])
         text = re.sub(r"\[pause\]", "...", text, flags=re.IGNORECASE)
-        for sentence in sentences(tidy(text, {name: name for name in self.KNOWS}), cut=False):
-            for sound in self._speak(sentence):
-                yield self.model.sample_rate, sound
+        text = re.sub(r"\[sneeze\]", "[gasp] Ah-choo!", text, flags=re.IGNORECASE)
+        text = tidy(text, {name: name for name in self.KNOWS | {"breath"}} | self.FEELS)
+        breathed = False
+        for part in re.split(r"(\[breath\])", text):
+            if part == "[breath]":
+                yield from self._breathe()
+                breathed = True
+                continue
+            for number, sentence in enumerate(sentences(part, cut=False)):
+                if number and len(sentence) > 70 and not breathed:  # people breathe in before a longer sentence
+                    yield from self._breathe()
+                breathed = False
+                for sound in self._speak(sentence):
+                    yield self.model.sample_rate, sound
         mx.clear_cache()
+
+    def _breathe(self) -> Iterator[tuple[int, np.ndarray]]:
+        if (breath := next(self.breaths)) is not None:
+            yield self.model.sample_rate, np.pad(breath * 0.7, (0, self.model.sample_rate // 10))
 
     # Speech is made in small steps, 25 a second. The first sound is made from the first few, the next ones from more
     # and more: small pieces are heard sooner, but each one costs the work of all the steps before it again.
@@ -118,8 +148,8 @@ class Turbo:
             if not steps or not last and len(steps) < goal:
                 continue
             goal = next(goals, 10_000)
-            wave = self._sound(steps + [S3GEN_SIL] * 5 if last else steps, last)
-            piece = wave[given:].copy()
+            sound = self._sound(steps + [S3GEN_SIL] * 5 if last else steps, last)
+            piece = sound[given:].copy()
             if tail is not None and len(piece) >= self.JOIN:
                 fade = np.linspace(0, 1, self.JOIN, dtype=np.float32)
                 piece[: self.JOIN] = piece[: self.JOIN] * fade + tail * (1 - fade)
@@ -127,7 +157,7 @@ class Turbo:
                 if len(piece) <= self.JOIN:
                     continue
                 piece, tail = piece[: -self.JOIN], piece[-self.JOIN :]
-                given = len(wave) - self.JOIN
+                given = len(sound) - self.JOIN
             yield piece
 
     def _sound(self, steps: list[int], last: bool) -> np.ndarray:

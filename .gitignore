@@ -27,6 +27,7 @@ runs/
 checkpoints/
 wandb/
 *.wav
+!programmes/p1-personal-edge-ai/agent/mac/sounds/breath-*.wav
 *.flac
 *.mp3
 *.m4a
