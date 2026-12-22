@@ -4,10 +4,13 @@ Name: **Cauta** (wake word "Hey Cauta"). Check GitHub and trademark clashes befo
 
 ## What we are building
 
-A personal agent whose **core runs on a Raspberry Pi 5** and is always on. Commands arrive by voice, typing or (later) silent speech; the Pi and the Mac carry them out; risky steps need a yes; replies are spoken. The Mac is a "hands" node, not the home of the software (D-018). Design: `DESIGN.md`. Decisions: `../../../DECISIONS.md` (D-009 to D-018). Layers L0–L6: `README.md`.
+A personal agent whose **core runs on a Raspberry Pi 5** and is always on. Commands arrive by voice, typing or (later) silent speech; the Pi and the Mac carry them out; risky steps need a yes; replies are spoken. The Mac is a "hands" node, not the home of the software (D-018). Design: `DESIGN.md`. Decisions: `../../../DECISIONS.md` (D-009 to D-021). Layers L0–L6: `README.md`.
 
 ## How to work
 
+- **Where:** edit only in this folder on the Mac. Deploy to the Pi with a script and test there over SSH (D-020). Flash ESP32 boards from the Mac by USB.
+- **Teaching mode:** the author makes the decisions and wants to understand every part. For each step: explain the idea in simple words, say what to do, wait, then check the result. In every layer leave at least one important function for the author to write, then review it. End each layer with three questions the author answers in their own words.
+- **Speed:** follow D-021 and show the time of every step.
 - Build one layer at a time. Each layer ends with a demo, a measured number, a git tag (`L0`, `L1`, …) and a short learning note in `docs/` explaining what was built and why, for a reader learning as they go.
 - Python 3.12 core, asyncio, packaged with uv, run by systemd on the Pi. The interface is a web page served by the Pi on Tailscale only, with a token. The Mac runs a small helper that connects out to the Pi.
 - Before using any library version, model name, price or vendor rule, check it on the web: these change monthly. The facts below were checked on 2026-12-21.
@@ -61,4 +64,4 @@ A personal agent whose **core runs on a Raspberry Pi 5** and is always on. Comma
 
 ## Next step
 
-L0, on the Pi: a systemd service with a web page (text box and live log). A typed command is stored with timestamps, then either runs one harmless command on the Pi or is sent to the Mac helper, which runs one macOS Shortcut. Show the time of every hop. Tag `L0`, write `docs/L0.md`.
+L0, edited here and running on the Pi: a deploy script and a systemd service with a web page (text box and live log). A typed command is stored with timestamps, then either runs one harmless command on the Pi or is sent to the Mac helper, which runs one macOS Shortcut. Show the time of every hop. Tag `L0`, write `docs/L0.md`.

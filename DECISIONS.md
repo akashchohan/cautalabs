@@ -126,3 +126,15 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 - **Recording for training:** deliberate sessions of prompted speech only, own voice, started and stopped by hand with a visible light. No all-day recording: it captures other people without consent, and unlabelled room audio does not teach a murmur model.
 - **Backup:** encrypt recordings before they go to any cloud drive.
 - **Revisit:** all-day capture only if on-device voice detection plus speaker verification can discard everyone else before anything is saved, and that has been measured.
+
+### D-020 · 2026-12-22 · All code is edited on the Mac; the Pi only runs it (changes "Working copies" in D-018)
+- **What:** the Mac folder is the only place files are edited, including ESP32 firmware. A deploy script copies the agent to the Pi and restarts it. Claude Code runs on the Mac and uses SSH to test on the Pi. Boards are flashed from the Mac by USB.
+- **Why:** one editing place means no conflicts, and the design docs and code stay together. The core still runs on the Pi.
+- **Deploy target:** a separate folder on the Pi (`~/cauta`), not a git clone. The script never copies `.venv`, secrets or recordings, and never deletes the Pi's database.
+- **GitHub:** history, backup and publishing. It is not how code reaches the Pi.
+
+### D-021 · 2026-12-22 · Speed comes from streaming, not from moving cables
+- **What:** mic and speakers stay on the Pi. Speech runs on the Jetsons over the wired network.
+- **Why:** 3 s of 16 kHz, 16-bit mono speech is 96 kB, under 1 ms at gigabit speed. The wait comes from detecting the end of speech, the model's first words and the first piece of audio. Splitting mic and speakers across machines would save about 1 ms and make echo cancellation much harder.
+- **How:** transcribe while the user speaks; keep model sessions warm; speak the first sentence while the rest is written; run simple commands without a large model; for long tasks, acknowledge at once and work in the background.
+- **Targets to measure:** simple command under 1 s; first spoken words of an answer under 2 s; acknowledgement of a long task under 1 s.
