@@ -11,6 +11,16 @@ def say(**event):
     print(json.dumps(event), flush=True)
 
 
+if sys.argv[1:] == ["auth", "status"]:
+    say(loggedIn=True, subscriptionType="test", loginExpiresAt=None, email="private@example.com")
+    sys.exit()
+
+model = sys.argv[sys.argv.index("--model") + 1]
+resumed = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else None
+if resumed == "gone":
+    say(type="result", is_error=True, errors=["No conversation found with session ID: gone"])
+    sys.exit(1)
+
 for count, line in enumerate(sys.stdin, start=1):
     text = json.loads(line)["message"]["content"]
     if text == "crash":
@@ -18,8 +28,10 @@ for count, line in enumerate(sys.stdin, start=1):
     if text == "slow":
         time.sleep(3)
     answer = " ".join(os.environ) if text == "environment" else f"answer {count} to: {text}"
+    if text == "options":
+        answer = f"{model}, " + (f"resumed {resumed}" if resumed else "new")
     failed = text == "error"
-    say(type="system", subtype="init", model="fake")
+    say(type="system", subtype="init", model="fake", session_id="s1")
     delta = {"type": "text_delta", "text": answer}
     say(type="stream_event", event={"type": "content_block_delta", "delta": delta})
     usage = {"input_tokens": 1, "cache_read_input_tokens": 110, "output_tokens": 5}

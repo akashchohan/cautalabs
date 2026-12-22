@@ -1,24 +1,28 @@
 """The web server: checks the token, serves the page, and takes in commands."""
 
 import hmac
+import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from aiohttp import web
 
 from core.actions import run_on_pi
-from core.backends.claude import Claude, ClaudeError
+from core.backends.claude import MODELS, Claude, ClaudeError
 from core.router import Route, route
+from core.status import claude_sign_in, pi_heat
 from core.store import Store
 
-HERE = Path(__file__).parent
+WEB = Path(__file__).parent / "web"
 COOKIE = "cauta_token"
 THIRTY_DAYS = 30 * 24 * 60 * 60
 MAX_LENGTH = 2000
 TOKEN = web.AppKey("token", str)
 STORE = web.AppKey("store", Store)
 CLAUDE = web.AppKey("claude", Claude)
+Send = Callable[[dict], Awaitable[None]]
 
 
 def is_right_token(app: web.Application, given: str) -> bool:
@@ -38,7 +42,7 @@ async def require_token(request: web.Request, handler):
 
 
 async def show_login(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(HERE / "login.html")
+    return web.FileResponse(WEB / "login.html")
 
 
 async def log_in(request: web.Request):
@@ -54,7 +58,7 @@ async def log_in(request: web.Request):
 
 
 async def show_page(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(HERE / "page.html")
+    return web.FileResponse(WEB / "index.html")
 
 
 async def ping(request: web.Request) -> web.Response:
@@ -79,12 +83,27 @@ async def add_command(request: web.Request) -> web.Response:
     store.add_step(command_id, "pi", "save", (time.perf_counter() - start) * 1000)
 
     decision = route(text)
-    result = await carry_out(request.app, command_id, text, decision)
+
+    # The answer goes out as lines of JSON: words as they arrive, then the finished record.
+    reply = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})
+    await reply.prepare(request)
+
+    async def send(line: dict) -> None:
+        try:
+            await reply.write(json.dumps(line).encode() + b"\n")
+        except ConnectionError:
+            pass  # the page was closed; finish anyway, so the answer is still saved
+
+    await send({"type": "started", "id": command_id, "node": decision.node})
+    result = await carry_out(request.app, command_id, text, decision, send)
     store.add_result(command_id, decision.node, decision.reason, result)
-    return web.json_response(store.get(command_id), status=201)
+    await send({"type": "done", "command": store.get(command_id)})
+    return reply
 
 
-async def carry_out(app: web.Application, command_id: int, text: str, decision: Route) -> str:
+async def carry_out(
+    app: web.Application, command_id: int, text: str, decision: Route, send: Send
+) -> str:
     """Do what the router decided, note how long it took, and return what to show."""
     store = app[STORE]
     if decision.node == "pi":
@@ -95,8 +114,12 @@ async def carry_out(app: web.Application, command_id: int, text: str, decision: 
     if decision.node == "mac":
         return "Your Mac is not connected yet"
     if decision.node == "claude":
+
+        async def on_words(words: str) -> None:
+            await send({"type": "words", "text": words})
+
         try:
-            answer = await app[CLAUDE].ask(text)
+            answer = await app[CLAUDE].ask(text, on_words)
         except ClaudeError as error:
             return str(error)
         if answer.first_words_ms is not None:
@@ -109,6 +132,43 @@ async def carry_out(app: web.Application, command_id: int, text: str, decision: 
 
 async def list_commands(request: web.Request) -> web.Response:
     return web.json_response(request.app[STORE].recent())
+
+
+async def show_status(request: web.Request) -> web.Response:
+    store, claude = request.app[STORE], request.app[CLAUDE]
+    return web.json_response(
+        {
+            "claude": await claude_sign_in(claude.program),
+            "model": claude.model,
+            "models": MODELS,
+            "conversation_after": int(store.setting("conversation_after", "0")),
+            "used_today": store.used_today(),
+            "pi_heat": pi_heat(),
+        }
+    )
+
+
+async def choose_model(request: web.Request) -> web.Response:
+    model = request.match_info["model"]
+    if model not in MODELS:
+        raise web.HTTPBadRequest(text="Unknown model")
+    request.app[STORE].save_setting("model", model)
+    try:
+        await request.app[CLAUDE].change_model(model)
+    except ClaudeError as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
+    return web.json_response({"model": model})
+
+
+async def new_conversation(request: web.Request) -> web.Response:
+    """Claude forgets; the saved messages stay."""
+    store = request.app[STORE]
+    store.save_setting("conversation_after", str(store.last_id()))
+    try:
+        await request.app[CLAUDE].new_conversation()
+    except ClaudeError as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
+    return web.json_response({"conversation_after": store.last_id()})
 
 
 async def warm_up(app: web.Application) -> None:
@@ -128,7 +188,13 @@ def make_app(token: str, database: Path, claude: Path) -> web.Application:
     app = web.Application(middlewares=[require_token])
     app[TOKEN] = token
     app[STORE] = Store(database)
-    app[CLAUDE] = Claude(claude, folder=database.parent / "claude")
+    app[CLAUDE] = Claude(
+        claude,
+        folder=database.parent / "claude",
+        model=app[STORE].setting("model", "sonnet"),
+        session=app[STORE].setting("session"),
+        save_session=lambda session: app[STORE].save_setting("session", session),
+    )
     app.on_startup.append(warm_up)
     app.on_cleanup.append(close_all)
     app.router.add_get("/login", show_login)
@@ -137,4 +203,8 @@ def make_app(token: str, database: Path, claude: Path) -> web.Application:
     app.router.add_get("/ping", ping)
     app.router.add_get("/commands", list_commands)
     app.router.add_post("/commands", add_command)
+    app.router.add_get("/status", show_status)
+    app.router.add_put("/model/{model}", choose_model)
+    app.router.add_post("/new-conversation", new_conversation)
+    app.router.add_static("/web", WEB)
     return app

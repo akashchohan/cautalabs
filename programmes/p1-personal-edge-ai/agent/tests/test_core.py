@@ -1,5 +1,6 @@
 """Run with: uv run python -m unittest discover tests"""
 
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -7,7 +8,7 @@ from unittest.mock import patch
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import make_app
+from core.app import CLAUDE, make_app
 from core.store import Store
 
 GOOD = "t" * 32
@@ -25,7 +26,7 @@ class CoreTest(AioHTTPTestCase):
         await self.client.post("/login", data={"token": GOOD})
 
     async def test_nothing_works_without_the_token(self):
-        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands")]:
+        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/model/opus"), ("POST", "/new-conversation"), ("GET", "/web/app.js")]:
             reply = await self.client.request(method, path)
             self.assertEqual(reply.status, 401, path)
         reply = await self.client.post("/login", data={"token": "wrong"})
@@ -35,7 +36,8 @@ class CoreTest(AioHTTPTestCase):
         await self.log_in()
         text = "Robert'); DROP TABLE commands; -- <b>héllo</b>"
         reply = await self.client.post("/commands", json={"text": text})
-        self.assertEqual(reply.status, 201)
+        self.assertEqual(reply.status, 200)
+        await reply.read()
 
         # Open the file a second time, as we would after a restart.
         store = Store(self.database)
@@ -51,13 +53,15 @@ class CoreTest(AioHTTPTestCase):
     async def test_a_known_command_runs_and_its_result_is_saved(self):
         await self.log_in()
         with patch.dict(PI_ACTIONS, {"uptime": ["echo", "up 1 day"]}):
-            await self.client.post("/commands", json={"text": "Uptime"})
+            await self.send("Uptime")
         [command] = await (await self.client.get("/commands")).json()
         self.assertEqual(command["result"]["text"], "up 1 day")
         self.assertEqual([s["name"] for s in command["steps"]], ["save", "uptime"])
 
     async def send(self, text):
-        return await (await self.client.post("/commands", json={"text": text})).json()
+        reply = await self.client.post("/commands", json={"text": text})
+        self.lines = [json.loads(line) for line in (await reply.text()).splitlines()]
+        return self.lines[-1]["command"]
 
     async def test_claude_answers_in_one_conversation(self):
         await self.log_in()
@@ -67,6 +71,34 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual(names, ["save", "first words", "whole answer"])
         self.assertEqual((first["usage"]["tokens_in"], first["usage"]["tokens_out"]), (111, 5))
         self.assertEqual((await self.send("two"))["result"]["text"], "answer 2 to: two")
+        self.assertEqual([line["type"] for line in self.lines], ["started", "words", "done"])
+
+    async def test_model_and_conversation_are_kept(self):
+        await self.log_in()
+        self.assertEqual((await self.send("options"))["result"]["text"], "sonnet, new")
+        self.assertEqual((await self.client.put("/model/opus")).status, 200)
+        self.assertEqual((await self.send("options"))["result"]["text"], "opus, resumed s1")
+        self.assertEqual((await self.client.put("/model/other")).status, 400)
+        self.assertEqual((await self.client.post("/new-conversation")).status, 200)
+        self.assertEqual((await self.send("options"))["result"]["text"], "opus, new")
+        store = Store(self.database)
+        self.addCleanup(store.close)
+        self.assertEqual((store.setting("model"), store.setting("session")), ("opus", "s1"))
+
+    async def test_a_lost_conversation_starts_again(self):
+        await self.log_in()
+        self.client.app[CLAUDE].session = "gone"
+        await self.client.app[CLAUDE].stop()
+        self.assertEqual((await self.send("options"))["result"]["text"], "sonnet, new")
+
+    async def test_status_reports_facts_without_personal_details(self):
+        await self.log_in()
+        await self.send("one")
+        reply = await self.client.get("/status")
+        self.assertNotIn("private@example.com", await reply.text())
+        status = await reply.json()
+        self.assertEqual(status["claude"]["state"], "ready")
+        self.assertEqual(status["used_today"][0]["questions"], 1)
 
     async def test_cauta_recovers_when_claude_fails(self):
         await self.log_in()

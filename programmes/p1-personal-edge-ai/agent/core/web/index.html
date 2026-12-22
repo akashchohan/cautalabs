@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>Cauta</title>
+  <link rel="stylesheet" href="/web/style.css">
+  <script src="/web/app.js" defer></script>
+</head>
+<body data-state="idle">
+  <header>
+    <div class="orb" aria-hidden="true"></div>
+    <div>
+      <h1>Cauta</h1>
+      <p id="state" role="status">Ready</p>
+    </div>
+    <button id="new" class="quiet">New conversation</button>
+    <button id="panel-button" class="quiet" aria-expanded="false" aria-controls="panel">Settings</button>
+  </header>
+
+  <main>
+    <section id="welcome" hidden>
+      <h2>What do you need?</h2>
+      <p>Ask a question, or give a command.</p>
+      <div class="ideas">
+        <button>uptime</button>
+        <button>Explain what a Raspberry Pi can do</button>
+        <button>Help me plan tomorrow</button>
+      </div>
+    </section>
+    <div id="log"></div>
+  </main>
+
+  <form id="form">
+    <label for="text" class="unseen">Message to Cauta</label>
+    <textarea id="text" rows="1" maxlength="2000" placeholder="Ask or tell Cauta…" autofocus></textarea>
+    <button id="send">Send</button>
+    <p class="key"><i class="home"></i>stays on your Pi <i class="cloud"></i>goes to the cloud</p>
+  </form>
+
+  <aside id="panel" aria-label="Settings">
+    <section>
+      <h2>Brain</h2>
+      <article>
+        <h3>Claude <span id="claude-state" class="tag">checking</span></h3>
+        <p id="claude-detail"></p>
+        <fieldset id="models"><legend>Model</legend></fieldset>
+        <details>
+          <summary>Sign in or change account</summary>
+          <p>You sign in through Claude itself, so Cauta never sees your password or code. Run this on your Mac:</p>
+          <div class="copy"><code>ssh -t cauta@rasp5 '~/.local/bin/claude auth login --claudeai'</code><button>Copy</button></div>
+          <p>Then press New conversation, so Claude starts again with that account.</p>
+        </details>
+      </article>
+      <article>
+        <h3>Gemini <span class="tag off">not connected</span></h3>
+        <p>Comes through Google's Antigravity program, which isn't installed on the Pi yet.</p>
+      </article>
+    </section>
+
+    <section>
+      <h2>Voice</h2>
+      <article>
+        <label class="switch"><input id="speak" type="checkbox"> <span>Read answers aloud</span></label>
+        <label for="voice">Voice on this device</label>
+        <select id="voice"></select>
+        <p id="voice-note"></p>
+      </article>
+      <article>
+        <h3>Talking to Cauta <span class="tag off">not set up</span></h3>
+        <p>Needs the speakers' sound adapter on the Pi and speech programs on the Jetsons.</p>
+      </article>
+    </section>
+
+    <section>
+      <h2>Devices</h2>
+      <article><h3>Raspberry Pi <span id="pi-state" class="tag">checking</span></h3><p id="pi-detail"></p></article>
+      <article><h3>Mac <span class="tag off">not connected</span></h3><p>Will run Shortcuts and open apps.</p></article>
+    </section>
+
+    <section>
+      <h2>Used today</h2>
+      <article id="usage"></article>
+    </section>
+  </aside>
+</body>
+</html>

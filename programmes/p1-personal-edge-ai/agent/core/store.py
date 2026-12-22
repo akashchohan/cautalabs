@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS usage (
     tokens_in  INTEGER NOT NULL,
     tokens_out INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settings (
+    name  TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS steps_by_command ON steps(command_id);
 """
 
@@ -77,6 +81,28 @@ class Store:
                 " VALUES (?, ?, ?, ?, ?)",
                 (command_id, backend, model, tokens_in, tokens_out),
             )
+
+    def setting(self, name: str, default: str = "") -> str:
+        row = self.db.execute("SELECT value FROM settings WHERE name = ?", (name,)).fetchone()
+        return row["value"] if row else default
+
+    def save_setting(self, name: str, value: str) -> None:
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (name, value))
+
+    def last_id(self) -> int:
+        return self.db.execute("SELECT COALESCE(MAX(id), 0) FROM commands").fetchone()[0]
+
+    def used_today(self) -> list[dict]:
+        """Questions and tokens per backend since midnight, by this machine's clock."""
+        rows = self.db.execute(
+            "SELECT backend, COUNT(*) AS questions, SUM(tokens_in) AS tokens_in,"
+            " SUM(tokens_out) AS tokens_out"
+            " FROM usage JOIN commands ON commands.id = usage.command_id"
+            " WHERE date(received_at, 'localtime') = date('now', 'localtime')"
+            " GROUP BY backend ORDER BY questions DESC"
+        )
+        return [dict(row) for row in rows]
 
     def recent(self, limit: int = 50) -> list[dict]:
         """The newest commands first, each with its steps in the order they happened."""

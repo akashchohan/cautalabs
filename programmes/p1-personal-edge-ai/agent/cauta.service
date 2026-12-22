@@ -1,0 +1,25 @@
+# Tells systemd how to keep Cauta running. Lives at /etc/systemd/system/cauta.service on the Pi.
+
+[Unit]
+Description=Cauta core
+Wants=network-online.target
+After=network-online.target tailscaled.service
+# Keep trying for ever: after a power cut, Tailscale may take a while to be ready.
+StartLimitIntervalSec=0
+
+[Service]
+User=cauta
+WorkingDirectory=/home/cauta/cauta
+# Address and token. Only root can open this file; systemd reads it and passes them on.
+EnvironmentFile=/etc/cauta/env
+ExecStart=/home/cauta/cauta/.venv/bin/python -m core
+Restart=always
+RestartSec=3
+
+# Limits: no way to gain root, system folders are read-only, private /tmp.
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
