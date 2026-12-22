@@ -597,6 +597,10 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(len(cards), 1)  # some things ask even with full control
             tools.tell = None
             self.assertEqual((await (await self.client.get("/screen")).json())["screen"], False)
+            self.assertEqual((await self.send("move the Finder to the other screen"))["result"]["text"], "ok")  # no model
+            self.assertEqual({k: jobs[-1][k] for k in ("action", "display", "place", "app")}, {"action": "window", "display": "other", "place": "", "app": "finder"})
+            await self.send("make the text bigger")
+            self.assertEqual((jobs[-1]["action"], jobs[-1]["way"]), ("zoom", "in"))
             self.assertIn("BBC News", (await self.send("close it"))["result"]["text"])  # the fake model repeats what it was told
 
     async def test_answer_again(self):

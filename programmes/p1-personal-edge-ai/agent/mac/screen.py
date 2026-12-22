@@ -6,6 +6,7 @@ button is there, and the rules below decide. Cauta may never press the Yes on it
 
 from __future__ import annotations
 
+import ctypes
 import json
 import re
 import subprocess
@@ -35,6 +36,22 @@ MISSING = (
 )
 
 
+class Point(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+def cursor() -> tuple:
+    """Where the cursor is. Asking the app to look would do too, but a new look makes the last numbers useless."""
+    mac = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    mac.CGEventCreate.restype, mac.CGEventCreate.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+    mac.CGEventGetLocation.restype, mac.CGEventGetLocation.argtypes = Point, [ctypes.c_void_p]
+    mac.CFRelease.argtypes = [ctypes.c_void_p]
+    event = mac.CGEventCreate(None)
+    at = mac.CGEventGetLocation(event)
+    mac.CFRelease(event)
+    return at.x, at.y
+
+
 class Screen:
     def __init__(self, browser):
         self.browser = browser  # Cauta's own Chrome window
@@ -43,6 +60,7 @@ class Screen:
         self.last = {}  # where the last picture was taken, to turn its pixels into places
         self.pictures = {}  # the same for each display, so a drag can go from one to the other
         self.marks = {}
+        self.known, self.known_at = [], 0.0  # the displays, looked up again after a few seconds
 
     def do(self, job: dict) -> dict:
         with self.lock:
@@ -107,6 +125,7 @@ class Screen:
         number = int(job.get("display") or 0)
         if whole and number:  # the picture shows the display with the cursor on it
             left, top, wide, high = self._display(number)["box"]
+            self._approach({"x": left + wide / 2, "y": top + high / 2})
             self._hands("move", x=left + wide / 2, y=top + high / 2)
         shot = self._hands("picture", app=self._pid(job.get("app")), whole=whole, hide=hide)
         self.last = self.pictures[number] = shot
@@ -130,9 +149,15 @@ class Screen:
                 raise ValueError("A drag needs a start (number, or x and y) and an end (to_window, to_number, or to_x and to_y)")
             end = self._hands("what", **goal)
             self._allowed(end)
+            if not self._clear((spot["x"], spot["y"]), (end["x"], end["y"])):
+                raise ValueError("The two displays do not line up there, so the cursor would get stuck at the edge. "
+                                 "Move one of the windows to the other's display first (action window), then drag")
             if not job.get("yes") and (self._careful(spot) or self._careful(end) or re.search(r"trash|bin\b", end["label"], re.IGNORECASE)):
                 raise NeedsYes(f"Drag “{spot['label']}” onto “{end['label'] or end['app']}”, delete or move it")
+            self._approach(spot)
             return self._hands("drag", x=spot["x"], y=spot["y"], to_x=end["x"], to_y=end["y"])
+        if place:
+            self._approach(spot)
         if action == "scroll":
             way = job.get("way") or "down"
             far = {"down": 600, "up": -600, "top": -30000, "bottom": 30000, "right": 600, "left": -600}[way]
@@ -179,10 +204,36 @@ class Screen:
 
     # ---- Displays and windows ----
 
-    @staticmethod
-    def _displays() -> list[dict]:
-        done = subprocess.run(["osascript", "-l", "JavaScript", "-e", DISPLAYS], capture_output=True, text=True, timeout=5)
-        return json.loads(done.stdout) if done.returncode == 0 else []
+    def _displays(self) -> list[dict]:
+        if not self.known or time.monotonic() - self.known_at > 5:
+            done = subprocess.run(["osascript", "-l", "JavaScript", "-e", DISPLAYS], capture_output=True, text=True, timeout=5)
+            self.known, self.known_at = json.loads(done.stdout) if done.returncode == 0 else [], time.monotonic()
+            for display in self.known:  # macOS does not mention the menu bar on the other displays
+                (_, top, _, _), (left, free, wide, high) = display["box"], display["free"]
+                lost = max(0, top + 30 - free)
+                display["free"] = [left, free + lost, wide, high - lost]
+        return self.known
+
+    def _clear(self, start: tuple, end: tuple) -> bool:
+        """Is there a display under the whole straight line? Between displays of different height there are gaps."""
+        boxes = [d["box"] for d in self._displays()]
+        points = [(start[0] + (end[0] - start[0]) * i / 80, start[1] + (end[1] - start[1]) * i / 80) for i in range(81)]
+        return not boxes or all(any(x <= px < x + w and y <= py < y + h for x, y, w, h in boxes) for px, py in points)
+
+    def _way(self, start: tuple, end: tuple) -> list[tuple]:
+        """The points to pass, so the cursor never runs into a gap. The last one is the end."""
+        if self._clear(start, end):
+            return [end]
+        _, top, _, high = next((d["box"] for d in self._displays() if d["box"][0] <= start[0] < d["box"][0] + d["box"][2]), (0, 0, 0, 0))
+        for corner in [(start[0], end[1]), (end[0], start[1])] + [(start[0], top + high * part / 10) for part in range(1, 10)]:
+            if self._clear(start, corner) and self._clear(corner, end):
+                return [corner, end]
+        return [end]
+
+    def _approach(self, spot: dict) -> None:
+        """Bring the cursor near, around a gap if there is one."""
+        for x, y in self._way(cursor(), (spot["x"], spot["y"]))[:-1]:
+            self._hands("move", x=x, y=y)
 
     def _display(self, number: int) -> dict:
         displays = self._displays()
@@ -225,11 +276,11 @@ class Screen:
         fitting = [w for w in windows if wish.lower() in f"{w['app']} {w['title']}".lower()]
         for window in sorted(fitting, key=lambda w: w["title"] == start.get("title")):  # rather not the one it comes from
             x, y, wide, high = window["box"]
-            for across, down in ((.6, .7), (.75, .85), (.5, .5), (.9, .6), (.4, .85)):
+            for across, down in ((.6, .7), (.75, .85), (.5, .5), (.9, .6), (.4, .85), (.6, .3), (.9, .9)):
                 spot = {"x": x + wide * across, "y": y + high * down}
-                if self._hands("what", **spot)["pid"] == window["pid"]:
+                if self._hands("what", **spot)["pid"] == window["pid"] and self._clear((start["x"], start["y"]), (spot["x"], spot["y"])):
                     return spot
-        raise ValueError(f"The window “{wish}” is not open or is covered. Bring it to the front, or move it to a free place first")
+        raise ValueError(f"“{wish}” is not open, is covered, or cannot be reached in a straight line. Move it next to the other window first (action window)")
 
     def _window(self, job: dict) -> str:
         """Move a window to a display, or make it larger or smaller. It is dragged by its title bar, as a person would."""
@@ -263,15 +314,20 @@ class Screen:
             else:  # only to that display, in the middle, no larger than it
                 to_w, to_h = min(w, wide * .94), min(h, high * .94)
                 to_x, to_y = left + (wide - to_w) / 2, top + (high - to_h) / 2
-        if to_w < w - 8 or to_h < h - 8:  # smaller first, so that all of it fits where it goes
+        box = displays[goal - 1]["box"]
+        if to_x + w > box[0] + box[2] or to_y + h > box[1] + box[3]:  # smaller first, or its corner would be out of reach
             self._size(window, min(w, to_w), min(h, to_h))
             window = self._again(window)
         x, y, w, h = window["box"]
         if abs(to_x - x) > 4 or abs(to_y - y) > 4:
             grip = self._grip(window)
-            self._hands("drag", **grip, to_x=grip["x"] + to_x - x, to_y=grip["y"] + to_y - y)
+            at = (grip["x"], grip["y"])
+            self._approach(grip)
+            for goes in self._way(at, (at[0] + to_x - x, at[1] + to_y - y)):
+                self._hands("drag", x=at[0], y=at[1], to_x=goes[0], to_y=goes[1])
+                at = goes
             window = self._again(window)
-        if to_w > window["box"][2] + 8 or to_h > window["box"][3] + 8:
+        if abs(to_w - window["box"][2]) > 8 or abs(to_h - window["box"][3]) > 8:
             self._size(window, to_w, to_h)
             window = self._again(window)
         x, y, w, h = window["box"]
@@ -281,11 +337,16 @@ class Screen:
 
     def _size(self, window: dict, wide: float, high: float) -> None:
         x, y, w, h = window["box"]
-        self._hands("drag", x=x + w - 2, y=y + h - 2, to_x=x + wide - 2, to_y=y + high - 2)
+        if abs(wide - w) < 4 and abs(high - h) < 4:
+            return
+        left, top, across, down = self._displays()[self._on(window, self._displays()) - 1]["box"]
+        corner = {"x": x + w - 2, "y": y + h - 2}
+        self._approach(corner)
+        self._hands("drag", **corner, to_x=min(x + wide, left + across) - 2, to_y=min(y + high, top + down) - 2)
 
     def _again(self, window: dict) -> dict:
-        time.sleep(0.25)
-        return next((w for w in self._hands("see", app=str(window["pid"]))["windows"] if w["id"] == window["id"]), window)
+        time.sleep(0.15)
+        return next((w for w in self._hands("see", app="Dock")["windows"] if w["id"] == window["id"]), window)
 
     def _grip(self, window: dict) -> dict:
         """An empty spot in the title bar."""
