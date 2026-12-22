@@ -2,6 +2,7 @@
 # Build Cauta.app and pack it into dist/Cauta.dmg. Nothing is installed: you drag the app into Applications yourself.
 #   ./build.sh          the app and the .dmg
 #   ./build.sh app      only the app
+#   ./build.sh dmg      only the .dmg, for when dist/Cauta.app is running
 set -euo pipefail
 cd "$(dirname "$0")"
 agent="$(cd ../.. && pwd)"
@@ -15,9 +16,7 @@ mkdir -p "$app/Contents/MacOS" "$inside/mac" "$inside/jetson" "$inside/bin" "$di
 
 swiftc -O -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx15.0" -o "$app/Contents/MacOS/Cauta" ./*.swift
 
-# The programs it runs. No keys, no passwords, no recordings: only code and the sounds.
-rsync -a --exclude __pycache__ --include '*.py' --include '*.sh' --include pyproject.toml --include uv.lock --include 'sounds/' --include 'sounds/**' --exclude '*' "$agent/mac/" "$inside/mac/"
-rsync -a "$agent/jetson/ears.py" "$agent/jetson/get-models.sh" "$inside/jetson/"
+"$agent/mac/programs.sh" "$inside"
 cp -L "$(command -v uv)" "$inside/bin/uv"
 # Cauta Hands is copied as it is. A new build would lose the two permissions you gave it.
 ditto "/Applications/Cauta Hands.app" "$inside/Cauta Hands.app"
@@ -57,9 +56,11 @@ plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign - --identifier com.cauta.app "$app"
 codesign --verify --strict "$app"
 
-rm -rf "$dist/Cauta.app"
-ditto "$app" "$dist/Cauta.app"
-echo "Built dist/Cauta.app ($(du -sh "$dist/Cauta.app" | cut -f1 | tr -d ' '))"
+if [ "${1:-}" != dmg ]; then
+  rm -rf "$dist/Cauta.app"
+  ditto "$app" "$dist/Cauta.app"
+  echo "Built dist/Cauta.app ($(du -sh "$dist/Cauta.app" | cut -f1 | tr -d ' '))"
+fi
 [ "${1:-}" = app ] && exit
 
 stage="$new/stage"

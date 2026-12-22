@@ -87,9 +87,11 @@ class Pretend(Screen):
 
 
 TABS = [
-    {"number": 1, "title": "BBC News", "address": "https://www.bbc.com/news", "front": False, "window": 1},
-    {"number": 2, "title": "My chat", "address": "https://claude.ai/chat/1", "front": True, "window": 1},
-    {"number": 3, "title": "Flights", "address": "https://example.com/flights", "front": False, "window": 1},
+    {"number": 1, "title": "BBC News", "address": "https://www.bbc.com/news", "front": False, "window": 1, "id": "a", "at": 1, "box": [100, 100, 900, 700], "name": "My chat"},
+    {"number": 2, "title": "My chat", "address": "https://claude.ai/chat/1", "front": True, "window": 1, "id": "a", "at": 2, "box": [100, 100, 900, 700], "name": "My chat"},
+    {"number": 3, "title": "Flights", "address": "https://example.com/flights", "front": False, "window": 1, "id": "a", "at": 3, "box": [100, 100, 900, 700], "name": "My chat"},
+    {"number": 4, "title": "Old song - YouTube", "address": "https://www.youtube.com/watch?v=1", "front": True, "window": 2, "id": "b", "at": 1, "box": [-1500, 400, 900, 700], "name": "Old song - YouTube"},
+    {"number": 5, "title": "Cauta", "address": "http://localhost:8420/", "front": False, "window": 2, "id": "b", "at": 2, "box": [-1500, 400, 900, 700], "name": "Old song - YouTube"},
 ]
 
 
@@ -173,7 +175,8 @@ class ScreenTest(unittest.TestCase):
         listed = screen._tab_list(TABS)
         self.assertIn("1 BBC News", listed)
         self.assertNotIn("My chat", listed)  # only that it is claude.ai
-        for wish, number in {"next": 3, "previous": 1, "bbc": 1, "flights": 3, "": 2, "3": 3}.items():
+        self.assertRegex(listed, r"window 1 \(in front, display 1\).*\n.*window 2 \(display 2\): 4 \(showing\) Old song.*5 Cauta's own page, never touch")
+        for wish, number in {"next": 3, "previous": 1, "bbc": 1, "flights": 3, "": 2, "3": 3, "third": 3, "the first tab": 1, "last": 3, "the old song video": 4}.items():
             self.assertEqual(tabs.pick(TABS, wish)["number"], number, wish)
         with self.assertRaises(ValueError):
             tabs.pick(TABS, "weather")
@@ -201,7 +204,10 @@ class ScreenTest(unittest.TestCase):
                 return screen._tab({"way": "close", **job}), closed
 
         cauta = [{**TABS[0], "title": "Cauta", "address": "http://localhost:8420/", "front": True}, {**TABS[2], "front": False}]
-        self.assertEqual(close(TABS, words="bbc")[1], ["1"])
+        self.assertEqual([tab["number"] for tab in close(TABS, words="bbc")[1]], [1])
+        self.assertEqual([tab["number"] for tab in close(TABS, display="2")[1]], [4])  # the one showing on that display
+        with self.assertRaisesRegex(ValueError, "Cauta's own page"):
+            close(TABS, number=5)
         self.assertEqual(asked, [])
         said, closed = close(TABS, words="weather")  # not in the owner's browser
         self.assertIn("your own browser window", said)
@@ -209,6 +215,37 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual((close(cauta)[1], asked.pop()), ([], {"action": "close"}))  # never Cauta's own page
         with self.assertRaisesRegex(ValueError, "Say which tab"):
             close(cauta, own=None)
+
+    def test_videos_play_in_the_owners_profile(self):
+        screen, done, whose = Pretend(), [], {"a": "Work", "b": "Mina"}
+        screen.profile = "Mina"
+        screen.browser = type("Own", (), {"pause": lambda self, only: False})()
+        screen._their_browser = lambda job: ("Google Chrome", 1)
+        screen._profile_of = lambda pid, tab: screen.profiles.setdefault(tab["id"], whose[tab["id"]])
+        screen._button = lambda pid, which: (7, "Pause keyboard shortcut k")
+
+        def ask(browser, pid=0, way="", tab=None, address=""):
+            done.extend([(way, tab["number"], address)] if way else [])
+            return TABS
+
+        with patch("screen.tabs.ask", ask), patch("screen.player.find", lambda words: ("https://www.youtube.com/watch?v=2", "New song")):
+            self.assertIn("display 2", screen.play("new song"))
+            self.assertEqual(done, [("go", 4, "https://www.youtube.com/watch?v=2")])  # in the old video's tab, in their own profile
+            done.clear()
+            self.assertIn("Pressed Pause in “Old song", screen.media("pause"))  # also on the other display
+            self.assertEqual(done[0][:2], ("switch", 4))
+            self.assertEqual(screen.media("play"), "")  # it plays already
+            done.clear()
+            other = {**TABS[3], "number": 6, "title": "Theirs - YouTube", "address": "https://www.youtube.com/watch?v=9", "front": False}
+            screen._button = lambda pid, which: None if done[-1][1] == 4 else (7, "Next (SHIFT+n)")
+            TABS.append(other)
+            self.addCleanup(lambda: other in TABS and TABS.remove(other))
+            self.assertEqual(screen.media("next"), "")  # no such button here: the owner's other video is left alone
+            self.assertEqual([number for _, number, _ in done], [4])
+            TABS.remove(other)
+            done.clear()
+            screen._tab({"way": "new", "words": "bbc.com"})
+            self.assertEqual(done, [("new", 4, "https://bbc.com")])
 
     def test_an_opened_app_gets_a_moment(self):
         screen, tries = Screen(None), []

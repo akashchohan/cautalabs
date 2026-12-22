@@ -32,4 +32,5 @@ for _ in $(seq 100); do
 done
 echo "  Cauta did not come back. Look with: systemctl status cauta"; exit 1'
 step "5. Restart Cauta" ssh "$PI" "$restart"
+[ -d "$HOME/Library/Application Support/Cauta" ] && step "6. Give Cauta.app on this Mac the new programs" mac/programs.sh
 echo "Done. Cauta's code is in ~/$DEST on $PI."

@@ -38,6 +38,13 @@ class ActingTest(unittest.TestCase):
         self.assertTrue(4 <= told.count("[breath]") <= 9, told.count("[breath]"))
         self.assertTrue(1 <= len(re.findall(r"\[(swallow|sniff|clear throat)\]", told)) <= 3)
 
+    def test_sighs_are_rare(self):
+        actor = Actor(3)
+        told = [actor.prepare("[sigh] Unfortunately that one is closed. [sigh] Sadly the other one too.", now=100.0 + 20 * n) for n in range(10)]
+        self.assertEqual(" ".join(told).count("[sigh]"), 1)
+        self.assertIn("[sigh]", actor.prepare("Unfortunately the shop is closed today.", now=500.0))
+        self.assertTrue(Actor(1).prepare("Weeell, that depends on you.", now=100.0).endswith("Welll, that depends on you."))
+
     def test_marks_by_the_model_stay_alone(self):
         self.assertEqual(Actor(1).prepare("[chuckle] Fair enough.", now=100.0), "[chuckle] Fair enough.")
         self.assertEqual(Actor(1).prepare("Canberra.", now=100.0), "Canberra.")

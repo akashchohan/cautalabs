@@ -336,9 +336,42 @@ class Sounds:
 PERFORMS = {"orpheus": set(Orpheus.KNOWS), "drama": set(SOUNDS) - {"breath", "swallow"}}  # those two it only whispers
 
 
+STRETCHED = re.compile(r"^((?:so{2,}|hm{2,}|oh{2,}|o{2,}h|wel{3,}|a+h{2,}|mm+|um{2,}))\b[\s.,…]*(?=\S)", re.IGNORECASE)  # “Sooo...” at the start
+LONGER, LONGEST = 1.5, 0.95  # times as long, but not over this many seconds
+
+
+def longer(sound: np.ndarray, times: float, rate: int) -> np.ndarray:
+    """The same pitch, only slower: short pieces laid over each other where the waves fit best."""
+    size, look = int(rate * 0.04), int(rate * 0.012)
+    half, fade = size // 2, np.hanning(size).astype(np.float32)
+    sound = np.pad(sound, (0, size + look))
+    out, weight, place = np.zeros(int(len(sound) * times) + size, np.float32), np.zeros(int(len(sound) * times) + size, np.float32), 0
+    for at in range(0, int((len(sound) - size - look) * times), half):
+        want = int(at / times)
+        if at:  # shift a little, so that it carries on the wave of the piece before
+            goes_on = sound[place + half : place + half + size]
+            shifts = range(max(0, want - look), min(len(sound) - size, want + look), 6)
+            place = max(shifts, key=lambda s: float(sound[s : s + len(goes_on)] @ goes_on), default=want)
+        out[at : at + size] += sound[place : place + size] * fade
+        weight[at : at + size] += fade
+    return (out / np.maximum(weight, 0.3))[: int((len(sound) - size - look) * times)]
+
+
+def drawn_out(voice, word: str, speaker: str) -> np.ndarray:
+    """One word such as “Sooo”, spoken alone and really stretched, then a small pause."""
+    said = np.concatenate([part.reshape(-1) for _, part in voice.pieces(f"{word}...", speaker)])
+    loud = np.flatnonzero(np.abs(said) > 0.02 * np.abs(said).max())
+    said, rate = said[loud[0] : loud[-1] + 1], voice.model.sample_rate
+    return np.pad(longer(said, max(1.0, min(LONGER, LONGEST * rate / len(said))), rate), (0, int(rate * 0.22)))
+
+
 def perform(voice, name: str, text: str, speaker: str, sounds: Sounds) -> Iterator[tuple[int, np.ndarray]]:
     """Speak a prepared text: words by the voice, sounds from the recordings in between."""
     rate, part = voice.model.sample_rate, ""
+    if name == "turbo" and (first := STRETCHED.match(re.sub(r"^(\s*\[(?!breath)[a-z ]+\])+\s*", "", text, flags=re.IGNORECASE))):
+        yield rate, drawn_out(voice, first[1], speaker)
+        before, _, rest = text.partition(first[0])
+        text = before + rest[:1].upper() + rest[1:]
     for piece in re.split(r"(\[[a-z ]+\])", text, flags=re.IGNORECASE):
         wish = piece[1:-1].lower() if piece.startswith("[") else ""
         sound = sounds.get(wish, rate) if wish in SOUNDS and wish not in PERFORMS.get(name, ()) else None

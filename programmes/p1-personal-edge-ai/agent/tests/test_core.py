@@ -476,6 +476,38 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(await again.receive_json(), {"final": "hi"})
             await again.close()
 
+    async def test_every_page_shows_the_same(self):
+        await self.log_in()
+        news = await self.client.get("/news?page=web")
+        await news.content.readuntil(b"\n\n")  # the version
+
+        async def next_news():
+            return json.loads((await news.content.readuntil(b"\n\n")).decode().removeprefix("data: "))
+
+        reply = await self.client.put("/page?page=app", json={"theme": "light", "loud": "1.4"})
+        self.assertEqual(await reply.json(), {"theme": "light", "loud": "1.4"})
+        self.assertEqual(await next_news(), {"choices": {"theme": "light", "loud": "1.4"}})
+        self.assertEqual((await self.client.put("/page", json={"password": "x"})).status, 400)
+        await self.client.put("/page?page=web", json={"theme": "dark"})  # its own change is not sent back to it
+        await (await self.client.post("/commands", json={"text": "uptime", "page": "app"})).read()
+        self.assertIn("chat", await next_news())
+        news.close()
+
+    async def test_it_knows_its_owner(self):
+        await self.log_in()
+        self.assertEqual((await self.client.put("/owner", json={"name": "<b>"})).status, 400)
+        await self.client.put("/owner", json={"name": "Mina", "chrome": "Mina B."})
+        status = await (await self.client.get("/status")).json()
+        self.assertEqual((status["name"], status["chrome"]), ("Mina", "Mina B."))
+        asked = []
+        async with self.helper(MAC, lambda job: asked.append(job) or [{"text": "TABS none"}]):
+            await self.send("play some jazz")
+        self.assertEqual((asked[-1]["do"], asked[-1]["profile"]), ("play", "Mina B."))
+        older = lambda job: [{"error": "'play'"}] if job["do"] == "play" else asked.append(job) or [{"text": "Playing it."}]  # noqa: E731
+        async with self.helper(MAC, older):  # an app that was not updated yet
+            self.assertEqual((await self.send("play some jazz"))["result"]["text"], "Playing it.")
+        self.assertEqual((asked[-1]["do"], asked[-1]["action"]), ("browser", "play"))
+
     async def test_speaking(self):
         await self.log_in()
         ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}

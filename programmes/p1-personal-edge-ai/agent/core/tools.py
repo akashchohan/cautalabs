@@ -38,7 +38,11 @@ TOOLS = {
         {**ANGLES, "part": ("string", "look closer at one quarter: " + ", ".join(PARTS))},
         [],
     ),
-    "move_camera": ("Turn or zoom the user's camera to any angle, without a photo." + RANGE, ANGLES, []),
+    "move_camera": (
+        "Turn or zoom the user's camera to any angle, without a photo, bring it home, or switch it off." + RANGE,
+        {**ANGLES, "home": ("boolean", "true: back to the middle at normal zoom"), "off": ("boolean", "true: home, then off")},
+        [],
+    ),
     "track_person": (
         "Make the camera follow the person in view by itself (on), or stop (off).",
         {"on": ("boolean", "")},
@@ -83,10 +87,12 @@ TOOLS = {
         ["target"],
     ),
     "mac_media": (
-        "Control sound on the user's Mac.",
+        "Control sound on the user's Mac: also skips or stops the song or video that plays in their browser, on any display, "
+        "and chooses the microphone and speaker.",
         {
-            "action": ("string", "play_pause, next, previous, mute, unmute or volume"),
+            "action": ("string", "play, pause, next (skip), previous, mute, unmute, volume, microphone or speaker"),
             "percent": ("number", "for volume"),
+            "words": ("string", "for microphone or speaker: the name of the one to use, such as AirPods. Empty tells which there are"),
         },
         ["action"],
     ),
@@ -103,13 +109,13 @@ TOOLS = {
         ["purpose", "script"],
     ),
     "mac_play": (
-        "Play music or a video for the user, from YouTube in Cauta's browser window.",
+        "Play music or a video for the user, from YouTube in their own Chrome. It takes the place of the one that plays now.",
         {"words": ("string", "the song, artist, mood or video")},
         ["words"],
     ),
     "browser": (
         "Your own separate Chrome window on the user's Mac. Use it only for research you do by yourself over several pages, "
-        "for videos you play, or when it is the window in front. For anything in the browser the user has open, use the "
+        "or when it is the window in front. For anything in the browser the user has open, use the "
         "screen tool instead. Pages stay open: when they say “click that story”, "
         "“go back” or “close it”, they mean the tab in front, so act there and never open the page again or search "
         "for it. Every step returns the tabs, the page's text and the numbered things on screen. "
@@ -137,13 +143,13 @@ TOOLS = {
         "Stop when the user moves the mouse.",
         {
             "action": ("string", "see, picture (the front window), whole_picture (one display), front (bring an app forward), window (move a window to a display, or change its size, in one step), zoom (the page or document larger or smaller), tab (a tab of their browser, in one step), move, click, drag, scroll, type or key"),
-            "display": ("string", "for window: 1, 2, other, big or small. For whole_picture, and for x and y in that picture: 1 or 2"),
+            "display": ("string", "for tab: 1 or 2, the display that tab is on. For window: 1, 2, other, big or small. For whole_picture, and for x and y in that picture: 1 or 2"),
             "place": ("string", "for window: left, right, top, bottom, full, center, larger or smaller. Empty keeps its size"),
             "to_window": ("string", "for drag: drop it in the window of this app or with this title, on any display. The easiest way to move files between Finder windows"),
             "to_display": ("number", "for drag: to_x and to_y are in the picture of this display"),
             "app": ("string", "for see, picture, front, scroll or tab: an app's name. Empty means the one in front"),
             "window": ("string", "for front: words from the window's title"),
-            "number": ("number", "the thing to click, move to, scroll in or drag"),
+            "number": ("number", "the thing to click, move to, scroll in or drag. For tab: its number in the TABS list, the surest way"),
             "x": ("number", "instead of number: pixels from the left in the last picture"),
             "y": ("number", "pixels from the top"),
             "to_number": ("number", "for drag: where to drop it"),
@@ -152,7 +158,7 @@ TOOLS = {
             "button": ("string", "for click: left or right"),
             "times": ("number", "for click: 2 for a double click. For zoom: how many steps. For scroll: how many half pages, 1 to 10"),
             "way": ("string", "for scroll: down, up, top, bottom, left or right. For zoom: in, out or reset. For tab: switch, close or new"),
-            "words": ("string", "for type: it goes where the keys go now, so click the box first. For tab: words from its title, next or previous; for new, the address"),
+            "words": ("string", "for type: it goes where the keys go now, so click the box first. For tab: words from its title, next, previous, last, or a place such as third; for new, the address"),
             "keys": ("string", "for key: such as cmd+w, or several: cmd+l, escape"),
         },
         ["action"],
@@ -221,6 +227,16 @@ SCREEN_DETAILS = {"display", "to_display", "to_window", "place", "app", "window"
 
 class Refused(Exception):
     """The tool may not do this now. The message goes to the model."""
+
+
+async def play(mac: Link, words: str) -> str:
+    """In the owner's own Chrome. A Mac that still runs older programs plays it in Cauta's window."""
+    try:
+        return (await mac.ask({"do": "play", "words": words}, 60))["text"]
+    except LinkError as error:
+        if str(error) != "'play'":
+            raise
+        return (await mac.ask({"do": "browser", "action": "play", "words": words}, 60))["text"]
 
 
 class Tools:
@@ -339,7 +355,13 @@ class Tools:
 
     # ---- Camera ----
 
-    async def _move_camera(self, right=None, up=None, zoom=None, relative=True) -> str:
+    async def _move_camera(self, right=None, up=None, zoom=None, relative=True, home=False, off=False) -> str:
+        if home is True or off is True:
+            await self._working("Bringing the camera home")
+            await self.camera.move("centre")
+            if off is True:
+                await self.tell({"type": "camera_off"})  # an open picture on the page would keep it on
+            return "It is back in the middle" + (", and goes off in a moment." if off is True else ".")
         angles = {n: float(v) for n, v in (("right", right), ("up", up), ("zoom", zoom)) if v is not None}
         if angles:
             await self._working("Turning the camera")
@@ -410,8 +432,12 @@ class Tools:
         await self._working("Opening it on your Mac")
         return (await self.mac.ask({"do": "open", "target": target}))["text"]
 
-    async def _mac_media(self, action: str, percent: float | None = None) -> str:
-        return (await self.mac.ask({"do": "media", "action": action, "percent": percent}))["text"]
+    async def _mac_media(self, action: str, percent: float | None = None, words: str = "") -> str:
+        await self._working("Changing the sound on your Mac")
+        done = (await self.mac.ask({"do": "media", "action": action, "percent": percent, "words": words}))["text"]
+        if action in ("microphone", "speaker") and words:
+            await self.tell({"type": "sound", "kind": action, "words": words})  # the page hears and speaks through it too
+        return done
 
     async def _mac_status(self) -> str:
         await self._working("Checking your Mac")
@@ -440,7 +466,7 @@ class Tools:
 
     async def _mac_play(self, words: str) -> str:
         await self._working(f"Finding {words}")
-        return (await self.mac.ask({"do": "browser", "action": "play", "words": words}, 60))["text"]
+        return await play(self.mac, words)
 
     async def _browser(self, action: str, **details) -> str | list[dict]:
         job = {"do": "browser", "action": action, **{n: v for n, v in details.items() if n in BROWSER_DETAILS}}

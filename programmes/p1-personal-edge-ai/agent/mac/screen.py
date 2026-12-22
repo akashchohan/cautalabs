@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import player
 import tabs
 from browser import RISKY, NeedsYes
 
@@ -72,6 +73,9 @@ class Screen:
         self.marks = {}
         self.ring, self.hiding = None, None  # Cauta's sign beside the cursor, and the clock that takes it away
         self.opened = -60.0  # when an app was opened last; it needs a moment to appear
+        self.profile = ""  # the owner's Chrome profile, set on Cauta's page
+        self.profiles = {}  # whose Chrome window each one is
+        self.player = ""  # the video Cauta started last
         self.known, self.known_at = [], 0.0  # the displays, looked up again after a few seconds
 
     def do(self, job: dict) -> dict:
@@ -94,7 +98,7 @@ class Screen:
                     return {"text": done}
                 time.sleep(0.6 if job.get("way") != "new" else 1.5)  # a page needs a moment
                 try:
-                    return {"text": f"{done}\n{self._see(str(self._their_browser(job)[1]))}"}
+                    return {"text": f"{done}\n{self._see(str(self._their_browser({**job, 'way': ''})[1]))}"}
                 except ValueError as problem:
                     return {"text": f"{done} {problem}"}
             if action == "zoom":
@@ -122,7 +126,9 @@ class Screen:
             windows, displays, front = self._find("")[1], self._displays(), {}
             for window in windows:
                 front.setdefault(self._on(window, displays), f"{window['app']}: {window['title'][:80] or 'no title'}")
-            return "ON THEIR SCREEN " + "; ".join(f"display {number}: {what}" for number, what in sorted(front.items()))
+            browser = next((w for w in windows if w["app"] in tabs.BROWSERS and w["pid"] != self._own_pid()), None)
+            return ("ON THEIR SCREEN " + "; ".join(f"display {number}: {what}" for number, what in sorted(front.items()))
+                    + (f"\nTHEIR {self._tabs(browser['app'], browser['pid'])}" if browser else "")).strip()  # fmt: skip
         except (ValueError, OSError, subprocess.TimeoutExpired):
             return ""
         finally:
@@ -140,6 +146,11 @@ class Screen:
 
     def _see(self, app: str | None = None) -> str:
         seen = self._hands("see", app=self._pid(app))
+        if not app and self._is_cauta(seen):  # they talk to Cauta, but mean the window behind it
+            window = self._find("")[0]
+            self._hands("front", app=str(window["pid"]), window=window["title"])
+            time.sleep(0.25)
+            seen = self._hands("see", app=str(window["pid"]))
         try:
             self._allowed(seen)
         except ValueError as problem:  # the page may not be read, but what else is open there is useful
@@ -182,12 +193,16 @@ class Screen:
         return {"picture": shot["picture"], "text": f"A picture of {f'display {number}' if whole and number else 'the display with the cursor' if whole else 'the front window'}, {wide} by {high} pixels. "
                                                     "For x and y, use the pixels of this picture, from its top left corner."}  # fmt: skip
 
+    @staticmethod
+    def _is_cauta(seen: dict) -> bool:
+        return seen["app"] == "Cauta" or bool(OWN.search(seen.get("address") or "")) or (seen.get("title") or "").startswith("Cauta - ")
+
     # ---- Touching ----
 
     def _act(self, action: str, job: dict) -> None:
         if action in ("type", "key"):
             return self._keys(action, job)
-        place = self._place(job)
+        place = self._spot(job)
         if action == "scroll" and not place:
             place = self._middle(job)
         spot = self._hands("what", **place) if place else {}
@@ -195,7 +210,7 @@ class Screen:
             self._allowed(spot)
         if action == "drag":
             goal = {"number": job.get("to_number"), "x": job.get("to_x"), "y": job.get("to_y"), "display": job.get("to_display")}
-            goal = self._inside(str(job["to_window"]), spot) if job.get("to_window") else self._place(goal)
+            goal = self._inside(str(job["to_window"]), spot) if job.get("to_window") else self._spot(goal)
             if not place or not goal:
                 raise ValueError("A drag needs a start (number, or x and y) and an end (to_window, to_number, or to_x and to_y)")
             end = self._hands("what", **goal)
@@ -244,7 +259,7 @@ class Screen:
                 raise NeedsYes(f"{does} and press Enter in {here['app']} ({here['title']})")
         self._hands(action, **{"words" if action == "type" else "keys": words})
 
-    def _place(self, job: dict) -> dict:
+    def _spot(self, job: dict) -> dict:
         if job.get("number") is not None:
             return {"number": int(job["number"])}
         if job.get("x") is None or job.get("y") is None:
@@ -339,12 +354,55 @@ class Screen:
     # ---- Tabs of the owner's browser ----
 
     def _their_browser(self, job: dict) -> tuple[str, int]:
-        """The owner's Safari or Chrome and its process: the one named, else the one whose window is furthest in front."""
+        """The owner's Safari or Chrome and its process: the one named, else the one whose window is furthest in front.
+        New pages always go to Chrome when the owner has named a profile there."""
         named, own = str(job.get("app") or "").lower(), self._own_pid()
+        if not named and self.profile and job.get("way") == "new":
+            named = "chrome"
         for window in self._hands("see", app="Dock")["windows"]:
             if window["app"] in tabs.BROWSERS and window["pid"] != own and named in window["app"].lower():
                 return window["app"], window["pid"]
-        return next((name for name in tabs.BROWSERS if named and named in name.lower()), "Safari"), 0
+        usual = "Google Chrome" if self.profile else "Safari"
+        return next((name for name in tabs.BROWSERS if named and named in name.lower()), usual), 0
+
+    def _profile_of(self, pid: int, tab: dict) -> str:
+        """Whose Chrome window this is. Its title says so: “Page - Google Chrome - Name”. It never changes, so it is
+        looked up once; only a window that is not in front has to come forward for that."""
+        if tab["id"] not in self.profiles:
+            title = self._hands("see", app=str(pid))["title"]
+            if not title.startswith(tab["name"][:40]):
+                self._hands("front", app=str(pid), window=tab["name"])
+                time.sleep(0.25)
+                title = self._hands("see", app=str(pid))["title"]
+            self.profiles[tab["id"]] = title.rpartition("Google Chrome - ")[2].strip() if "Google Chrome - " in title else ""
+        return self.profiles[tab["id"]]
+
+    def _mine(self, pid: int) -> list[dict]:
+        """The tabs of the owner's own profile. If it has no window yet, one is opened through Chrome's menu."""
+        for last_try in (False, True):
+            all_tabs, mine = tabs.ask("Google Chrome", pid), {}
+            for tab in all_tabs:
+                if tab["id"] not in mine:
+                    mine[tab["id"]] = not self.profile or self.profile.lower() in self._profile_of(pid, tab).lower()
+                    if mine[tab["id"]]:
+                        break  # the front one of them is enough
+            if found := [tab for tab in all_tabs if mine.get(tab["id"], self.profile.lower() in self.profiles.get(tab["id"], "").lower())]:
+                return found
+            if last_try:
+                raise ValueError(f"Chrome has no profile called {self.profile}")
+            self._open_profile(pid)
+
+    def _open_profile(self, pid: int) -> None:
+        self._hands("front", app=str(pid), window="")
+        for label in ("profiles", self.profile.lower()):
+            time.sleep(0.4)
+            things = self._hands("see", app=str(pid))["things"]
+            spot = next((i for i, t in enumerate(things) if t and t["kind"].startswith("menu") and t["label"].lower().startswith(label)), None)
+            if spot is None:
+                self._hands("key", keys="escape")
+                raise ValueError(f"Chrome has no profile called {self.profile}")
+            self._press(spot)
+        time.sleep(1.5)
 
     def _tabs(self, app: str, pid: int) -> str:
         if app not in tabs.BROWSERS or pid == self._own_pid():
@@ -354,13 +412,20 @@ class Screen:
         except (ValueError, subprocess.TimeoutExpired):
             return ""
 
-    @staticmethod
-    def _tab_list(all_tabs: list[dict]) -> str:
-        def words(tab: dict) -> str:
+    def _tab_list(self, all_tabs: list[dict]) -> str:
+        """Window by window, with the display each one is on, so “the other screen” and “the third tab” are clear."""
+        displays, out, window = self._displays(), [], None
+        for tab in all_tabs[:50]:
+            if tab["window"] != window:
+                window = tab["window"]
+                place = f"display {self._on(tab, displays)}" if len(displays) > 1 else ""
+                about = ", ".join(part for part in ("in front" if window == 1 else "", place, self.profiles.get(tab["id"], "")) if part)
+                out.append(f"\n  window {window}{f' ({about})' if about else ''}:")
             host = urlsplit(tab["address"]).hostname or ""
             private = any(host == s or host.endswith("." + s) for s in NEVER_SITES)
-            return f"{tab['number']}{' (in front)' if tab['front'] else ''} {host if private else tab['title'][:60] or host or 'empty'}"
-        return "; ".join(words(tab) for tab in all_tabs[:40])
+            what = "Cauta's own page, never touch" if OWN.search(tab["address"]) else host if private else tab["title"][:60] or host or "empty"
+            out.append(f" {tab['number']}{' (showing)' if tab['front'] else ''} {what};")
+        return "".join(out)
 
     def _tab(self, job: dict) -> str:
         (browser, pid), way = self._their_browser(job), job.get("way") or "switch"
@@ -372,13 +437,11 @@ class Screen:
                 address = f"https://{address}"
             if address and urlsplit(address).scheme not in ("http", "https"):
                 raise ValueError("Only web addresses can be opened")
-            if not pid:
-                subprocess.run(["open", "-a", browser, *([address] if address else [])], check=True, timeout=8)
-                return f"Opened {browser}."
-            tabs.ask(browser, pid, "new", "", address)
-            self._hands("front", app=str(pid), window="")
-            return "Opened a new tab."
+            return f"Opened a new tab{self._new_tab(browser, pid, address)}."
         all_tabs, words, number = tabs.ask(browser, pid) if pid else [], str(job.get("words") or ""), job.get("number")
+        if job.get("display") and number is None:  # “the tab on the small screen”
+            displays = self._displays()
+            all_tabs = [tab for tab in all_tabs if str(self._on(tab, displays)) == str(job["display"]).strip()] or all_tabs
         try:
             if way == "close" and not words and number is None and (not all_tabs or OWN.search(tabs.pick(all_tabs, "")["address"])):
                 raise ValueError(f"The tab in front is Cauta itself. Say which tab to close: {self._tab_list(all_tabs)}")
@@ -389,11 +452,38 @@ class Screen:
             # It is not in the owner's browser, so they mean the page in Cauta's own Chrome window.
             done = self.browser.do({"action": way, **({"words": words} if words else {})})["text"]
             return f"{'Closed it' if way == 'close' else 'In front now'} in your own browser window. {done[:300]}"
-        self._point_at(pid, tab)
-        tabs.ask(browser, pid, way, str(tab["number"]))
+        if way == "close" and OWN.search(tab["address"]):
+            raise ValueError("That tab is Cauta's own page. The user closes that one themself")
         if way == "switch":
-            self._hands("front", app=str(pid), window="")
-        return f"{'Closed' if way == 'close' else 'In front now'}: {tab['title'][:80] or 'the tab'}."
+            self._show_tab(browser, pid, tab)
+        else:
+            self._point_at(pid, tab)
+            tabs.ask(browser, pid, "close", tab)
+        return f"{'Closed' if way == 'close' else 'In front now'}: {tab['title'][:80] or 'the tab'}{self._place(tab)}."
+
+    def _place(self, tab: dict) -> str:
+        displays = self._displays()
+        return f", on display {self._on(tab, displays)}" if len(displays) > 1 else ""
+
+    def _new_tab(self, browser: str, pid: int, address: str) -> str:
+        """In the owner's own profile. Says where it went."""
+        if not pid:
+            subprocess.run(["open", "-a", browser], check=True, timeout=8)
+            for _ in range(20):
+                time.sleep(0.25)
+                pid = self._their_browser({"app": browser})[1]
+                if pid:
+                    break
+            time.sleep(0.6)
+        first = self._mine(pid)[0] if browser == "Google Chrome" and pid else None
+        tabs.ask(browser, pid, "new", first, address)
+        self._hands("front", app=str(pid or browser), window="")
+        return self._place(first) + (f", in the profile {self.profiles[first['id']]}" if self.profiles.get(first["id"]) else "") if first else ""
+
+    def _show_tab(self, browser: str, pid: int, tab: dict) -> None:
+        self._point_at(pid, tab)
+        tabs.ask(browser, pid, "switch", tab)
+        self._hands("front", app=str(pid), window="")  # its window is the first one now
 
     def _point_at(self, pid: int, tab: dict) -> None:
         """Move the cursor to the tab first, so the owner sees which one is meant. The tab is then closed or shown by its
@@ -401,11 +491,79 @@ class Screen:
         title = tab["title"].strip().lower()[:30]
         try:
             things = self._hands("see", app=str(pid))["things"] if title else []
-            spot = next((t for t in things if t and t["kind"] in ("choice", "tab") and title in t["label"].lower()), None)
+            x, y, wide, high = tab["box"]
+            spot = next((t for t in things if t and t["kind"] in ("choice", "tab") and title in t["label"].lower()
+                         and x <= t["at"][0] <= x + wide and y <= t["at"][1] <= y + high), None)  # fmt: skip
             if spot:
+                self._approach({"x": spot["at"][0], "y": spot["at"][1]})
                 self._hands("move", x=spot["at"][0], y=spot["at"][1])
         except (ValueError, KeyError):
             pass  # the tab itself still works
+
+    # ---- Music and videos in the owner's browser ----
+
+    def play(self, words: str) -> str:
+        """The first YouTube result, in the owner's own Chrome profile. One thing plays at a time: a new video takes the
+        tab of the old one."""
+        address, title = player.find(words)
+        with self.lock:
+            self._ring()
+            self.browser.pause(only=True)
+            browser, pid = self._their_browser({"app": "chrome"})
+            old = next(iter(self._playing(self._mine(pid))), None) if pid else None
+            if old:
+                tabs.ask(browser, pid, "go", old, address)
+                self._hands("front", app=str(pid), window="")
+                where = self._place(old)
+            else:
+                where = self._new_tab(browser, pid, address)
+                pid = pid or self._their_browser({"app": "chrome"})[1]
+            self.player = address
+            for _ in range(8):  # some pages wait for a click before they play
+                time.sleep(0.5)
+                button = self._button(pid, "play_pause")
+                if button and button[1].lower().startswith("play"):
+                    self._press(button[0])
+                    break
+                if button:
+                    break
+            return f"Playing {title} on YouTube{where}."
+
+    def _playing(self, all_tabs: list[dict]) -> list[dict]:
+        """Tabs that can play something, the likeliest first: what Cauta started, what is showing, then the rest."""
+        found = [tab for tab in all_tabs if player.PLAYERS.search(tab["address"])]
+        return sorted(found, key=lambda tab: (tab["address"].partition("&")[0] != self.player, not tab["front"]))
+
+    def _press(self, number: int) -> None:
+        """Click a thing from the list, also when it is on the other display."""
+        self._approach(self._hands("what", number=number))
+        self._hands("click", number=number, button="left", times=1)
+
+    def _button(self, pid: int, which: str) -> tuple[int, str] | None:
+        """A player's button as macOS names it, such as “Pause keyboard shortcut k”."""
+        fits = {"play_pause": r"(pause|play)( |$|\()(?!all|list|next)", "next": r"next\b", "previous": r"previous\b"}[which]
+        things = self._hands("see", app=str(pid))["things"]
+        found = [(i, t["label"]) for i, t in enumerate(things) if t and t["kind"] == "button" and re.match(fits, t["label"], re.IGNORECASE)]
+        return next((f for f in found if "shortcut" in f[1].lower() or "(" in f[1]), found[0] if found else None)
+
+    def media(self, action: str) -> str:
+        """Play, pause or skip in the owner's browser. Empty when nothing there can play. Its tab comes to the front on
+        whichever display it is, and the cursor presses the button."""
+        with self.lock:
+            browser, pid = self._their_browser({"app": "chrome"} if self.profile else {})
+            found = self._playing(tabs.ask(browser, pid) if pid else [])
+            # Only pause may look further, for the one that plays. Play and skip stay with the first: skipping in another
+            # tab would lose what the owner had open there.
+            for tab in found[: 4 if action == "pause" else 1]:
+                self._ring()
+                self._show_tab(browser, pid, tab)
+                time.sleep(0.4)
+                button = self._button(pid, "play_pause" if action in ("play", "pause") else action)
+                if not button or action in ("play", "pause") and not button[1].lower().startswith(action):
+                    continue  # this one is already as wished, so another one is meant
+                self._press(button[0])
+                return f"Pressed {button[1].split(' keyboard')[0]} in “{tab['title'][:60]}”{self._place(tab)}."
+            return ""
 
     def _inside(self, wish: str, start: dict) -> dict:
         """A free spot in another window, to drop something there."""

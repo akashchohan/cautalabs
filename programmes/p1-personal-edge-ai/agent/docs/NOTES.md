@@ -39,6 +39,8 @@ A spoken yes counts only from the learned voice; until the author has taught it,
 - Tests: `CAUTA_APP_STAY_OFF=1` opens it without starting anything.
 - No Apple notarisation (needs a paid developer account), so a copy downloaded from the internet would be blocked at first. The one built here opens normally.
 
+**How changes reach the app.** The page comes from the Pi, so page changes show by themselves. The Mac programs (voice, helper, ears) are copied by `deploy.sh` to `~/Library/Application Support/Cauta/programs`; the app looks every 4 seconds, takes them when their version is newer than its own build, and starts the three again. Only Swift changes need a new .dmg, and macOS then asks for microphone and automation again (no signing certificate).
+
 ## Control
 
 **One video at a time.** `_one_player` in `mac/browser.py`: a new video uses the same YouTube tab and silences the others. Closing the last tab ends the window, so no blank tab stays. "Close the previous tab" and the like go to a model, because on 2026-12-22 the quick command closed a tab of the author's that was not meant. In the author's own browser the cursor glides to the tab first.
@@ -82,7 +84,12 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 - **Pages that fill late:** the BBC page read as empty until `_settle` in `mac/browser.py` waited for the page to stand still.
 - **Pi desktop:** after a user switch, the top bar or wallpaper was missing. The likely cause is the Pi's own starter script giving up when the login screen's session ends.
 
+- "Next" once went on to the owner's own video tab and changed it, and my test then closed that tab. Now only pause may look at other tabs. Tests in the owner's browser: remember tabs by what was opened, not by "address not seen before", and wait until the owner is away.
+- Tabs of one browser share `localStorage`, so a page cannot see there whether another page changed something (`shown` in `app.js`).
+
 ## Voice
+
+Breaths are breaths **in**: the old recordings were breaths out, which sound like sighs, so they are turned around, without the low part. A stretched first word ("Sooo", "Hmmm") is spoken alone and made 1.5 times as long at the same pitch (`drawn_out` in `mac/voice.py`), because the voice itself hardly lengthens it. "Weeell" is read as "wheel", so it becomes "Welll".
 
 | Voice | Size, licence | First sound | Speed | Notes |
 | --- | --- | --- | --- | --- |

@@ -215,6 +215,12 @@
   <dialog id="settings" class="glass" aria-label="Settings">
     <div class="top"><h2>Settings</h2><button class="icon close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
     <article>
+      <h3>You</h3>
+      <label class="field">Your name<input id="your-name" maxlength="40" autocomplete="off" placeholder="What Cauta calls you"></label>
+      <label class="field">Your Chrome profile<input id="your-chrome" maxlength="40" autocomplete="off" placeholder="The name Chrome shows"></label>
+      <p id="your-note">Web pages and videos open in this profile. The Mac app and every browser share these settings.</p>
+    </article>
+    <article>
       <h3>Appearance</h3>
       <div id="theme" class="segments" role="radiogroup" aria-label="Appearance"></div>
     </article>

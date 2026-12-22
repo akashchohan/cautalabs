@@ -116,10 +116,34 @@ final class Cauta: ObservableObject {
         try? await Task.sleep(for: .seconds(1))
     }
 
+    /// The programs inside the app, or newer ones that deploy.sh put on this Mac. So most updates need no new app, and
+    /// macOS does not ask for the permissions again.
+    private var programs: URL {
+        let newer = support.appendingPathComponent("programs")
+        let own = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return version(in: newer) > own ? newer : inside
+    }
+    private func version(in folder: URL) -> String {
+        (try? String(contentsOf: folder.appendingPathComponent("version"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+    private var runningVersion = ""
+
+    /// New programs have arrived: start again with them.
+    private func update() {
+        let now = version(in: programs)
+        defer { runningVersion = now }
+        guard on, !tasks.isEmpty, now != runningVersion else { return }
+        stopAll()
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            for part in Part.allCases where on && tasks[part] == nil { start(part) }
+        }
+    }
+
     private func start(_ part: Part) {
         let task = Process(), log = logs.appendingPathComponent("com.cauta.\(part.rawValue).log")
         task.executableURL = URL(fileURLWithPath: "/bin/bash")
-        task.arguments = [inside.appendingPathComponent("mac/\(part.rawValue).sh").path]
+        task.arguments = [programs.appendingPathComponent("mac/\(part.rawValue).sh").path]
         var around = ProcessInfo.processInfo.environment
         around["PATH"] = "\(inside.path)/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         around["CAUTA_PI"] = pi
@@ -170,6 +194,7 @@ final class Cauta: ObservableObject {
     // ---- What is ready ----
 
     func look() async {
+        update()
         var question = URLRequest(url: page.appendingPathComponent("ping"))
         question.timeoutInterval = 3
         let answer = try? await URLSession.shared.data(for: question)

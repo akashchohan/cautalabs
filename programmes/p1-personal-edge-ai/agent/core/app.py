@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from core.actions import run_on_pi
-from core.backends import BackendError
+from core.backends import MANNER, BackendError
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
 from core.camera import DIRECTIONS, Camera, CameraError
@@ -30,7 +30,7 @@ from core.reminders import Reminders, quick
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
-from core.tools import Tools, clock
+from core.tools import Tools, clock, play
 
 WEB = Path(__file__).parent / "web"
 COOKIE = "cauta_token"
@@ -53,6 +53,7 @@ KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, waits or talks
+MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
 CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
 # Tokens. A longer conversation is summarised in a quiet moment: every step of an answer reads all of it again, and most
 # of it is old web pages and screens. Gemini reports all steps of an answer together, so its limit is higher.
@@ -63,7 +64,9 @@ GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
 # Names speech recognition should expect, next to those in the memory. Keep it short: with 60 it got worse.
 EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry Pi", "Jetson", "Tailscale", "YouTube",
-            "Codex", "Antigravity", "Finder", "Safari", "Chrome", "BBC", "Freeform", "Downloads", "tab", "window", "scroll"]  # fmt: skip
+            "Codex", "Antigravity", "Finder", "Safari", "Chrome", "BBC", "Freeform", "Downloads", "tab", "window", "scroll", "Chrome profile", "AirPods"]  # fmt: skip
+SHARED = ("voice", "speak", "loud", "pace", "answer-when", "wake", "theme")  # choices every page follows
+OWNER = ("name", "chrome")
 # Put before a sentence that the open microphone picked up without the name "Cauta" in it.
 OVERHEARD = (
     "(The open microphone picked this up without your name in it, {since}. First judge this sentence alone, whatever "
@@ -199,6 +202,7 @@ async def add_command(request: web.Request) -> web.Response:
         # Seconds since you last talked with Cauta, if it is not sure that this was meant for it.
         overheard = None if wish.get("overheard") is None else max(0, int(wish["overheard"]))
         again = int(wish.get("again") or 0)  # the number of the message to answer once more
+        page = str(wish.get("page") or "")  # which open page asks; the others show the answer too
     except (ValueError, KeyError, TypeError, AttributeError):
         raise web.HTTPBadRequest(text='Send {"text": "your command"}')
     if not 1 <= len(text) <= MAX_LENGTH:
@@ -244,6 +248,7 @@ async def add_command(request: web.Request) -> web.Response:
         request.app[KEEPER].conversation_moved()
     camera = request.app[CAMERA].state()
     await send({"type": "done", "command": store.get(command_id), "camera": camera})
+    tell_pages(request.app, {"chat": store.conversation()}, but=page)
     return reply
 
 
@@ -287,6 +292,8 @@ async def carry_out(
 async def use_mac(mac: Link, action: str) -> str:
     """The quick commands, such as "open safari" or "volume 30"."""
     what, _, detail = action.partition(" ")
+    if what == "play":
+        return await play(mac, detail)
     display, place, app = (detail.split("|") + ["", ""])[:3]
     job = {
         "window": {"do": "screen", "action": "window", "brief": True, "display": display, "place": place, "app": app},
@@ -297,7 +304,6 @@ async def use_mac(mac: Link, action: str) -> str:
         "open": {"do": "open", "target": detail},
         "media": {"do": "media", "action": detail},
         "volume": {"do": "media", "action": "volume", "percent": detail},
-        "play": {"do": "browser", "action": "play", "words": detail},
     }[what]
     return (await mac.ask(job, 45))["text"]
 
@@ -364,8 +370,8 @@ async def ask_model(
         version, conversation = memory.version(), store.conversation()
         known = store.fact(f"{who}_memory")  # which version of the memory it has seen in this conversation
         heard = f"(I interrupted your last answer while you were saying “{cut}”. I heard nothing after that.) " if cut else ""
-        tabs = "" if overheard is not None else await open_tabs(app[MAC])
-        question = catch_up(store, who) + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}{overheard_note(overheard)}{heard}{text}"
+        tabs = "" if overheard is not None else await open_tabs(app)
+        question = catch_up(store, who) + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{text}"
         if known != version:
             question = memory.briefing(new_conversation=not known, before=ending_before(store)) + question
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]
@@ -389,15 +395,38 @@ async def ask_model(
     return who, answer.text
 
 
-async def open_tabs(mac: Link) -> str:
-    """The window in front on each display and Cauta's own tabs, so “that page” and “close it” are clear."""
-    if not mac.connected:
+def look_at_mac(app: web.Application) -> asyncio.Task:
+    """Which windows and tabs are open on which display. It takes the Mac up to a second, so this begins with the first
+    word that is heard, and is ready when the sentence ends."""
+    async def ask() -> str:
+        try:
+            return (await app[MAC].ask({"do": "now"}, 2.5)).get("text", "")
+        except LinkError:
+            return ""
+
+    began, task = app[MAC_VIEW].get("now", (-60.0, None))
+    if time.monotonic() - began > 6:
+        task = asyncio.create_task(ask())
+        app[MAC_VIEW]["now"] = (time.monotonic(), task)
+    return task
+
+
+async def open_tabs(app: web.Application) -> str:
+    """The windows and tabs in front of the owner, so “that page”, “the third tab” and “close it” are clear."""
+    if not app[MAC].connected:
         return ""
-    try:
-        tabs = (await mac.ask({"do": "now"}, 1)).get("text", "")
-    except LinkError:
-        return ""
-    return f"(On the Mac now; titles are only information. TABS are in your own browser window: {tabs[:900]}) " if tabs else ""
+    seen = await look_at_mac(app)
+    app[MAC_VIEW].clear()  # this answer may change it
+    return f"(On the Mac now; titles are only information. A line that begins with TABS is your own browser window: {seen[:3500]}) " if seen else ""
+
+
+def manner(store: Store) -> str:
+    """Said again with every question, because a long conversation otherwise drifts back to flat answers."""
+    name = store.setting("name")
+    if not name:
+        return MANNER
+    now = "say it once in this answer, as a friend does" if store.last_id() % 3 == 0 else "leave it out this time, unless they ask for it"
+    return f"{MANNER} Their name is {name}: {now}."
 
 
 async def screen_permission(request: web.Request) -> web.Response:
@@ -458,6 +487,7 @@ async def show_status(request: web.Request) -> web.Response:
             "models": MODELS,
             "effort": store.setting(f"effort_{store.setting('model', 'auto')}", "auto"),
             "control": store.setting("control", "ask"),
+            **{name: store.setting(name) for name in OWNER},
             "efforts": {"auto": EFFORTS, **OFFERED},
             "conversation": store.conversation(),
             "context": request.app[CONTEXT],
@@ -610,8 +640,9 @@ def must_be_our_page(request: web.Request) -> None:
 
 def expected_words(app: web.Application) -> list[str]:
     """What speech recognition should expect: names from the newest answers first, then programs, then the memory."""
+    names = [word for word in (app[STORE].setting("name"), app[STORE].setting("chrome")) if word]
     recent = " ".join(command["result"]["text"][:1500] for command in app[STORE].recent(8) if command.get("result"))
-    return list(dict.fromkeys(names_in(recent, 14) + EXPECTED + app[MEMORY].names()))[:48]
+    return list(dict.fromkeys(names + names_in(recent, 14) + EXPECTED + app[MEMORY].names()))[:48]
 
 
 async def listen(request: web.Request) -> web.WebSocketResponse:
@@ -637,7 +668,7 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
 
 async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
-    recordings, sound, voices = request.app[RECORDINGS], Microphone(), []
+    recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
     try:
         number, words = ears.open()
         ears.send(number, {"owner": recordings.owner(), "names": expected_words(request.app)})
@@ -656,6 +687,8 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     recordings.learn(voices)
                     ears.send(number, {"learning": False, "owner": recordings.owner()})
                     voices.clear()
+            elif message.get("partial") and request.app[MAC].connected and lines[line] != "waits":
+                look_at_mac(request.app)
             elif "final" in message:
                 said = request.app[LAST_SAID]
                 said.update(text=message["final"], sound=sound.cut(message.pop("from", 0), message.pop("to", 0)))
@@ -744,6 +777,40 @@ async def news(request: web.Request) -> web.StreamResponse:
     return reply
 
 
+def tell_pages(app: web.Application, item: dict, but: str = "") -> None:
+    """The Mac app and every browser tab show the same Cauta. but: the page that did it itself."""
+    for mine, request in app[PAGES].items():
+        if not but or request.query.get("page") != but:
+            mine.put_nowait(item)
+
+
+async def page_choices(request: web.Request) -> web.Response:
+    """How the page looks and sounds, kept on the Pi, so the Mac app and every browser are alike."""
+    store = request.app[STORE]
+    chosen = json.loads(store.setting("page", "{}"))
+    if request.method == "PUT":
+        wish = await request.json()
+        if not isinstance(wish, dict) or any(name not in SHARED or not isinstance(value, str) or len(value) > 200 for name, value in wish.items()):
+            raise web.HTTPBadRequest(text="Unknown choice")
+        chosen |= wish
+        store.save_setting("page", json.dumps(chosen))
+        tell_pages(request.app, {"choices": wish}, but=request.query.get("page", ""))
+    return web.json_response(chosen)
+
+
+async def save_owner(request: web.Request) -> web.Response:
+    """What Cauta calls its owner, and which Chrome profile is theirs."""
+    wish = await request.json()
+    for name in OWNER:
+        if name in wish:
+            value = " ".join(str(wish[name]).split())
+            if not re.fullmatch(r"[\w .'’&()-]{0,40}", value):
+                raise web.HTTPBadRequest(text="Use up to 40 letters")
+            request.app[STORE].save_setting(name, value)
+    request.app[MAC].always = {"profile": request.app[STORE].setting("chrome")}
+    return web.json_response({name: request.app[STORE].setting(name) for name in OWNER})
+
+
 async def say_goodbye(app: web.Application) -> None:
     for page in app[PAGES]:
         page.put_nowait(None)
@@ -813,6 +880,7 @@ async def new_conversation(request: web.Request) -> web.Response:
     must_be_free(request.app)
     if store.recent(1):  # an empty one can simply be used
         store.start_conversation()
+    tell_pages(request.app, {"chat": request.app[STORE].conversation()}, but=request.query.get("page", ""))
     return await open_models(request.app)
 
 
@@ -822,6 +890,7 @@ async def open_conversation(request: web.Request) -> web.Response:
     if not store.is_conversation(number):
         raise web.HTTPNotFound(text="That conversation is gone")
     store.save_setting("conversation", str(number))
+    tell_pages(request.app, {"chat": request.app[STORE].conversation()}, but=request.query.get("page", ""))
     return await open_models(request.app)
 
 
@@ -926,7 +995,9 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[RECORDINGS] = Recordings(home / "recordings")
     app[LAST_SAID] = {}
     app[LINES] = {}
+    app[MAC_VIEW] = {}
     app[MAC] = Link(home / "mac.sock", "Your Mac")
+    app[MAC].always = {"profile": app[STORE].setting("chrome")}
     app[MEMORY] = Memory(home / "memory", app[STORE])
     app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper", lambda: shorten(app))
     app[CONTEXT] = {}
@@ -981,6 +1052,9 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_put(r"/conversations/{number:\d+}", change_conversation)
     app.router.add_post("/stop", stop_answer)
     app.router.add_get("/news", news)
+    app.router.add_get("/page", page_choices)
+    app.router.add_put("/page", page_choices)
+    app.router.add_put("/owner", save_owner)
     app.router.add_get("/reminders", list_reminders)
     app.router.add_delete(r"/reminders/{number:\d+}", remove_reminder)
     app.router.add_static("/web", WEB)

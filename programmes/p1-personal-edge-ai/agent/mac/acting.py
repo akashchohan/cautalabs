@@ -14,7 +14,7 @@ SAD = re.compile(r"\b(i'm (so |really )?sorry|sorry to hear|passed away|died|dea
 FEELINGS = [
     (re.compile(r"\b(haha\w*|hilarious|funny|silly|joke|joking|ridiculous|lol)\b", re.IGNORECASE), "[laugh]", "[amused]"),
     (re.compile(r"\b(weird|strange|odd|bizarre|whoa|wow|no way|unbelievable|unexpected\w*|shocking|suspicious|creepy)\b", re.IGNORECASE), "[gasp]", "[surprised]"),
-    (re.compile(r"\b(couldn't|can't seem|didn't work|doesn't work|failed|unfortunately|sadly|annoying|out of luck)\b", re.IGNORECASE), "[sigh]", ""),
+    (re.compile(r"\b(unfortunately|sadly|such a shame|what a pity|out of luck)\b", re.IGNORECASE), "[sigh]", ""),
     (re.compile(r"\b(congrat\w*|well done|it works|it worked|finally|brilliant|fantastic|amazing|awesome|great news|nailed|proud|yay|woo\w*|let's go)\b", re.IGNORECASE), "", "[excited]"),
     (re.compile(r"\b(tired|sleepy|late at night|go to bed|get some sleep|boring)\b", re.IGNORECASE), "[yawn]", ""),
 ]  # fmt: skip
@@ -25,11 +25,13 @@ SPOKEN = [(re.compile(rf"\b{a}" + (r"\b" if a[-1].isalpha() else "")), b) for a,
     "do not": "don't", "does not": "doesn't", "did not": "didn't", "is not": "isn't", "are not": "aren't", "cannot": "can't",
     "could not": "couldn't", "would not": "wouldn't", "will not": "won't", "was not": "wasn't", "have not": "haven't",
 }.items()]  # fmt: skip
+SIGHS = 300.0  # seconds between two sighs, also those a model writes. More of them sound tired, not human
 NEW_ANSWER = 4.0  # seconds of quiet, then the next words begin a new answer
 LONG = 130  # characters: nobody says more in one breath
 
 
 def as_spoken(text: str) -> str:
+    text = re.sub(r"\b([Ww])e{2,}l+\b", r"\1elll", text)  # “Weeell” would be read as “wheel”
     for written, said in SPOKEN:
         text = written.sub(lambda m, said=said: said[0].upper() + said[1:] if m[0][0].isupper() else said, text)
     return text
@@ -53,6 +55,16 @@ class Actor:
         self.said = 0  # characters since the last breath
         self.since = 0  # sentences since the last other sound
         self.sad = False
+        self.sighed = -SIGHS
+
+    def _sighs(self, text: str, now: float) -> str:
+        """One sigh at most now and then. The others become a breath in, or nothing in the middle of a text."""
+        def one(found: re.Match) -> str:
+            if now - self.sighed >= SIGHS:
+                self.sighed = now
+                return found[0]
+            return "[breath]" if not found.start() else ""
+        return re.sub(r" {2,}", " ", re.sub(r"\[sigh\]", one, text, flags=re.IGNORECASE))
 
     def prepare(self, text: str, now: float | None = None) -> str:
         now = time.monotonic() if now is None else now
@@ -65,7 +77,7 @@ class Actor:
         for sentence in re.split(r"(?<=[.!?…])\s+(?=[\[\"'A-Z0-9])", as_spoken(text.strip())):
             if sentence:
                 out.append(self._sentence(sentence, len(text)))
-        return " ".join(out)
+        return self._sighs(" ".join(out), now)
 
     def _sentence(self, sentence: str, whole: int) -> str:
         words = MARK.sub("", sentence).strip()

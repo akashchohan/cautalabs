@@ -21,6 +21,7 @@ class Link:
         self.helper: asyncio.StreamWriter | None = None
         self.waiting: dict[int, asyncio.Queue] = {}
         self.count = 0
+        self.always = {}  # goes along with every message, such as the owner's Chrome profile
 
     @property
     def connected(self) -> bool:
@@ -67,7 +68,7 @@ class Link:
     def send(self, number: int, message: dict) -> None:
         if not self.connected:
             raise LinkError(f"{self.name} disconnected")
-        self.helper.write(json.dumps({"id": number, **message}).encode() + b"\n")
+        self.helper.write(json.dumps({"id": number, **self.always, **message}).encode() + b"\n")
 
     def close(self, number: int) -> None:
         self.waiting.pop(number, None)

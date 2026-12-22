@@ -12,6 +12,47 @@ const make = (tag, className = "", text = "") => {
 };
 const time = ms => (ms < 1000 ? `${ms.toFixed(ms < 10 ? 1 : 0)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
+// The Mac app and every browser tab are the same Cauta. Choices such as voice and colours are kept on the Pi, and what
+// one page does, the others show. The microphone and speaker belong to this device, so they stay here.
+const PAGE = Math.random().toString(36).slice(2);
+const SHARED = ["voice", "speak", "loud", "pace", "answer-when", "wake", "theme"];
+const shown = Object.fromEntries(SHARED.map(name => [name, localStorage.getItem(name)])); // by this page; tabs of one browser share the storage
+let toShare = {}, sharing = 0;
+function keep(name, value) {
+  localStorage.setItem(name, value);
+  shown[name] = String(value);
+  toShare[name] = String(value);
+  clearTimeout(sharing);
+  sharing = setTimeout(() => {
+    fetch(`/page?page=${PAGE}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(toShare) }).catch(() => {});
+    toShare = {};
+  }, 300);
+}
+function follow(choices) { // take over what was chosen on another page
+  const changed = Object.entries(choices).filter(([name, value]) => SHARED.includes(name) && shown[name] !== value);
+  for (const [name, value] of changed) {
+    localStorage.setItem(name, shown[name] = value);
+    if (name === "loud" || name === "pace") { byId(name).value = value; byId(name).dispatchEvent(new Event("show")); if (name === "loud") turnTo(1); }
+    if (name === "theme") showTheme(value);
+    if (name === "voice") { phrases.clear(); listVoices(); }
+    if (name === "speak") byId("speak").checked = value === "yes";
+    if (name === "answer-when") { when = value; showWhen(); }
+    if (name === "wake") { byId("auto-listen").checked = value !== "no"; if (value !== "no") waitForName(); else if (waiting) stopListening(); }
+  }
+}
+async function shareChoices() {
+  const chosen = await (await ask("/page")).json();
+  follow(chosen);
+  for (const name of SHARED) if (!(name in chosen) && localStorage.getItem(name) !== null) keep(name, localStorage.getItem(name)); // the first page tells the Pi
+}
+// Another page asked something or opened another conversation: show it here too, as soon as nothing goes on.
+let catching = 0;
+function catchUp() {
+  clearTimeout(catching);
+  if (busy || playing || question) return void (catching = setTimeout(catchUp, 1000));
+  ask("/commands").then(reply => reply.json()).then(list => showTurns(list.reverse())).catch(() => {});
+}
+
 async function ask(path, options) {
   const reply = await fetch(path, { cache: "no-store", ...options });
   if (reply.status === 401) location = "/login";
@@ -296,7 +337,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
     const reply = await ask("/commands", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, cut: cutAt, ...(overheard === null ? {} : { overheard }), ...(instead ? { again: Number(instead.dataset.id) } : {}) }),
+      body: JSON.stringify({ text, page: PAGE, cut: cutAt, ...(overheard === null ? {} : { overheard }), ...(instead ? { again: Number(instead.dataset.id) } : {}) }),
     });
     const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
     let half = "";
@@ -323,11 +364,15 @@ async function send(text, spoken = false, overheard = null, instead = null) {
         } else if (line.type === "working") {
           setState("cloud", line.text);
           addStep(line.text);
-          if (!soFar) sayAtOnce();
+          if (!soFar) sayAtOnce(line.text);
         } else if (line.type === "approve") {
           askOwner(turn, line);
         } else if (line.type === "approved") {
           question?.remove();
+        } else if (line.type === "sound") {
+          useDevice(line.kind, line.words);
+        } else if (line.type === "camera_off") {
+          if (byId("camera").open) byId("camera").close();
         } else if (line.type === "file") {
           const open = make("button", "chip", `Open ${line.name.replace("files/", "")}`);
           open.addEventListener("click", () => openMemory(line.name));
@@ -473,7 +518,8 @@ for (const [name, show] of [["loud", n => `${Math.round(n * 100)}%`], ["pace", n
   const slider = byId(name), write = () => (byId(`${name}-now`).textContent = show(Number(slider.value)));
   slider.value = localStorage.getItem(name) ?? 1;
   write();
-  slider.addEventListener("input", () => { localStorage.setItem(name, slider.value); write(); if (name === "loud") turnTo(1); });
+  slider.addEventListener("show", write);
+  slider.addEventListener("input", () => { keep(name, slider.value); write(); if (name === "loud") turnTo(1); });
   slider.addEventListener("change", () => playing || busy || sayAlso("This is how I sound now."));
 }
 let quiet = 0;
@@ -701,11 +747,18 @@ function watchLoudness() { // it moves the ring
 
 // Short phrases made ready beforehand, so there is no silence while Cauta thinks or starts on something longer.
 const phrases = new Map();
-const HUMS = ["[breath] Hmm...", "Um... [breath]", "Mm... let me think."];
-const STARTS = ["Hmm, let me have a look.", "[breath] Okay, um, one second.", "Right, let me check that."];
+const HUMS = ["[breath] Hmmm...", "Ohh... okay, hold on.", "Mm... let me think.", "Sooo... hmm."];
+let yourName = ""; // from Settings
+const STARTS = { // what it says at once when it begins to do something, before the model has written a word
+  play: () => ["[cheerful] Ooh, nice choice. Hang on.", "[amused] Hmm... good taste, by the way."],
+  look: () => ["Okay... let me peek at your screen.", "Hmm, let me see what's there."],
+  camera: () => ["[breath] Okay, let me have a look."],
+  other: () => [`Okay${yourName ? ` ${yourName}` : ""}... on it.`, "Hmmm... one second.", "Right, let me check that."],
+};
+const kindOf = words => /^finding/i.test(words) ? "play" : /camera/i.test(words) ? "camera" : /^mac: looking|screen/i.test(words) ? "look" : "other";
 function preparePhrases() {
   if (!naturalReady || phrases.size) return;
-  for (const words of [...HUMS, ...STARTS]) phrases.set(words, makeSpeech(words, new AbortController().signal, "&later=1"));
+  for (const words of [...HUMS, ...Object.values(STARTS).flatMap(list => list())]) phrases.set(words, makeSpeech(words, new AbortController().signal, "&later=1"));
 }
 let turns = 0;
 function sayReady(list) {
@@ -713,7 +766,7 @@ function sayReady(list) {
   const words = list[turns++ % list.length];
   if (phrases.get(words)?.pieces.length) say(words);
 }
-const sayAtOnce = () => sayReady(STARTS), hum = () => sayReady(HUMS);
+const sayAtOnce = doing => sayReady(STARTS[kindOf(doing)]()), hum = () => sayReady(HUMS);
 
 function sayAlso(words) {
   talking = true;
@@ -736,13 +789,13 @@ function listVoices() {
 }
 byId("speak").checked = localStorage.getItem("speak") === "yes";
 byId("speak").addEventListener("change", () => {
-  localStorage.setItem("speak", isSpeaking() ? "yes" : "no");
+  keep("speak", isSpeaking() ? "yes" : "no");
   hush();
   if (isSpeaking()) sayAlso("Okay, I'll read my answers aloud.");
   said = 0;
 });
 byId("voice").addEventListener("change", event => {
-  localStorage.setItem("voice", event.target.value);
+  keep("voice", event.target.value);
   phrases.clear();
   hush();
   sayAlso("This is how I sound.");
@@ -812,6 +865,14 @@ async function listDevices(askFirst = false) {
     }
     if (chosen && !found.some(device => device.deviceId === chosen)) byId(id).append(new Option("Your last choice (not connected)", chosen, false, true));
   }
+}
+// Cauta changed the Mac's microphone or speaker: use the same one here.
+async function useDevice(kind, words) {
+  const devices = await navigator.mediaDevices?.enumerateDevices() ?? [], wish = words.toLowerCase().replace(/s\b/g, "");
+  const found = devices.find(device => device.kind === (kind === "speaker" ? "audiooutput" : "audioinput") && isReal(device) && device.label.toLowerCase().includes(wish));
+  localStorage.setItem(kind, found?.deviceId ?? "");
+  if (kind === "speaker") return useSpeaker();
+  if (listening) { const onlyName = waiting; stopListening(); await startListening(onlyName); }
 }
 function offerFix(words, action) {
   Object.assign(byId("sound-fix"), { hidden: false, textContent: words, onclick: action });
@@ -1103,7 +1164,7 @@ addEventListener("keydown", event => {
 });
 function showWhen() {
   choose("answer-when", Object.keys(WHEN), when, key => WHEN[key][0], key => {
-    localStorage.setItem("answer-when", when = key);
+    keep("answer-when", when = key);
     showWhen();
   });
   byId("when-note").textContent = WHEN[when][1];
@@ -1111,7 +1172,7 @@ function showWhen() {
 showWhen();
 byId("auto-listen").checked = localStorage.getItem("wake") !== "no";
 byId("auto-listen").addEventListener("change", event => {
-  localStorage.setItem("wake", event.target.checked ? "yes" : "no");
+  keep("wake", event.target.checked ? "yes" : "no");
   if (event.target.checked) waitForName(); else if (waiting) stopListening();
 });
 
@@ -1159,7 +1220,7 @@ async function showReminders(list) {
   }));
 }
 function listenForNews() {
-  const line = new EventSource("/news");
+  const line = new EventSource(`/news?page=${PAGE}`);
   let version = "";
   line.addEventListener("version", ({ data }) => { // Cauta was updated: take the new page as soon as nothing is going on
     if (version && version !== data) {
@@ -1172,7 +1233,10 @@ function listenForNews() {
     version = data;
   });
   line.addEventListener("message", ({ data }) => {
-    const { text, due, missed } = JSON.parse(data), card = make("div", "reminder"), words = make("span", "", text), svg = CHECK.cloneNode(true);
+    const news = JSON.parse(data), { text, due, missed } = news;
+    if (news.choices) return follow(news.choices);
+    if (news.chat) return catchUp();
+    const card = make("div", "reminder"), words = make("span", "", text), svg = CHECK.cloneNode(true);
     words.append(make("small", "", `${missed ? "While you were away, " : ""}${new Date(due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`));
     card.append(svg, words);
     if (!byId("welcome").hidden) byId("welcome").append(card); else byId("log").append(card);
@@ -1221,7 +1285,7 @@ byId("compare-open").addEventListener("click", async () => {
       icon(false);
     });
     use.addEventListener("click", () => {
-      localStorage.setItem("voice", choice);
+      keep("voice", choice);
       phrases.clear();
       byId("voice").value = choice;
       mark();
@@ -1396,6 +1460,11 @@ function tag(id, words, kind = "") {
   byId(id).className = `tag ${kind}`;
 }
 
+for (const name of ["name", "chrome"]) byId(`your-${name}`).addEventListener("change", async event => {
+  await ask("/owner", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [name]: event.target.value }) }).catch(error => (byId("your-note").textContent = error.message));
+  showStatus();
+});
+
 async function showStatus() {
   try {
     const status = await (await ask("/status")).json();
@@ -1411,6 +1480,8 @@ async function showStatus() {
     showFull(status.context);
     fill("control", ["ask", "full"], status.control, value => value === "ask" ? "Ask me first" : "Full control");
     byId("control-note").textContent = CONTROL[status.control];
+    if (yourName !== (status.name ?? "")) { yourName = status.name; phrases.clear(); }
+    for (const name of ["name", "chrome"]) if (document.activeElement !== byId(`your-${name}`)) byId(`your-${name}`).value = status[name] ?? "";
     byId("model-name").textContent = title(status.model);
     const gemini = status.gemini.state;
     tag("gemini-state", gemini, gemini === "signed in" ? "" : "off");
@@ -1450,7 +1521,7 @@ byId("open-live").addEventListener("click", () => showLive(!document.body.classL
 // Light, dark, or the same as your computer.
 const systemLight = matchMedia("(prefers-color-scheme: light)");
 function showTheme(theme = localStorage.getItem("theme") ?? "auto") {
-  localStorage.setItem("theme", theme);
+  if (localStorage.getItem("theme") !== theme) keep("theme", theme);
   const light = theme === "light" || (theme === "auto" && systemLight.matches);
   for (const page of [document, apart?.document]) if (page) page.documentElement.dataset.theme = theme;
   ring.light = light;
@@ -1600,7 +1671,7 @@ function showTurns(commands) {
 async function openChat(number) { // without a number: a new one
   try {
     await stopAnswer();
-    await ask(number ? `/conversations/${number}` : "/conversations", { method: "POST" });
+    await ask(`/conversations${number ? `/${number}` : ""}?page=${PAGE}`, { method: "POST" });
     showTurns((await (await ask("/commands")).json()).reverse());
     setState("idle", listening ? hint() : "Ready");
     byId("chats").close();
@@ -1674,6 +1745,7 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
 (async () => {
   const [, reply] = await Promise.all([showStatus(), ask("/commands").catch(() => null)]);
   if (!reply) return;
+  shareChoices().catch(() => {});
   listenForNews();
   showReminders();
   const commands = (await reply.json()).reverse();

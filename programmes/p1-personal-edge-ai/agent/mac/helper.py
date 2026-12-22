@@ -16,6 +16,7 @@ import threading
 import time
 
 import calls
+import sound
 from browser import Browser, NeedsYes
 from screen import Screen
 
@@ -50,6 +51,8 @@ def script(words: str) -> str:
 
 def open_it(target: str) -> str:
     if re.match(r"https?://", target):
+        if screen.profile:  # in the owner's own Chrome profile, not wherever macOS would open it
+            return screen.do({"action": "tab", "way": "new", "words": target, "brief": True})["text"]
         run("open", target)
     elif re.fullmatch(r"[\w .&+'()-]{1,60}", target) and not target.startswith("-"):
         run("open", "-a", target)
@@ -86,7 +89,7 @@ def in_players(level: int) -> str:
     return f"The Mac cannot change this speaker, so {' and '.join(done)} now plays at {level}%."
 
 
-def media(action: str, percent: float | None = None) -> str:
+def media(action: str, percent: float | None = None, words: str = "") -> str:
     global asked
     if action == "volume":
         asked = max(0, min(100, round(float(percent))))
@@ -99,14 +102,21 @@ def media(action: str, percent: float | None = None) -> str:
             return in_players(0 if action == "mute" else asked)
         script(f"set volume output muted {'true' if action == 'mute' else 'false'}")
         return "Muted." if action == "mute" else "Sound is on."
-    words = {"play_pause": "playpause", "next": "next track", "previous": "previous track"}[action]
-    for app in ("Spotify", "Music"):
+    if action in ("microphone", "speaker"):
+        return f"The Mac now uses {sound.use(action, words)} as its {action}." if words else f"It uses {sound.current(action)}. There are: {', '.join(sound.devices(action))}."
+    words = {"play_pause": "playpause", "play": "play", "pause": "pause", "next": "next track", "previous": "previous track"}[action]
+    playing = [app for app in ("Spotify", "Music") if is_open(app) and script(f'tell application "{app}" to player state as string') == "playing"]
+    if not playing and (done := screen.media(action)):
+        return done
+    for app in playing or ("Spotify", "Music"):
         if is_open(app):
             script(f'tell application "{app}" to {words}')
             return f"Done in {app}."
-    if action == "play_pause" and chrome.pause():
+    if action in ("play_pause", "pause") and chrome.pause(only=action == "pause"):
         return "Done in Cauta's browser."
-    return "Neither Spotify nor Music is open."
+    if action in ("next", "previous"):
+        return f"What is open has no {action} one. Play something else instead."
+    return "Nothing is open that plays music or a video."
 
 
 def status() -> str:
@@ -118,7 +128,7 @@ def status() -> str:
     shortcuts = run("shortcuts", "list").splitlines()
     return (
         f"{'The screen is locked. ' if locked else f'Front app: {front}. '}Battery: {battery[0] if battery else 'none'}. "
-        f"Volume: {'set on the speaker itself, the Mac cannot read or change it' if level is None else f'{level}%'}.\n"
+        f"Microphone: {sound.current('microphone')}. Speaker: {sound.current('speaker')}. Volume: {'set on the speaker itself, the Mac cannot read or change it' if level is None else f'{level}%'}.\n"
         f"Open: {', '.join(sorted(set(apps))[:40])}\nShortcuts: {', '.join(shortcuts[:80]) or 'none'}"
     )
 
@@ -137,7 +147,8 @@ def shortcut(name: str, input: str = "") -> str:
 
 ACTIONS = {
     "open": lambda job: open_it(job["target"]),
-    "media": lambda job: media(job["action"], job.get("percent")),
+    "media": lambda job: media(job["action"], job.get("percent"), str(job.get("words") or "")),
+    "play": lambda job: screen.play(job["words"]),
     "status": lambda job: status(),
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",
@@ -166,6 +177,7 @@ def main() -> None:
 
         def work(job: dict) -> None:
             start = time.perf_counter()
+            screen.profile = str(job.get("profile", screen.profile))
             try:
                 result = ACTIONS[job["do"]](job)
                 answer = result if isinstance(result, dict) else {"text": result}

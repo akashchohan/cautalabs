@@ -22,7 +22,7 @@ Last updated: 2026-12-22
 | Mac control: apps, sound, status, Shortcuts, AppleScript, and a real browser (open, search, read, scroll, click, type, play music) | Working, tested with real models. See `NOTES.md` |
 | The whole Mac screen: see, click, drag, scroll, type, keys, in any app | Working through "Cauta Hands", tested with real windows and a real model. See `NOTES.md` |
 | Commands on the Pi | Working, in a closed room (`core/shell.py`): it sees only the owner's files |
-| **Cauta.app for the Mac** (`mac/app/`, packed as `dist/Cauta.dmg`, 20 MB) | Built on 2026-12-22. Menu bar, own glass window, a setup window that lists every permission and account, on and off in one switch. Tested: start, quit, crash, self-healing, a whole talk with the window closed. **Not yet tried by the author:** installing it, the microphone and automation questions of macOS. See `NOTES.md` |
+| **Cauta.app for the Mac** (`mac/app/`, packed as `dist/Cauta.dmg`, 20 MB) | Built on 2026-12-22. Menu bar, own glass window, a setup window that lists every permission and account, on and off in one switch. Tested: start, quit, crash, self-healing, a whole talk with the window closed. The author runs the copy in `dist/`; the .dmg of 2026-12-22 22:00 or later must be installed once. After that `./deploy.sh` gives it new Mac programs without a new build. See `NOTES.md` |
 | Voice, hearing and Mac helper start at Mac login | Working (`com.cauta.voice`, `com.cauta.helper`, `com.cauta.ears`). When Cauta.app is switched on it takes over from them and removes them; `mac/start-at-login.sh` brings them back |
 | Codex as a third brain | Not built. Needs the author's yes for a download on the Pi, then a `core/backends/codex.py`. Sign-in: `codex login --device-auth`, after switching device login on in ChatGPT's security settings |
 | Talking to Cauta | Runs on the Mac first (`com.cauta.ears`), the Jetson is the reserve. Rehearsed with made-up voices: it learns the owner's voice, ignores others, stops when interrupted, pauses during a call. The author is trying it since 2026-12-22 |
@@ -30,6 +30,10 @@ Last updated: 2026-12-22
 | Wake on "Cauta" without a click; stop when talked over | Working in rehearsal with computer voices. Limits in `NOTES.md` |
 | Look: black and white with the logo's colours for what is chosen or alive. Green glow = on and at home, blue = cloud, amber = needs a yes. Your words: white on dark, black on light. The cursor is a small logo | Working, light and dark |
 | The owner's own Safari and Chrome: knows the tabs, scrolls, clicks, switches, closes. A tab that is not there is looked for in Cauta's own window. "Scroll down" and "next tab" need no model | Working, checked in the author's Chrome on 2026-12-22 |
+| Everything opens in the owner's own Chrome profile (Settings, "You": name and profile, kept on the Pi only) | Working, checked in the real Chrome on 2026-12-22: new tab, play, a second video in the same tab, pause, next. The Profiles menu, for when no window of that profile is open, is not tested |
+| Knows each tab: list by window and display goes along with every question (`now`, asked when the first word is heard) | Working. "Third tab" counts in the window in front |
+| Personality: a small comment first, stretched words, the owner's name about one time in three, breaths in, one sigh in 5 minutes at most | Working with the real models and the usual voice (18 test questions). Not yet judged by the author |
+| The app and every browser show the same: look, voice, loudness, pace, listening choices, and new messages | Working between two pages (`/page`, `/news`). Microphone and speaker stay per device |
 | Two displays: move, resize and zoom windows, drop files across displays | Working, checked on the author's real displays on 2026-12-22 |
 | Answers as cards, numbered sources, tables, Copy on code, jump to the newest | Working, light, dark and phone size |
 | Pages reload themselves after an update | Working |
@@ -77,7 +81,8 @@ mac/start-at-login.sh ears                 # hearing on the Mac (first run: mac/
 jetson/deploy.sh                           # ears on the Jetson, after setup-user.sh
 ./desktop-icon.sh                          # set up the Pi's desktop (once)
 ssh cauta@rasp5 'systemctl status cauta'
-mac/app/build.sh                           # build Cauta.app and dist/Cauta.dmg (`app`: only the app)
+mac/app/build.sh dmg                       # build dist/Cauta.dmg (without `dmg` also dist/Cauta.app; not while that one runs)
+mac/programs.sh                            # give the installed app new Mac programs (deploy.sh does this too)
 ssh cauta@rasp5 'cd cauta && .venv/bin/python -m core.check'            # what is ready: service, accounts, camera
 ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.password'      # change the password
 ssh -t cauta@rasp5 '~/.local/bin/claude auth login --claudeai'          # Claude account
@@ -102,7 +107,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
-0. The author installs `dist/Cauta.dmg` and goes through its setup window; fix what stops them. Then, with their yes: a signing certificate made on this Mac (without it macOS asks for the microphone and automation again after every new build), Codex, and an app for the Pi. The real pinch waits for a new build of Cauta Hands.
+0. The author quits Cauta, installs the new `dist/Cauta.dmg` into Applications and opens that one. Until then the open app runs older Mac programs (the Pi copes with both). Then, with their yes: a signing certificate made on this Mac (without it macOS asks for the microphone and automation again after every new build), Codex, and an app for the Pi. The real pinch waits for a new build of Cauta Hands.
 1. The author teaches Cauta their voice (sound menu, five sentences), then tune the waits and limits in `ears.py`.
 2. Check "follow me" with a person in the picture.
 3. The author compares the voices (sound menu) and picks one. Then delete the ones not wanted, after asking: Drama 3 alone is 24 GB.

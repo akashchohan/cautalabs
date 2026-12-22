@@ -1,60 +1,76 @@
-"""The tabs of the owner's own browsers: which are open, go to one, close one, open a new one. Done at once by macOS."""
+"""The tabs of the owner's own browsers: which are open and in which window, go to one, close one, open a new one.
+Done at once by macOS."""
 
 import json
+import re
 import subprocess
 
-# Chrome counts its tabs from 1, and its windows have an active tab; Safari has a current tab.
-CODE = """function run([name, pid, way, goal, address]) {
+# Chrome counts its tabs from 1, and its windows have an active tab; Safari has a current tab. A window is named by its
+# id, because the order of the windows changes whenever one comes to the front.
+CODE = """function run([name, pid, way, id, at, address]) {
   const app = Application(Number(pid) || name), safari = name === "Safari", out = [];
   if (!pid && !app.running()) return "[]";
   const windows = app.windows().filter(w => { try { return w.tabs.length > 0 } catch { return false } });
-  let count = 0;
+  const w = windows.find(w => String(w.id()) === id) || windows[0], t = Number(at) - 1;
+  const show = n => { if (safari) w.currentTab = w.tabs[n]; else w.activeTabIndex = n + 1; w.index = 1; };
   if (way === "new") {
-    if (!windows.length) { safari ? app.Document().make() : app.Window().make(); }
-    const w = windows[0] || app.windows[0], tab = app.Tab(address ? { url: address } : {});
-    if (windows.length) { w.tabs.push(tab); if (safari) w.currentTab = w.tabs[w.tabs.length - 1]; else w.activeTabIndex = w.tabs.length; }
-    else if (address) { (safari ? w.currentTab : w.activeTab).url = address; }
+    if (!w) {
+      safari ? app.Document().make() : app.Window().make();
+      if (address) { const first = app.windows[0]; (safari ? first.currentTab : first.activeTab).url = address; }
+      return "[]";
+    }
+    w.tabs.push(app.Tab(address ? { url: address } : {}));
+    show(w.tabs.length - 1);
     return "[]";
   }
+  if (way === "close") { w.tabs[t].close(); return "[]"; }
+  if (way === "switch") { show(t); return "[]"; }
+  if (way === "go") { w.tabs[t].url = address; show(t); return "[]"; }
   windows.forEach((w, i) => {
-    const titles = safari ? w.tabs.name() : w.tabs.title(), links = w.tabs.url(), now = (safari ? w.currentTab.index() : w.activeTabIndex());
-    titles.forEach((title, t) => {
-      count += 1;
-      out.push({ number: count, title: title || "", address: links[t] || "", front: t + 1 === now, window: i + 1, name: w.name() });
-      if (String(count) !== goal) return;
-      if (way === "close") w.tabs[t].close();
-      if (way === "switch") { if (safari) w.currentTab = w.tabs[t]; else w.activeTabIndex = t + 1; w.index = 1; }
-    });
+    const titles = safari ? w.tabs.name() : w.tabs.title(), links = w.tabs.url(), now = safari ? w.currentTab.index() : w.activeTabIndex(), b = w.bounds();
+    titles.forEach((title, t) => out.push({ number: out.length + 1, title: title || "", address: links[t] || "", front: t + 1 === now,
+      window: i + 1, id: String(w.id()), at: t + 1, name: w.name(), box: [b.x, b.y, b.width, b.height] }));
   });
   return JSON.stringify(out);
 }"""
 BROWSERS = ("Safari", "Google Chrome")
+PLACES = {word: i for i, words in enumerate(("first 1st", "second 2nd", "third 3rd", "fourth 4th", "fifth 5th", "sixth 6th", "seventh 7th", "eighth 8th")) for word in words.split()}
+EMPTY = {"the", "tab", "page", "one", "my", "that", "this", "of", "to", "in", "a", "video", "song"}  # they fit any tab or none
 
 
-def ask(browser: str, pid: int = 0, way: str = "", goal: str = "", address: str = "") -> list[dict]:
-    """With its process number, the owner's Chrome is never mixed up with Cauta's own."""
-    done = subprocess.run(["osascript", "-l", "JavaScript", "-e", CODE, browser, str(pid or ""), way, goal, address], capture_output=True, text=True, timeout=8)
+def ask(browser: str, pid: int = 0, way: str = "", tab: dict | None = None, address: str = "") -> list[dict]:
+    """With its process number, the owner's Chrome is never mixed up with Cauta's own. tab: one from the list."""
+    where = [str(tab["id"]), str(tab["at"])] if tab else ["", ""]
+    done = subprocess.run(["osascript", "-l", "JavaScript", "-e", CODE, browser, str(pid or ""), way, *where, address], capture_output=True, text=True, timeout=8)
     if done.returncode:
         raise ValueError(f"{browser} did not answer: {done.stderr.strip()[-160:]}")
     return json.loads(done.stdout or "[]")
 
 
 def pick(tabs: list[dict], wish: str) -> dict:
-    """The tab that is meant: a number, next, previous, the one in front (empty), or words from its title or address."""
+    """The tab that is meant: a number of the list, third, next, previous, last, the one in front (empty), or words from
+    its title or address."""
     if not tabs:
         raise ValueError("That browser has no open tab")
     wish = wish.strip().lower()
-    now = next((i for i, tab in enumerate(tabs) if tab["front"]), 0)
+    now = next((tab for tab in tabs if tab["front"]), tabs[0])
+    same = [tab for tab in tabs if tab["window"] == now["window"]]
     if wish in ("", "this", "front"):
-        return tabs[now]
+        return now
     if wish in ("next", "previous", "last"):
-        same = [tab for tab in tabs if tab["window"] == tabs[now]["window"]]
-        at = same.index(tabs[now])
-        return same[-1] if wish == "last" else same[(at + (1 if wish == "next" else -1)) % len(same)]
+        return same[-1] if wish == "last" else same[(same.index(now) + (1 if wish == "next" else -1)) % len(same)]
+    place = PLACES.get(wish.removeprefix("the ").removesuffix(" tab").strip())
+    if place is not None:  # counted in the window they look at, as a person counts
+        if place < len(same):
+            return same[place]
+        raise ValueError(f"The window in front has only {len(same)} tabs")
     if wish.isdigit() and 1 <= int(wish) <= len(tabs):
         return tabs[int(wish) - 1]
-    for fits in (lambda tab: wish in tab["title"].lower(), lambda tab: wish.replace(" ", "") in tab["address"].lower(),
-                 lambda tab: all(word in f"{tab['title']} {tab['address']}".lower() for word in wish.split())):  # fmt: skip
+    for fits in (lambda tab: wish in tab["title"].lower(), lambda tab: wish.replace(" ", "") in tab["address"].lower()):
         if found := [tab for tab in tabs if fits(tab)]:
             return found[0]
+    words = [word for word in re.findall(r"\w+", wish) if word not in EMPTY]
+    scores = [sum(word in f"{tab['title']} {tab['address']}".lower() for word in words) for tab in tabs]
+    if words and max(scores) > len(words) / 2:
+        return tabs[scores.index(max(scores))]
     raise ValueError(f"No tab fits “{wish}”")

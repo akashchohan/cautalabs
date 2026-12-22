@@ -66,6 +66,7 @@ class RouterTest(unittest.TestCase):
     def test_quick_mac_commands_need_no_model(self):
         for said, action in {
             "Hey Cauta, open Safari": "open safari",
+            "open spotify for me please": "open spotify",
             "please open the app visual studio code": "open visual studio code",
             "set the volume to 30%": "volume 30",
             "pause the music": "media play_pause",

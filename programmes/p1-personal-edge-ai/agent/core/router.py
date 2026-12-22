@@ -42,7 +42,7 @@ TURN = re.compile(
 
 
 # Quick things on the Mac, done at once without a model.
-OPEN = re.compile(r"(?:please )?(?:open|launch|start) (?:up )?(?:the )?(?:app )?([\w .+&-]{2,40}?)(?: app)?(?: on my mac)?(?: please)?")
+OPEN = re.compile(r"(?:please )?(?:open|launch|start) (?:up )?(?:the )?(?:app )?([\w .+&-]{2,40}?)(?: app)?(?: on my mac)?(?: for me)?(?: please)?")
 VOLUME = re.compile(r"(?:set |turn )?(?:the )?volume (?:to |at )?(\d{1,3})(?: ?%| percent)?")
 PLAY = re.compile(r"play (?:the song |some |me )?(.{2,80}?) (?:on|from) youtube|play (?:the song|some) (.{2,80})")
 SOUND = {
@@ -52,6 +52,18 @@ SOUND = {
     "pause the music": "play_pause",
     "play music": "play_pause",
     "play the music": "play_pause",
+    "stop the music": "pause",
+    "stop the song": "pause",
+    "stop the video": "pause",
+    "pause the song": "pause",
+    "pause the video": "pause",
+    "skip": "next",
+    "skip it": "next",
+    "skip this": "next",
+    "skip that": "next",
+    "skip this song": "next",
+    "skip the song": "next",
+    "next video": "next",
     "next song": "next",
     "next track": "next",
     "previous song": "previous",
@@ -126,6 +138,7 @@ def route(text: str) -> Route:
     """Look at what was typed and decide who does it."""
     # "  Hey Cauta, uptime! " becomes "uptime"
     tidy = re.sub(r"^((hey|ok|okay),? )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip().lower().rstrip("?.!"))
+    tidy = re.sub(r"^(?:ok|okay|yeah|now|please),? (?=\S)", "", tidy)
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")

@@ -175,6 +175,9 @@ main { grid-area: main; overflow-y: auto; scrollbar-width: thin; scrollbar-color
 .tools .again { display: none; }
 .turn:last-child.cloud .tools .again { display: inline-flex; } /* only the newest answer can be made again */
 
+.field { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: .45rem 0; }
+.field input { flex: 0 0 min(13rem, 58%); min-width: 0; padding: .5rem .8rem; border-radius: .8rem; border: 1px solid var(--line); background: var(--card); color: inherit; font: inherit; }
+.field input:focus { outline: 2px solid var(--cloud); outline-offset: 1px; }
 input[type=range] { width: 100%; accent-color: var(--home); margin: .1rem 0 .3rem; cursor: pointer; }
 .menu output { float: right; color: var(--soft); font-variant-numeric: tabular-nums; }
 #compare { width: min(38rem, 94vw); border-radius: 1.8rem; padding: 1.1rem 1.4rem 1.4rem; }

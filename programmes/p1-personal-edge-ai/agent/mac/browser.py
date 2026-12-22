@@ -254,12 +254,12 @@ class Browser:
         shot = self._call("Page.captureScreenshot", format="jpeg", quality=60)
         return {"text": f"This is {self._where()}.", "picture": shot["data"]}
 
-    def pause(self) -> bool:
-        """Pause or go on with a video in this window. False if there is none."""
+    def pause(self, only: bool = False) -> bool:
+        """Pause or go on with a video in this window (only: never go on). False if there is none."""
         with self.lock:
             if not self.process or self.process.poll() is not None:
                 return False
-            return self._run("(v => v ? (v.paused ? v.play() : v.pause(), true) : false)(document.querySelector('video'))")
+            return self._run(f"(v => v ? (v.paused ? {'0' if only else 'v.play()'} : v.pause(), true) : false)(document.querySelector('video'))")
 
     def volume(self, percent: int) -> bool:
         """How loud a video in this window plays. False if there is none."""
