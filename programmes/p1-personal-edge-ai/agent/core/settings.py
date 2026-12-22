@@ -3,6 +3,7 @@
 import ipaddress
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # The core may listen on Tailscale (D-018), or on this machine alone for tests.
 ALLOWED = [
@@ -17,16 +18,20 @@ class Settings:
     host: str
     port: int
     token: str = field(repr=False)  # keeps the token out of logs and error messages
+    database: Path
 
 
 def read_settings() -> Settings:
     host = os.environ.get("CAUTA_HOST", "127.0.0.1")
     port = int(os.environ.get("CAUTA_PORT", "8420"))
     token = os.environ.get("CAUTA_TOKEN", "")
+    # Outside the code folder, so a deploy can never touch it (D-020).
+    default_database = Path.home() / ".local/share/cauta/cauta.db"
+    database = Path(os.environ.get("CAUTA_DB", default_database))
 
     address = ipaddress.ip_address(host)
     if not any(address in network for network in ALLOWED):
         raise SystemExit(f"CAUTA_HOST={host} is not a Tailscale address; not starting.")
     if len(token) < 32:
         raise SystemExit("CAUTA_TOKEN is missing or shorter than 32 characters; not starting.")
-    return Settings(host, port, token)
+    return Settings(host, port, token, database)

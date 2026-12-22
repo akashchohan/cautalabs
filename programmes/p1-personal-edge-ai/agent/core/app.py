@@ -1,14 +1,19 @@
-"""The web server: checks the token, then serves the page."""
+"""The web server: checks the token, serves the page, and takes in commands."""
 
 import hmac
+import time
 from pathlib import Path
 
 from aiohttp import web
 
+from core.store import Store
+
 HERE = Path(__file__).parent
 COOKIE = "cauta_token"
 THIRTY_DAYS = 30 * 24 * 60 * 60
+MAX_LENGTH = 2000
 TOKEN = web.AppKey("token", str)
+STORE = web.AppKey("store", Store)
 
 
 def is_right_token(app: web.Application, given: str) -> bool:
@@ -52,11 +57,41 @@ async def ping(request: web.Request) -> web.Response:
     return web.Response(text="pong")
 
 
-def make_app(token: str) -> web.Application:
+async def add_command(request: web.Request) -> web.Response:
+    """Save the command first. Nothing may act on a command that is not saved."""
+    if request.content_type != "application/json":
+        raise web.HTTPUnsupportedMediaType(text="Send JSON")
+    try:
+        text = (await request.json())["text"].strip()
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise web.HTTPBadRequest(text='Send {"text": "your command"}')
+    if not 1 <= len(text) <= MAX_LENGTH:
+        raise web.HTTPBadRequest(text=f"A command needs 1 to {MAX_LENGTH} characters")
+
+    store = request.app[STORE]
+    start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
+    command_id = store.add_command(text)
+    store.add_step(command_id, "pi", "save", (time.perf_counter() - start) * 1000)
+    return web.json_response(store.get(command_id), status=201)
+
+
+async def list_commands(request: web.Request) -> web.Response:
+    return web.json_response(request.app[STORE].recent())
+
+
+async def close_store(app: web.Application) -> None:
+    app[STORE].close()
+
+
+def make_app(token: str, database: Path) -> web.Application:
     app = web.Application(middlewares=[require_token])
     app[TOKEN] = token
+    app[STORE] = Store(database)
+    app.on_cleanup.append(close_store)
     app.router.add_get("/login", show_login)
     app.router.add_post("/login", log_in)
     app.router.add_get("/", show_page)
     app.router.add_get("/ping", ping)
+    app.router.add_get("/commands", list_commands)
+    app.router.add_post("/commands", add_command)
     return app
