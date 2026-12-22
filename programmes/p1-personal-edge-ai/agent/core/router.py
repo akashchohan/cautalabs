@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-# Every command Cauta knows. Anything that is not here is refused.
+# Fixed commands. They run without any model. Anything else is a question for Claude.
 #   what you type: (which machine does it, the name of the action there)
 KNOWN = {
     "uptime": ("pi", "uptime"),
@@ -12,8 +12,8 @@ KNOWN = {
 
 @dataclass(frozen=True)
 class Route:
-    node: str  # "pi", "mac", or "none" if the command is refused
-    action: str  # the action's name on that machine, or "" if refused
+    node: str  # "pi", "mac", "claude", or "none" if there is nothing to do
+    action: str  # the action's name on that machine, or "" if there is none
     reason: str  # one short sentence for the log: why this decision?
 
 
@@ -23,4 +23,6 @@ def route(text: str) -> Route:
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
-    return Route("none", "", "I don't know that command yet")
+    if not tidy:
+        return Route("none", "", "Nothing was typed")
+    return Route("claude", "", "Not a fixed command, so Claude answers")

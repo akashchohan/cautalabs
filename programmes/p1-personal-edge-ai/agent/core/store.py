@@ -13,15 +13,22 @@ CREATE TABLE IF NOT EXISTS commands (
 CREATE TABLE IF NOT EXISTS steps (
     id         INTEGER PRIMARY KEY,
     command_id INTEGER NOT NULL REFERENCES commands(id),
-    node       TEXT NOT NULL,  -- the machine that did the work: pi or mac
+    node       TEXT NOT NULL,  -- who did the work: pi, mac or claude
     name       TEXT NOT NULL,
     ms         REAL NOT NULL   -- how long it took, by that machine's stopwatch
 );
 CREATE TABLE IF NOT EXISTS results (
     command_id INTEGER PRIMARY KEY REFERENCES commands(id),
-    node       TEXT NOT NULL,  -- pi, mac, or none if refused
+    node       TEXT NOT NULL,  -- pi, mac, claude or none
     reason     TEXT NOT NULL,  -- why it went there
     text       TEXT NOT NULL   -- what came back
+);
+CREATE TABLE IF NOT EXISTS usage (
+    command_id INTEGER PRIMARY KEY REFERENCES commands(id),
+    backend    TEXT NOT NULL,  -- claude, later antigravity or a local model
+    model      TEXT NOT NULL,
+    tokens_in  INTEGER NOT NULL,
+    tokens_out INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS steps_by_command ON steps(command_id);
 """
@@ -61,6 +68,16 @@ class Store:
                 (command_id, node, reason, text),
             )
 
+    def add_usage(
+        self, command_id: int, backend: str, model: str, tokens_in: int, tokens_out: int
+    ) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT INTO usage (command_id, backend, model, tokens_in, tokens_out)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (command_id, backend, model, tokens_in, tokens_out),
+            )
+
     def recent(self, limit: int = 50) -> list[dict]:
         """The newest commands first, each with its steps in the order they happened."""
         commands = self.db.execute("SELECT * FROM commands ORDER BY id DESC LIMIT ?", (limit,))
@@ -77,10 +94,15 @@ class Store:
         result = self.db.execute(
             "SELECT node, reason, text FROM results WHERE command_id = ?", (command["id"],)
         ).fetchone()
+        usage = self.db.execute(
+            "SELECT backend, model, tokens_in, tokens_out FROM usage WHERE command_id = ?",
+            (command["id"],),
+        ).fetchone()
         return {
             **command,
             "steps": [dict(step) for step in steps],
             "result": dict(result) if result else None,
+            "usage": dict(usage) if usage else None,
         }
 
     def close(self) -> None:

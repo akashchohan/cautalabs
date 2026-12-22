@@ -12,6 +12,7 @@
   input { flex: 1; min-width: 0; }
   ul { list-style: none; padding: 0; }
   li { padding: .6rem 0; border-top: 1px solid #8884; overflow-wrap: anywhere; }
+  .result { white-space: pre-wrap; }
   .times { font-size: .9rem; opacity: .75; font-variant-numeric: tabular-nums; }
 </style>
 <h1>Cauta</h1>
@@ -20,6 +21,7 @@
   <input id="text" maxlength="2000" autocomplete="off" required autofocus>
   <button>Send</button>
 </form>
+<p class="times">☁ Anything that is not a fixed command goes to Claude, over the internet.</p>
 <p id="note" role="status"></p>
 <ul id="log"></ul>
 <p class="times">Browser to core and back: <span id="trip">measuring…</span></p>
@@ -39,9 +41,11 @@
     text.textContent = command.text;
     const result = document.createElement("div");
     result.textContent = command.result ? `→ ${command.result.text}` : "";
+    result.className = "result";
     const times = document.createElement("div");
     times.className = "times";
     const parts = command.steps.map(s => `${s.node} ${s.name} ${s.ms.toFixed(1)} ms`);
+    if (command.usage) parts.push(`☁ cloud, ${command.usage.model}, ${command.usage.tokens_in} tokens in, ${command.usage.tokens_out} out`);
     if (trip) parts.push(`whole trip ${trip.toFixed(1)} ms`);
     times.textContent = [new Date(command.received_at).toLocaleTimeString(), ...parts].join(" · ");
     const item = document.createElement("li");
@@ -52,6 +56,9 @@
   byId("form").addEventListener("submit", async event => {
     event.preventDefault();
     const start = performance.now();
+    const button = event.target.querySelector("button");
+    button.disabled = true;
+    byId("note").textContent = "Working…";
     try {
       const reply = await ask("/commands", {
         method: "POST",
@@ -63,8 +70,9 @@
       byId("text").value = "";
       byId("note").textContent = "";
     } catch (error) {
-      byId("note").textContent = `Not saved: ${error.message}`;
+      byId("note").textContent = `Something went wrong: ${error.message}`;
     }
+    button.disabled = false;
   });
 
   // Time 11 trips, drop the first (it may include opening the connection),

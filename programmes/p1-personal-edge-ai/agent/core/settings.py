@@ -19,6 +19,7 @@ class Settings:
     port: int
     token: str = field(repr=False)  # keeps the token out of logs and error messages
     database: Path
+    claude: Path  # the Claude Code program
 
 
 def read_settings() -> Settings:
@@ -34,4 +35,5 @@ def read_settings() -> Settings:
         raise SystemExit(f"CAUTA_HOST={host} is not a Tailscale address; not starting.")
     if len(token) < 32:
         raise SystemExit("CAUTA_TOKEN is missing or shorter than 32 characters; not starting.")
-    return Settings(host, port, token, database)
+    claude = Path(os.environ.get("CAUTA_CLAUDE", Path.home() / ".local/bin/claude"))
+    return Settings(host, port, token, database, claude)

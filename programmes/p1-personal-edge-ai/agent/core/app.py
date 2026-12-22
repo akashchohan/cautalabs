@@ -1,12 +1,14 @@
 """The web server: checks the token, serves the page, and takes in commands."""
 
 import hmac
+import logging
 import time
 from pathlib import Path
 
 from aiohttp import web
 
 from core.actions import run_on_pi
+from core.backends.claude import Claude, ClaudeError
 from core.router import Route, route
 from core.store import Store
 
@@ -16,6 +18,7 @@ THIRTY_DAYS = 30 * 24 * 60 * 60
 MAX_LENGTH = 2000
 TOKEN = web.AppKey("token", str)
 STORE = web.AppKey("store", Store)
+CLAUDE = web.AppKey("claude", Claude)
 
 
 def is_right_token(app: web.Application, given: str) -> bool:
@@ -76,19 +79,31 @@ async def add_command(request: web.Request) -> web.Response:
     store.add_step(command_id, "pi", "save", (time.perf_counter() - start) * 1000)
 
     decision = route(text)
-    start = time.perf_counter()
-    result = await carry_out(decision)
-    if decision.node == "pi":
-        store.add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
+    result = await carry_out(request.app, command_id, text, decision)
     store.add_result(command_id, decision.node, decision.reason, result)
     return web.json_response(store.get(command_id), status=201)
 
 
-async def carry_out(decision: Route) -> str:
+async def carry_out(app: web.Application, command_id: int, text: str, decision: Route) -> str:
+    """Do what the router decided, note how long it took, and return what to show."""
+    store = app[STORE]
     if decision.node == "pi":
-        return await run_on_pi(decision.action)
+        start = time.perf_counter()
+        result = await run_on_pi(decision.action)
+        store.add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
+        return result
     if decision.node == "mac":
         return "Your Mac is not connected yet"
+    if decision.node == "claude":
+        try:
+            answer = await app[CLAUDE].ask(text)
+        except ClaudeError as error:
+            return str(error)
+        if answer.first_words_ms is not None:
+            store.add_step(command_id, "claude", "first words", answer.first_words_ms)
+        store.add_step(command_id, "claude", "whole answer", answer.total_ms)
+        store.add_usage(command_id, "claude", answer.model, answer.tokens_in, answer.tokens_out)
+        return answer.text
     return decision.reason
 
 
@@ -96,15 +111,26 @@ async def list_commands(request: web.Request) -> web.Response:
     return web.json_response(request.app[STORE].recent())
 
 
-async def close_store(app: web.Application) -> None:
+async def warm_up(app: web.Application) -> None:
+    """Open Claude Code now, so the first question does not wait for it to start."""
+    try:
+        await app[CLAUDE].start()
+    except ClaudeError as error:
+        logging.warning("%s. Fixed commands still work.", error)
+
+
+async def close_all(app: web.Application) -> None:
+    await app[CLAUDE].stop()
     app[STORE].close()
 
 
-def make_app(token: str, database: Path) -> web.Application:
+def make_app(token: str, database: Path, claude: Path) -> web.Application:
     app = web.Application(middlewares=[require_token])
     app[TOKEN] = token
     app[STORE] = Store(database)
-    app.on_cleanup.append(close_store)
+    app[CLAUDE] = Claude(claude, folder=database.parent / "claude")
+    app.on_startup.append(warm_up)
+    app.on_cleanup.append(close_all)
     app.router.add_get("/login", show_login)
     app.router.add_post("/login", log_in)
     app.router.add_get("/", show_page)

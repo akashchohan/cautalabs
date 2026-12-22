@@ -11,6 +11,7 @@ from core.app import make_app
 from core.store import Store
 
 GOOD = "t" * 32
+FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 
 
 class CoreTest(AioHTTPTestCase):
@@ -18,7 +19,7 @@ class CoreTest(AioHTTPTestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.database = Path(self.folder.name) / "private" / "test.db"
-        return make_app(GOOD, self.database)
+        return make_app(GOOD, self.database, FAKE_CLAUDE)
 
     async def log_in(self):
         await self.client.post("/login", data={"token": GOOD})
@@ -42,8 +43,8 @@ class CoreTest(AioHTTPTestCase):
         [command] = store.recent()
         self.assertEqual(command["text"], text)
         self.assertTrue(command["received_at"].endswith("+00:00"))
-        self.assertEqual(command["result"]["node"], "none")  # refused, never run
-        [step] = command["steps"]
+        self.assertEqual(command["result"]["node"], "claude")  # asked, never run
+        step = command["steps"][0]
         self.assertEqual((step["node"], step["name"]), ("pi", "save"))
         self.assertGreater(step["ms"], 0)
 
@@ -54,6 +55,36 @@ class CoreTest(AioHTTPTestCase):
         [command] = await (await self.client.get("/commands")).json()
         self.assertEqual(command["result"]["text"], "up 1 day")
         self.assertEqual([s["name"] for s in command["steps"]], ["save", "uptime"])
+
+    async def send(self, text):
+        return await (await self.client.post("/commands", json={"text": text})).json()
+
+    async def test_claude_answers_in_one_conversation(self):
+        await self.log_in()
+        first = await self.send("one")
+        self.assertEqual(first["result"]["text"], "answer 1 to: one")
+        names = [s["name"] for s in first["steps"]]
+        self.assertEqual(names, ["save", "first words", "whole answer"])
+        self.assertEqual((first["usage"]["tokens_in"], first["usage"]["tokens_out"]), (111, 5))
+        self.assertEqual((await self.send("two"))["result"]["text"], "answer 2 to: two")
+
+    async def test_cauta_recovers_when_claude_fails(self):
+        await self.log_in()
+        self.assertEqual((await self.send("error"))["result"]["text"], "Claude: limit reached")
+        self.assertIn("stopped before", (await self.send("crash"))["result"]["text"])
+        self.assertEqual((await self.send("again"))["result"]["text"], "answer 1 to: again")
+
+    async def test_a_slow_answer_is_dropped_not_mixed_up(self):
+        await self.log_in()
+        with patch("core.backends.claude.LONGEST_SECONDS", 0.5):
+            self.assertIn("longer than", (await self.send("slow"))["result"]["text"])
+        self.assertEqual((await self.send("next"))["result"]["text"], "answer 1 to: next")
+
+    async def test_claude_never_sees_the_token(self):
+        await self.log_in()
+        with patch.dict("os.environ", {"CAUTA_TOKEN": GOOD}):
+            await self.send("crash")
+            self.assertNotIn("CAUTA", (await self.send("environment"))["result"]["text"])
 
     async def test_bad_commands_are_refused_and_not_saved(self):
         await self.log_in()
