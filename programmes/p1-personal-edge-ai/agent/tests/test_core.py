@@ -99,7 +99,7 @@ class CoreTest(AioHTTPTestCase):
         await self.log_in()
         self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, new")
         self.assertEqual((await self.client.put("/choice/model/opus")).status, 200)
-        self.assertEqual((await self.send("options"))["result"]["text"], "opus high, new")  # no restart
+        self.assertEqual((await self.send("options"))["result"]["text"], "claude-opus-5-6 high, new")  # no restart
         self.assertEqual((await self.client.put("/choice/effort/max")).status, 200)
         for wrong in ["model/other", "session/x", "effort/opus"]:
             self.assertEqual((await self.client.put(f"/choice/{wrong}")).status, 400)
@@ -107,7 +107,7 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual((await self.client.put("/choice/effort/max")).status, 400)  # Gemini has no such level
         await self.client.put("/choice/model/opus")
         self.assertEqual((await self.client.post("/conversations")).status, 200)
-        self.assertEqual((await self.send("options"))["result"]["text"], "opus max, new")
+        self.assertEqual((await self.send("options"))["result"]["text"], "claude-opus-5-6 max, new")
         store = Store(self.database)
         self.addCleanup(store.close)
         self.assertEqual((store.setting("model"), store.fact("claude_session")), ("opus", "s1"))
@@ -675,7 +675,7 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual(chosen, [("opus", "a life choice")])
         claude = self.client.app[CLAUDE]
         await claude.change("opus", "high")
-        self.assertEqual((await claude.ask("options", "opus", "high", tell)).text, "opus high, new")
+        self.assertEqual((await claude.ask("options", "opus", "high", tell)).text, "claude-opus-5-6 high, new")
 
     async def test_memory_reaches_every_model(self):
         await self.log_in()

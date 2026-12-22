@@ -449,6 +449,9 @@ const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
 const HUMAN = [ // name, choice, what to expect
   ["Simple", NATURAL, "Chatterbox Turbo. The quickest. 3 GB"],
+  ["Quick Drama, bright", "natural-turbo-2", "Drama's speaker in the quick voice. 3 GB"],
+  ["Quick Drama, warm", "natural-turbo-3", "Drama's speaker in the quick voice. 3 GB"],
+  ["Quick Drama, deep", "natural-turbo-4", "Drama's speaker in the quick voice. 3 GB"],
   ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. Slower to start. 3 GB"],
   ["VoxCPM2, man", "natural-vox-2", "Studio sound, natural pauses. Slower to start. 3 GB"],
   ["Orpheus, Tara", "natural-orpheus-1", "Made for human speech, laughs and sighs. 3 GB"],
@@ -913,13 +916,16 @@ function wakeVoice() {
 const hint = () => waiting ? "Say “Cauta”" : "Listening";
 
 // You talk over Cauta: it is silent at once, and what you say next is meant for it.
-let cutInAt = -1e9;
+let cutInAt = -1e9, almost = 0;
+// "No, wait..." is only the start of what you want to say. Cauta stays silent and waits for the rest.
+const STARTING = /^((no|wait|stop|actually|sorry|um|uh|uhm|hm+|well|ok|okay|hey|cauta|hold on|but|so|and|i mean|listen|let me|one second|hang on)\b ?)+$/;
 function cutIn() {
   if (!playing) return;
   cutInAt = performance.now();
   cutAt = nowSaying;
   hush();
   byId("hear").textContent = "";
+  byId("log").lastElementChild?.classList.add("cut");
   setState(document.body.dataset.state, "Go on, I'm listening");
 }
 // The start of your sentence can still hold a few of Cauta's last words. Take those away.
@@ -951,6 +957,7 @@ function heard(partial, final) {
     wakeVoice();
     preparePhrases();
   }
+  clearTimeout(almost);
   const talkingNow = playing > 0, halt = HALT.test(text);
   if (talkingNow && (halt ? spokenLately.slice(-40).includes(words.at(-1)) : isEcho(words))) return;
   if (question) { // it waits for your yes. A yes counts only from a voice it knows
@@ -976,6 +983,11 @@ function heard(partial, final) {
     return;
   }
   if (!final) return;
+  if (broke && STARTING.test(text)) {
+    setState("idle", "Go on, I'm listening");
+    almost = setTimeout(() => sendNext(final, true, null), 3000); // nothing more came, so it was all you wanted to say
+    return;
+  }
   if (/^(cauta )?(stop listening|goodbye|bye|that's all)( cauta)?$/.test(text)) return endTalk();
   // You went on after a short pause: it stops, and answers both parts together.
   const goesOn = sentText && ((busy && performance.now() - sentAt < 2500) || (broke && cutInAt - sentAt < 3500));
@@ -1063,6 +1075,7 @@ byId("mute").addEventListener("click", () => listening ? mute(!muted) : startLis
 byId("talk-end").addEventListener("click", endTalk);
 byId("talk-small").addEventListener("click", () => showTalk(false));
 addEventListener("keydown", event => {
+  if (event.key === "Escape" && (playing || busy) && !document.querySelector("dialog[open], :popover-open")) { event.preventDefault(); stopAnswer(); setState("idle", "Stopped"); }
   if (event.key.toLowerCase() === "j" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); listening && !waiting ? endTalk() : beginTalk(); }
 });
 function showWhen() {
@@ -1417,7 +1430,7 @@ function showTheme(theme = localStorage.getItem("theme") ?? "auto") {
   const light = theme === "light" || (theme === "auto" && systemLight.matches);
   for (const page of [document, apart?.document]) if (page) page.documentElement.dataset.theme = theme;
   ring.light = light;
-  document.querySelector('meta[name="theme-color"]').content = light ? "#e9eff8" : "#05070d";
+  document.querySelector('meta[name="theme-color"]').content = light ? "#f4f4f3" : "#0b0b0c";
   byId("theme-button").querySelector("use").setAttribute("href", light ? "#i-moon" : "#i-sun");
   byId("theme-button").title = light ? "Switch to dark" : "Switch to light";
   byId("theme-button").onclick = () => showTheme(light ? "dark" : "light");

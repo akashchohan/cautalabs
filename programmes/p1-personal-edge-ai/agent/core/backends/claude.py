@@ -34,6 +34,9 @@ OPTIONS = [
     "--disable-slash-commands",
 ]  # fmt: skip
 
+# "sonnet" and "opus" alone would give the versions that were newest when this Claude Code was made (checked 2026-12-22).
+NEWEST = {"sonnet": "claude-sonnet-5-6", "opus": "claude-opus-5-6"}
+
 
 class CannotResume(Exception):
     """The saved conversation is gone, for example after changing account."""
@@ -66,7 +69,7 @@ class Claude:
         if self.process and self.process.returncode is None:
             return
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        choices = ["--model", self.model, "--effort", self.effort]
+        choices = ["--model", NEWEST.get(self.model, self.model), "--effort", self.effort]
         if self.session:
             choices += ["--resume", self.session]
         try:
@@ -167,7 +170,7 @@ class Claude:
                 if effort != self.effort:
                     await self._control(subtype="apply_flag_settings", settings={"effortLevel": effort})
                 if model != self.model:
-                    await self._control(subtype="set_model", model=model)
+                    await self._control(subtype="set_model", model=NEWEST.get(model, model))
         self.model, self.effort = model, effort
 
     async def _control(self, **request) -> None:

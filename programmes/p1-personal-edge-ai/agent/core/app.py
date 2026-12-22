@@ -285,7 +285,10 @@ async def carry_out(
 async def use_mac(mac: Link, action: str) -> str:
     """The quick commands, such as "open safari" or "volume 30"."""
     what, _, detail = action.partition(" ")
+    display, place, app = (detail.split("|") + ["", ""])[:3]
     job = {
+        "window": {"do": "screen", "action": "window", "brief": True, "display": display, "place": place, "app": app},
+        "zoom": {"do": "screen", "action": "zoom", "brief": True, "way": detail},
         "status": {"do": "status"},
         "open": {"do": "open", "target": detail},
         "media": {"do": "media", "action": detail},

@@ -10,6 +10,8 @@ Open the voice window with ⌘J (Ctrl+J), or press the ring. It can stay on top 
 
 **Talking over Cauta.** It stops in about 0.2 to 0.6 s and answers what you said instead. While it speaks, the last second of sound is compared with the owner's voice every 0.2 s, and "stop", "wait" and similar words count from any voice at the microphone. Weak spot: a lone "Stop" under a loud speaker is sometimes missed (3 of 8 in rehearsal with Turbo, 6 of 8 with VoxCPM2); "Cauta, stop" or a few words work better. Rehearsed with computer voices only.
 
+**Only the start of a sentence.** After you cut in, words such as "No, wait" are not sent. Cauta stays silent up to 3 s for the rest (`STARTING` in `app.js`). Escape also stops it.
+
 | Mode | What it does |
 | --- | --- |
 | Smart (usual) | The page decides first: the name "Cauta", a talk just now, or a sentence that sounds like a request. In doubt the sentence goes to Claude Haiku, which may answer exactly `[ignore]`. Then nothing is shown or kept, **but that sentence did go to the cloud** |
@@ -35,6 +37,7 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 - **Do not rebuild it without need** (`mac/hands/build.sh`): macOS then forgets the permissions and the author must switch them on again. The build skips an unchanged source.
 - It must be built for macOS 15 (`-target`). Without that, macOS marked it as unsupported and hid it in System Settings.
+- **Displays and windows** (`_window` in `mac/screen.py`): every look lists the displays and says which window is on which. One step moves a window to a display or to a half, or makes it larger or smaller, by dragging its title bar and corner. Files can be dropped into a named window on any display (`to_window`). Zoom uses ⌘+ and ⌘−; a real pinch would need a rebuild of Cauta Hands. Common sentences ("move the Finder to the other screen") run without a model (`on_screen` in `core/router.py`). Tested with a pretend screen of the author's sizes; the real test is still open.
 - It looks only when a task needs it, and stops when the author moves the mouse.
 - Never: password boxes and password apps, macOS permission windows, Claude, Antigravity, and Cauta's own page, so it cannot press its own Yes. Terminal and System Settings always need a Yes; so do buttons that delete, pay or send.
 - While a password box is selected it sends no keys at all, also not ⌘W.
@@ -43,6 +46,7 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 ## Lessons that cost time
 
+- **Newest models:** `sonnet` and `opus` mean the versions known when that Claude Code was made. `NEWEST` in `core/backends/claude.py` names 5.6 directly; it works, with only a warning.
 - **Claude Code:** do not use `--bare`; it does not work with a subscription login. Options that take several values swallow the text after them.
 - **Gemini's login:** outside SSH, `agy` looks for a desktop keyring. `clean_environment()` sets an undocumented switch, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`. Check it when `agy` updates.
 - **Gemini's files:** it saves camera photos as files, so it may read only its own `brain` folder. Private folders are denied by name. Google documents that anything unlisted is refused without a person to ask; that part has not been tested.
@@ -55,7 +59,8 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 | Voice | Size, licence | First sound | Speed | Notes |
 | --- | --- | --- | --- | --- |
-| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 1.1 s | 3.2 times real time | Performs sighs and chuckles |
+| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 0.5 s (it starts with the first few words) | 3.4 times real time | Performs sighs and chuckles |
+| Quick Drama: bright, warm, deep | 3 GB, runs in Turbo | 0.5 s | 3.6 | Drama's three speakers inside Turbo, from clips `quick-1` to `quick-3` that Drama recorded. Turbo repeats words of its clip when a sentence is similar, so these clips tell a story about a walrus in a bakery. 24 test sentences without a wrong word |
 | VoxCPM2, woman and man | 3.2 GB | 1.7 s | 2.1 to 2.3 | Makes its own pauses; it does not perform [sigh] or [chuckle] |
 | Orpheus: Tara, Leah, Leo, Dan | 2.2 GB, Apache 2.0 | 0.35 to 0.9 s | 1.05 to 1.25, slower while other programs use the graphics chip | Performs sighs and chuckles; Tara speaks slowly |
 | Drama 3, three speakers | 24 GB, free for personal use | 0.4 s once loaded | 1.0 to 1.4 | Many moods; needs 15 to 26 s to load |
@@ -105,6 +110,7 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) wri
 | A sentence it decides to ignore | 0.6 s |
 | Voice after a quiet minute | 0.7 s |
 | Greeting, first words | 0.6 s |
+| First words when a task needs tools | 0.6 to 0.8 s, because the model says what it is about to do (before: 7.5 to 10 s of silence) |
 | Browser: open Wikipedia, click a link, read, answer | 5.2 s |
 | Browser: open BBC News, read the headline | 4.6 s |
 | Quick Mac command (open an app), no model | 0.1 s |

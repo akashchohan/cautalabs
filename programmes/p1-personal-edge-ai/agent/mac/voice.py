@@ -70,6 +70,8 @@ def sentences(text: str, least: int = 60) -> list[str]:
             pieces[-1] += " " + part
         elif part:
             pieces.append(part)
+    if pieces and len(pieces[0]) > 45 and (cut := re.match(r".{7,70}?[,;:]\s", pieces[0])):
+        pieces[:1] = [cut[0].strip(), pieces[0][cut.end() :]]  # begin with the first few words, so it is heard sooner
     return pieces
 
 
@@ -77,10 +79,20 @@ class Turbo:
     MODEL = "mlx-community/chatterbox-turbo-fp16"
     KNOWS = {"sigh", "chuckle", "laugh", "gasp", "clear throat", "sniff", "cough", "groan", "shush"}
 
+    # These speak like Drama's three speakers. Drama recorded their clips, about a walrus in a bakery: Turbo repeats words
+    # of its clip when it has to say something similar, so the clip must be about something Cauta never talks about.
+    LIKE = {"2": "quick-1", "3": "quick-2", "4": "quick-3"}
+
     def __init__(self):
         self.model = load_model(self.MODEL)
+        self.who = {"1": self.model._conds}
 
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
+        clip = SPEAKERS / f"{self.LIKE.get(speaker)}.wav"
+        if speaker not in self.who and clip.exists():
+            self.model.prepare_conditionals(str(clip))
+            self.who[speaker] = self.model._conds
+        self.model._conds = self.who.get(speaker, self.who["1"])
         text = re.sub(r"\[pause\]", "...", text, flags=re.IGNORECASE)
         for sentence in sentences(tidy(text, {name: name for name in self.KNOWS})):
             for part in self.model.generate(sentence, max_tokens=800):
@@ -208,7 +220,7 @@ class Drama:
 
 
 KINDS = {"turbo": Turbo, "vox": Vox, "orpheus": Orpheus, "drama": Drama}
-LEVEL = {"turbo": 3.1, "vox": 2.25, "vox-2": 2.8, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
+LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
 
 
 class Voices:

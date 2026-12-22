@@ -58,6 +58,36 @@ SOUND = {
 }
 
 
+# Windows and displays: "move the Finder to the other screen", "put Safari on the left half", "make this window bigger".
+SHOW = r"(?:screen|display|monitor)"
+THIS = r"(?:this |that |the |my )?(?:window|(?P<app>(?!text\b|page\b)[\w .&-]{2,30}?)(?: window)?)"
+MOVE = re.compile(rf"(?:please )?(?:move|drag|put|send|throw|bring|shift) {THIS} (?:over )?(?:to|on|onto) (?:the |my )?(?P<which>other|second|main|first|big|bigger|large|small|smaller) {SHOW}(?: please)?")
+SNAP = re.compile(rf"(?:please )?(?:move|put|snap|place) {THIS} (?:to|on|in) (?:the )?(?P<place>left|right|top|bottom|middle|center|centre)(?: half| side)?(?: of (?:the |my )?{SHOW})?(?: please)?")
+SIZE = re.compile(rf"(?:please )?(?:make|resize) {THIS} (?P<size>bigger|larger|smaller|full ?screen|fill the {SHOW})(?: please)?|(?P<most>maximi[sz]e) {THIS.replace('app>', 'app2>')}")
+TEXT = re.compile(rf"(?:please )?(?:make (?:the |this )?(?:text|page|writing|letters) (?P<way>bigger|larger|smaller)|zoom (?P<zoom>in|out) (?:on |of )?(?:the |this |my )?(?:page|text|window|{SHOW}|mac))(?: please)?")
+
+
+APPS = re.compile(r"\b(finder|safari|chrome|notes|mail|messages|calendar|music|spotify|preview|photos|maps|word|excel|powerpoint|pages|numbers|keynote|slack|teams|zoom|whatsapp|code|xcode|figma)\b")
+
+
+def on_screen(tidy: str) -> str:
+    """What to do with a window, as "display|place|app" after the word window, or "zoom in". Empty if it is something else."""
+    if found := TEXT.fullmatch(tidy):
+        return f"zoom {found['zoom'] or ('out' if found['way'] == 'smaller' else 'in')}"
+    own = lambda app: "" if app in (None, "it", "this", "that") else app
+    if not re.search(rf"\b(window|it|this|half|{SHOW})\b", tidy) and not APPS.search(tidy):
+        return ""  # "move the meeting to the right" is about something else
+    if found := MOVE.fullmatch(tidy):
+        which = {"second": "2", "main": "1", "first": "1", "bigger": "big", "large": "big", "smaller": "small"}.get(found["which"], found["which"])
+        return f"window {which}||{own(found['app'])}"
+    if found := SNAP.fullmatch(tidy):
+        return f"window |{found['place'].replace('middle', 'center').replace('centre', 'center')}|{own(found['app'])}"
+    if found := SIZE.fullmatch(tidy):
+        place = "full" if found["most"] or "f" == found["size"][0] else "smaller" if found["size"] == "smaller" else "larger"
+        return f"window |{place}|{own(found['app'] or found['app2'])}"
+    return ""
+
+
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 SPOKEN = re.compile(rf"\b(?:({'|'.join(TENS)})(?:[ -]({'|'.join(ONES[1:10])}))?|({'|'.join(ONES)})|a hundred|one hundred)\b")
@@ -96,6 +126,8 @@ def route(text: str) -> Route:
         return Route("mac", f"volume {volume[1]}", "A quick sound command for the Mac")
     if play := PLAY.fullmatch(tidy):
         return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")
+    if screen := on_screen(tidy):
+        return Route("mac", screen, "A quick window command for the Mac")
     if app := OPEN.fullmatch(tidy):
         return Route("mac", f"open {app[1]}", "You asked to open something on the Mac")
     if not tidy:

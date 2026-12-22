@@ -134,7 +134,11 @@ TOOLS = {
         "that it worked. If something has no number, take a picture and give x and y in that picture's pixels. "
         "Stop when the user moves the mouse.",
         {
-            "action": ("string", "see, picture (the front window), whole_picture, front (bring an app forward), move, click, drag, scroll, type or key"),
+            "action": ("string", "see, picture (the front window), whole_picture (one display), front (bring an app forward), window (move a window to a display, or change its size, in one step), zoom (the page or document larger or smaller), move, click, drag, scroll, type or key"),
+            "display": ("string", "for window: 1, 2, other, big or small. For whole_picture, and for x and y in that picture: 1 or 2"),
+            "place": ("string", "for window: left, right, top, bottom, full, center, larger or smaller. Empty keeps its size"),
+            "to_window": ("string", "for drag: drop it in the window of this app or with this title, on any display. The easiest way to move files between Finder windows"),
+            "to_display": ("number", "for drag: to_x and to_y are in the picture of this display"),
             "app": ("string", "for see, picture or front: an app's name. Empty means the one in front"),
             "window": ("string", "for front: words from the window's title"),
             "number": ("number", "the thing to click, move to, scroll in or drag"),
@@ -144,8 +148,8 @@ TOOLS = {
             "to_x": ("number", "for drag, instead of to_number"),
             "to_y": ("number", "for drag"),
             "button": ("string", "for click: left or right"),
-            "times": ("number", "for click: 2 for a double click"),
-            "way": ("string", "for scroll: down, up, top, bottom, left or right"),
+            "times": ("number", "for click: 2 for a double click. For zoom: how many steps"),
+            "way": ("string", "for scroll: down, up, top, bottom, left or right. For zoom: in, out or reset"),
             "words": ("string", "for type. It goes where the keys go now, so click the box first"),
             "keys": ("string", "for key: such as cmd+w, or several: cmd+l, escape"),
         },
@@ -203,7 +207,7 @@ SEARCH_PAGES = {
 }
 YES_SECONDS = 60
 BROWSER_DETAILS = {"address", "words", "number", "enter", "way", "part", "new_tab"}  # a model can never pass "yes"
-SCREEN_DETAILS = {"app", "window", "number", "x", "y", "to_number", "to_x", "to_y", "button", "times", "way", "words", "keys"}
+SCREEN_DETAILS = {"display", "to_display", "to_window", "place", "app", "window", "number", "x", "y", "to_number", "to_x", "to_y", "button", "times", "way", "words", "keys"}
 
 
 class Refused(Exception):
@@ -445,7 +449,7 @@ class Tools:
         where = f" {details['app']}" if details.get("app") else " your screen"
         doing = {"see": f"Looking at{where}", "picture": f"Looking at{where}", "whole_picture": "Looking at your screen",
                  "front": f"Bringing{where} forward", "move": "Moving the cursor", "click": "Clicking", "drag": "Dragging",
-                 "scroll": "Scrolling", "type": f"Typing {details.get('words', '')}", "key": f"Pressing {details.get('keys', '')}"}  # fmt: skip
+                 "scroll": "Scrolling", "window": "Moving a window", "zoom": "Zooming", "type": f"Typing {details.get('words', '')}", "key": f"Pressing {details.get('keys', '')}"}  # fmt: skip
         await self._working(f"Mac: {doing.get(action, action)}"[:120])
         return await self._with_yes(job, "Do this on your Mac?", "From the user's screen.")
 

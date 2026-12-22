@@ -34,6 +34,24 @@ class RouterTest(unittest.TestCase):
     def test_spoken_numbers_turn_the_camera(self):
         self.assertEqual(route("Cauta, turn the camera left by twenty degrees.").action, "left 20")
 
+    def test_windows_and_displays(self):
+        for said, action in {
+            "Cauta, move the Finder to the other screen": "window other||finder",
+            "drag this window to the second display": "window 2||",
+            "move finder window to the small screen": "window small||finder",
+            "put Safari on the left half": "window |left|safari",
+            "make this window bigger": "window |larger|",
+            "make it full screen": "window |full|",
+            "make the text bigger": "zoom in",
+            "zoom out on this page": "zoom out",
+        }.items():
+            with self.subTest(said=said):
+                self.assertEqual((route(said).node, route(said).action), ("mac", action))
+        for said in ("move the meeting to the right", "make the logo smaller", "put milk on the list", "put the kettle on the left", "make this better", "send this to the other team"):
+            with self.subTest(said=said):
+                self.assertEqual(route(said).node, "model")
+        self.assertEqual(route("zoom in").node, "camera")
+
     def test_quick_mac_commands_need_no_model(self):
         for said, action in {
             "Hey Cauta, open Safari": "open safari",

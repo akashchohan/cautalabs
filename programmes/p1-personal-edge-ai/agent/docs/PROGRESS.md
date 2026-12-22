@@ -26,6 +26,8 @@ Last updated: 2026-12-22
 | Talking to Cauta | Runs on the Mac first (`com.cauta.ears`), the Jetson is the reserve. Rehearsed with made-up voices: it learns the owner's voice, ignores others, stops when interrupted, pauses during a call. The author is trying it since 2026-12-22 |
 | Voice window: always listening, ignores what is not meant for it | Working in rehearsal with computer voices, and 34 of 36 test sentences judged correctly by the real Haiku. Not yet tried with the author's voice. See `NOTES.md` |
 | Wake on "Cauta" without a click; stop when talked over | Working in rehearsal with computer voices. Limits in `NOTES.md` |
+| Look: black, white and greys. Filled dot = stays home, open ring = cloud, amber only when a yes is needed | Working, light and dark |
+| Two displays: move, resize and zoom windows, drop files across displays | Built and tested with a pretend screen. **The real test is open** (the Mac was locked) |
 | Answers as cards, numbered sources, tables, Copy on code, jump to the newest | Working, light, dark and phone size |
 | Pages reload themselves after an update | Working |
 | Light and dark look | Working, follows the Mac unless chosen (button at the top, or Settings) |
@@ -95,6 +97,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+0. Test window moves on the real displays, then the `.dmg` for the Mac and an app for the Pi. The `.dmg` rebuilds Cauta Hands anyway, so add the real pinch then and sign it so that its permissions survive.
 1. The author teaches Cauta their voice (sound menu, five sentences), then tune the waits and limits in `ears.py`.
 2. Check "follow me" with a person in the picture.
 3. The author compares the voices (sound menu) and picks one. Then delete the ones not wanted, after asking: Drama 3 alone is 24 GB.

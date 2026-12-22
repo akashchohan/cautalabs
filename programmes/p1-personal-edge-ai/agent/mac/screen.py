@@ -24,6 +24,10 @@ OWN = re.compile(r"^https?://(localhost|127\.0\.0\.1|rasp5[\w.-]*):8420", re.IGN
 # Commands and system settings can do anything, so each step there needs a yes, whoever thought of it.
 CAREFUL = re.compile(r"terminal|iterm|warp|ghostty|kitty|alacritty|systempreferences|systemsettings|scripteditor|diskutility|automator", re.IGNORECASE)
 CLOSES = re.compile(r"(cmd|command)\+(shift\+|alt\+|option\+)*(delete|backspace)")  # moves files to the bin
+# Every display with its name and its free area (without the menu bar and the Dock), counted from the top left.
+DISPLAYS = """ObjC.import("AppKit"); const all = $.NSScreen.screens, high = all.objectAtIndex(0).frame.size.height, out = [];
+for (let i = 0; i < all.count; i++) { const s = all.objectAtIndex(i), box = r => [r.origin.x, high - r.origin.y - r.size.height, r.size.width, r.size.height];
+  out.push({ name: ObjC.unwrap(s.localizedName), box: box(s.frame), free: box(s.visibleFrame) }); } JSON.stringify(out)"""
 SENDS = re.compile(r"(^|[+, ])(return|enter)$")
 MISSING = (
     "Cauta may not use the screen yet. Tell the user: open System Settings, Privacy & Security, and switch on "
@@ -37,18 +41,27 @@ class Screen:
         self.lock = threading.RLock()
         self.process, self.count = None, 0
         self.last = {}  # where the last picture was taken, to turn its pixels into places
+        self.pictures = {}  # the same for each display, so a drag can go from one to the other
         self.marks = {}
 
     def do(self, job: dict) -> dict:
         with self.lock:
             action = job.get("action")
-            if action not in ("see", "picture", "whole_picture", "front", "move", "click", "drag", "scroll", "type", "key"):
+            if action not in ("see", "picture", "whole_picture", "front", "window", "zoom", "move", "click", "drag", "scroll", "type", "key"):
                 raise ValueError("Unknown screen action")
             if action == "see":
                 return {"text": self._see(job.get("app"))}
             if action in ("picture", "whole_picture"):
                 return self._picture(job, action == "whole_picture")
-            if action == "front":
+            if action == "window":
+                done = self._window(job)
+                return {"text": done if job.get("brief") else f"{done}\n{self._see()}"}
+            if action == "zoom":
+                way = {"in": "cmd+=", "out": "cmd+-", "reset": "cmd+0"}[job.get("way") or "in"]
+                self._keys("key", {**job, "keys": ", ".join([way] * max(1, min(8, int(job.get("times") or 2))))})
+                if job.get("brief"):
+                    return {"text": "Done."}
+            elif action == "front":
                 self._hands("front", app=str(job.get("app") or ""), window=str(job.get("window") or ""))
             else:
                 self._act(action, job)
@@ -75,10 +88,12 @@ class Screen:
                  + (" (chosen)" if t.get("chosen") else "") + (" (off)" if t.get("off") else "")
                  for i, t in enumerate(seen["things"]) if t and (t["label"] or t["value"] or t["kind"] in ("box", "password box"))]  # fmt: skip
         own = self._own_pid()
-        others = [f"{w['app']}{' (your own browser window: use the browser tool for it)' if w['pid'] == own else ''}: {w['title'] or 'no title'}"
+        displays = self._displays()
+        others = [f"{w['app']}{f' (display {self._on(w, displays)})' if len(displays) > 1 else ''}{' (your own browser window: use the browser tool for it)' if w['pid'] == own else ''}: {w['title'] or 'no title'}"
                   for w in seen["windows"] if not NEVER.search(w["app"])]  # fmt: skip
         return (
             f"IN FRONT: {seen['app']} | {seen['title']}{' | ' + seen['address'] if seen['address'] else ''}\n"
+            f"DISPLAYS: {self._describe(displays)}\n"
             f"WINDOWS, front to back: {'; '.join(others[:14])}\n"
             f"TEXT:\n{chr(10).join(seen['text'])[:5000]}\n\nON SCREEN NOW:\n" + "\n".join(lines)
             + ("\nThere is more than this. Scroll, or take a picture." if seen["full"] else "")
@@ -89,10 +104,14 @@ class Screen:
         if not whole:
             self._allowed(self._hands("see", app=self._pid(job.get("app"))))
         hide = ["com.apple.Passwords", "com.apple.keychainaccess", "com.anthropic.claudefordesktop", "com.1password.1password", "com.bitwarden.desktop"]
+        number = int(job.get("display") or 0)
+        if whole and number:  # the picture shows the display with the cursor on it
+            left, top, wide, high = self._display(number)["box"]
+            self._hands("move", x=left + wide / 2, y=top + high / 2)
         shot = self._hands("picture", app=self._pid(job.get("app")), whole=whole, hide=hide)
-        self.last = shot
+        self.last = self.pictures[number] = shot
         wide, high = shot["size"]
-        return {"picture": shot["picture"], "text": f"A picture of {'the whole screen' if whole else 'the front window'}, {wide} by {high} pixels. "
+        return {"picture": shot["picture"], "text": f"A picture of {f'display {number}' if whole and number else 'the display with the cursor' if whole else 'the front window'}, {wide} by {high} pixels. "
                                                     "For x and y, use the pixels of this picture, from its top left corner."}  # fmt: skip
 
     # ---- Touching ----
@@ -105,9 +124,10 @@ class Screen:
         if place:
             self._allowed(spot)
         if action == "drag":
-            goal = self._place({"number": job.get("to_number"), "x": job.get("to_x"), "y": job.get("to_y")})
+            goal = {"number": job.get("to_number"), "x": job.get("to_x"), "y": job.get("to_y"), "display": job.get("to_display")}
+            goal = self._inside(str(job["to_window"]), spot) if job.get("to_window") else self._place(goal)
             if not place or not goal:
-                raise ValueError("A drag needs a start (number, or x and y) and an end (to_number, or to_x and to_y)")
+                raise ValueError("A drag needs a start (number, or x and y) and an end (to_window, to_number, or to_x and to_y)")
             end = self._hands("what", **goal)
             self._allowed(end)
             if not job.get("yes") and (self._careful(spot) or self._careful(end) or re.search(r"trash|bin\b", end["label"], re.IGNORECASE)):
@@ -151,10 +171,133 @@ class Screen:
             return {"number": int(job["number"])}
         if job.get("x") is None or job.get("y") is None:
             return {}
-        if not self.last:
-            raise ValueError("Take a picture first, then give x and y in it")
-        (left, top), shrink = self.last["from"], self.last["shrink"]
+        shot = self.pictures.get(int(job.get("display") or 0)) if job.get("display") else self.last
+        if not shot:
+            raise ValueError("Take a picture of that display first, then give x and y in it")
+        (left, top), shrink = shot["from"], shot["shrink"]
         return {"x": left + float(job["x"]) / shrink, "y": top + float(job["y"]) / shrink}
+
+    # ---- Displays and windows ----
+
+    @staticmethod
+    def _displays() -> list[dict]:
+        done = subprocess.run(["osascript", "-l", "JavaScript", "-e", DISPLAYS], capture_output=True, text=True, timeout=5)
+        return json.loads(done.stdout) if done.returncode == 0 else []
+
+    def _display(self, number: int) -> dict:
+        displays = self._displays()
+        if not 1 <= number <= len(displays):
+            raise ValueError(f"There is no display {number}. {self._describe(displays)}")
+        return displays[number - 1]
+
+    @staticmethod
+    def _on(window: dict, displays: list[dict]) -> int:
+        """The number of the display that shows most of this window."""
+        x, y, wide, high = window["box"]
+        def shown(display: dict) -> float:
+            left, top, across, down = display["box"]
+            return max(0, min(x + wide, left + across) - max(x, left)) * max(0, min(y + high, top + down) - max(y, top))
+        return max(range(len(displays)), key=lambda i: shown(displays[i])) + 1 if displays else 1
+
+    @staticmethod
+    def _describe(displays: list[dict]) -> str:
+        words = []
+        for number, display in enumerate(displays, 1):
+            left, top, wide, high = display["box"]
+            _, _, main_wide, main_high = displays[0]["box"]
+            side = "main" if number == 1 else "to the left of 1" if left + wide <= 0 else "to the right of 1" if left >= main_wide else "above 1" if top < 0 else "below 1"
+            words.append(f"{number} = {display['name']}, {wide:.0f} by {high:.0f}, {side}")
+        return "; ".join(words)
+
+    def _find(self, wish: str) -> tuple[dict, list[dict]]:
+        """The window that is meant: by app or title, or the one in front. Cauta's own page does not count."""
+        seen = self._hands("see", app="")
+        windows = [w for w in seen["windows"] if not NEVER.search(w["app"]) and w["title"] != "Cauta" and not w["title"].startswith("Cauta - ")]
+        wanted = wish.lower()
+        for fits in (lambda w: wanted == w["app"].lower(), lambda w: wanted in w["title"].lower(), lambda w: wanted in w["app"].lower()):
+            if found := [w for w in windows if fits(w)] if wanted else windows:
+                return found[0], windows
+        raise ValueError(f"No open window fits “{wish}”. If the app has none, open it first" if wish else "No window is open")
+
+    def _inside(self, wish: str, start: dict) -> dict:
+        """A free spot in another window, to drop something there."""
+        windows = self._find("")[1]
+        fitting = [w for w in windows if wish.lower() in f"{w['app']} {w['title']}".lower()]
+        for window in sorted(fitting, key=lambda w: w["title"] == start.get("title")):  # rather not the one it comes from
+            x, y, wide, high = window["box"]
+            for across, down in ((.6, .7), (.75, .85), (.5, .5), (.9, .6), (.4, .85)):
+                spot = {"x": x + wide * across, "y": y + high * down}
+                if self._hands("what", **spot)["pid"] == window["pid"]:
+                    return spot
+        raise ValueError(f"The window “{wish}” is not open or is covered. Bring it to the front, or move it to a free place first")
+
+    def _window(self, job: dict) -> str:
+        """Move a window to a display, or make it larger or smaller. It is dragged by its title bar, as a person would."""
+        window, _ = self._find(str(job.get("window") or job.get("app") or ""))
+        displays, place = self._displays(), str(job.get("place") or "")
+        here = self._on(window, displays)
+        wish = str(job.get("display") or here).strip()
+        if wish == "other":
+            goal = here % len(displays) + 1
+        elif wish in ("big", "small"):
+            size = [d["box"][2] * d["box"][3] for d in displays]
+            goal = size.index(max(size) if wish == "big" else min(size)) + 1
+        else:
+            goal = int(float(wish))
+        if not 1 <= goal <= len(displays):
+            raise ValueError(f"There is no display {goal}. {self._describe(displays)}")
+        self._hands("front", app=str(window["pid"]), window=window["title"])
+        time.sleep(0.2)
+        (left, top, wide, high), (x, y, w, h) = displays[goal - 1]["free"], window["box"]
+        if place in ("larger", "smaller"):
+            grow = 1.25 if place == "larger" else 0.8
+            to_w, to_h = min(wide, w * grow), min(high, h * grow)
+            to_x, to_y = min(max(left, x - (to_w - w) / 2), left + wide - to_w), min(max(top, y - (to_h - h) / 2), top + high - to_h)
+        else:
+            parts = {"left": (0, 0, .5, 1), "right": (.5, 0, .5, 1), "top": (0, 0, 1, .5), "bottom": (0, .5, 1, .5), "full": (0, 0, 1, 1), "center": (.15, .1, .7, .8)}
+            if place and place not in parts:
+                raise ValueError(f"place can be {', '.join(parts)}, larger or smaller")
+            if place:
+                a, b, c, d = parts[place]
+                to_x, to_y, to_w, to_h = left + wide * a, top + high * b, wide * c, high * d
+            else:  # only to that display, in the middle, no larger than it
+                to_w, to_h = min(w, wide * .94), min(h, high * .94)
+                to_x, to_y = left + (wide - to_w) / 2, top + (high - to_h) / 2
+        if to_w < w - 8 or to_h < h - 8:  # smaller first, so that all of it fits where it goes
+            self._size(window, min(w, to_w), min(h, to_h))
+            window = self._again(window)
+        x, y, w, h = window["box"]
+        if abs(to_x - x) > 4 or abs(to_y - y) > 4:
+            grip = self._grip(window)
+            self._hands("drag", **grip, to_x=grip["x"] + to_x - x, to_y=grip["y"] + to_y - y)
+            window = self._again(window)
+        if to_w > window["box"][2] + 8 or to_h > window["box"][3] + 8:
+            self._size(window, to_w, to_h)
+            window = self._again(window)
+        x, y, w, h = window["box"]
+        close = abs(x - to_x) < 40 and abs(y - to_y) < 40
+        return (f"{window['app']} is on display {self._on(window, displays)} now, {w} by {h}." if close or self._on(window, displays) == goal
+                else f"{window['app']} did not end up where it should. It is on display {self._on(window, displays)}, {w} by {h}.")  # fmt: skip
+
+    def _size(self, window: dict, wide: float, high: float) -> None:
+        x, y, w, h = window["box"]
+        self._hands("drag", x=x + w - 2, y=y + h - 2, to_x=x + wide - 2, to_y=y + high - 2)
+
+    def _again(self, window: dict) -> dict:
+        time.sleep(0.25)
+        return next((w for w in self._hands("see", app=str(window["pid"]))["windows"] if w["id"] == window["id"]), window)
+
+    def _grip(self, window: dict) -> dict:
+        """An empty spot in the title bar."""
+        x, y, wide, _ = window["box"]
+        for down in (9, 16, 26):
+            for across in (.5, .4, .6, .3, .7, .85, .2, .93):
+                spot = {"x": x + wide * across, "y": y + down}
+                found = self._hands("what", **spot)
+                if found["pid"] == window["pid"] and not found["kind"]:
+                    self._allowed(found)
+                    return spot
+        raise ValueError("This window has no free spot in its title bar to hold it by")
 
     # ---- Rules ----
 
