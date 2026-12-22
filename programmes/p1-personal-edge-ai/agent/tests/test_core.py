@@ -140,6 +140,8 @@ class CoreTest(AioHTTPTestCase):
         await self.log_in()
         self.assertIn("Okay, I'll tell you at", (await self.send("Remind me in 1 second to call Mina"))["result"]["text"])
         page = await self.client.get("/news")
+        self.assertEqual(await page.content.readline(), b"event: version\n")  # open pages notice an update by it
+        [await page.content.readline() for _ in range(2)]
         line = await asyncio.wait_for(page.content.readline(), 3)
         self.assertEqual(json.loads(line[6:])["text"], "call Mina")
         page.close()
@@ -150,6 +152,7 @@ class CoreTest(AioHTTPTestCase):
         while len(reminders.coming()) != 1 or reminders.coming()[0]["due"] < datetime.now().isoformat():
             await asyncio.sleep(0.01)
         page = await self.client.get("/news")
+        [await page.content.readline() for _ in range(3)]
         seen = {json.loads((await page.content.readline())[6:])["text"], (await page.content.readline()).decode(), json.loads((await page.content.readline())[6:])["text"]}
         self.assertEqual(seen, {"look up", "\n", "every day"})
         page.close()

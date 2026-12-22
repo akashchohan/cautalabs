@@ -20,6 +20,7 @@ async function ask(path, options) {
 
 let playing = 0; // pieces of speech still to be heard
 let listening = null; // { line, audio, stream } while the microphone is on
+let waiting = false; // the microphone is on, but only for the name "Cauta"
 let onCall = ""; // the app you are in a call with; then nothing is listened to
 let lastTalk = -1e9; // when you and Cauta last said something to each other
 
@@ -33,7 +34,12 @@ function setState(state, words) {
 // The ring shows what Cauta is doing. It sits in the middle at the start, and beside the text later.
 function mood() {
   const state = document.body.dataset.state;
-  ring.state = playing ? "speaking" : state === "idle" && listening ? "listening" : state;
+  ring.state = playing ? "speaking" : waiting ? "idle" : state === "idle" && listening ? "listening" : state;
+  const speaks = playing > 0; // the ears must know, because Cauta's own voice can reach the microphone
+  if (listening && listening.speaks !== speaks && listening.line.readyState === WebSocket.OPEN) {
+    listening.speaks = speaks;
+    listening.line.send(speaks ? "speaking" : "quiet");
+  }
 }
 function showWelcome(on) {
   byId("welcome").hidden = !on;
@@ -205,7 +211,7 @@ function answerTools(turn, command) {
     sayAlso(words);
     const mine = talk;
     await mine;
-    talking = isSpeaking() || !!listening;
+    talking = isSpeaking() || (!!listening && !waiting);
     show(false);
   });
   const show = on => {
@@ -330,7 +336,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   busy = false;
   cutAt = "";
   if (!ignored) lastTalk = performance.now();
-  setState("idle", !listening ? "Ready" : ignored ? "Listening. That wasn't for me" : "Listening");
+  setState("idle", !listening || waiting ? (waiting ? hint() : "Ready") : ignored ? "Listening. That wasn't for me" : "Listening");
   if (ignored) byId("hear").textContent = "";
   showSend();
   toBottom();
@@ -770,7 +776,7 @@ navigator.mediaDevices?.addEventListener("devicechange", () => { listDevices(); 
 byId("sound-menu").addEventListener("toggle", event => { if (event.newState === "open") listDevices(true); });
 byId("microphone").addEventListener("change", async event => {
   localStorage.setItem("microphone", event.target.value);
-  if (listening) { stopListening(); await startListening(); }
+  if (listening) { const onlyName = waiting; stopListening(); await startListening(onlyName); }
 });
 byId("speaker").addEventListener("change", event => {
   localStorage.setItem("speaker", event.target.value);
@@ -787,7 +793,7 @@ async function chime() { // two soft notes
   await playSound(sound);
 }
 
-async function startListening() {
+async function startListening(quietly = false) { // quietly: only wait for the name "Cauta"
   if (!navigator.mediaDevices) {
     return setState("idle", "This browser allows the microphone only at http://localhost:8420 or on the Pi");
   }
@@ -795,49 +801,55 @@ async function startListening() {
   try {
     stream = await openMicrophone();
   } catch {
-    return setState("idle", "The microphone is not allowed or not plugged in");
+    return setState("idle", quietly ? "Ready" : "The microphone is not allowed or not plugged in");
   }
+  if (listening) return stream.getTracks().forEach(track => track.stop()); // it was switched on meanwhile
+  waiting = quietly;
   const audio = new AudioContext({ sampleRate: 16000 });
   await audio.audioWorklet.addModule("/web/mic.js");
   const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen`);
   const mic = new AudioWorkletNode(audio, "mic");
   audio.createMediaStreamSource(stream).connect(mic);
   listening = { line, audio, stream };
-  byId("mic").setAttribute("aria-pressed", true);
-  lastTalk = performance.now();
-  justOpened = true; // you pressed the button, so the first sentence is for Cauta
+  byId("mic").setAttribute("aria-pressed", !waiting);
+  if (!waiting) lastTalk = performance.now();
+  justOpened = !waiting; // you pressed the button, so the first sentence is for Cauta
   mute(false);
-  setState("idle", "Listening");
+  setState("idle", hint());
   preparePhrases();
   mic.port.onmessage = ({ data }) => {
-    if (!playing) ring.loud = busy || muted ? 0 : Math.min(1, data.loud * 8);
+    if (!playing) ring.loud = busy || muted || waiting ? 0 : Math.min(1, data.loud * 8);
     if (line.readyState === WebSocket.OPEN && !onCall && !muted) line.send(data.sound); // also while it speaks, so you can interrupt
   };
   line.addEventListener("message", ({ data }) => {
     const news = JSON.parse(data), { partial, final, error } = news;
     if (error) { stopListening(); return setState("idle", error); }
+    if (news.interrupt) return cutIn();
     if (news.other) {
-      if (!busy) { byId("hear").textContent = ""; setState("idle", "Listening. Someone else spoke, so I ignored it"); }
+      if (!busy && !waiting) { byId("hear").textContent = ""; setState("idle", "Listening. Someone else spoke, so I ignored it"); }
       return;
     }
     if ("call" in news) {
       onCall = news.call;
       byId("hear").textContent = "";
-      return setState("idle", onCall ? `You're in a call (${onCall}), so I'm not listening` : "Listening");
+      return setState("idle", onCall ? `You're in a call (${onCall}), so I'm not listening` : hint());
     }
     if (news.learned) return learned(news);
     if (byId("learn").open) return;
     heard(partial ?? "", final);
   });
-  if (byId("learn").open) line.addEventListener("open", () => line.send("learn"));
+  line.addEventListener("open", () => { if (byId("learn").open) line.send("learn"); else if (!waiting) wakeVoice(); mood(); });
   line.addEventListener("close", () => { // the Pi restarted, or the network blinked: keep listening
     if (listening?.line !== line) return;
+    const onlyName = waiting;
     stopListening();
-    if (!byId("learn").open) { setState("idle", "Lost the line. Trying again"); setTimeout(() => listening || startListening(), 2500); }
+    if (byId("learn").open) return;
+    if (!onlyName) setState("idle", "Lost the line. Trying again");
+    setTimeout(() => listening || startListening(onlyName), 2500);
   });
   if (audio.state === "suspended") { // the browser wants one click before it lets a page listen
-    setState("idle", "Click anywhere to start listening");
-    addEventListener("pointerdown", () => audio.resume().then(() => setState("idle", "Listening")), { once: true });
+    setState("idle", waiting ? "Click once, then “Cauta” wakes me" : "Click anywhere to start listening");
+    for (const act of ["pointerdown", "keydown"]) addEventListener(act, () => audio.state === "suspended" && audio.resume().then(() => setState("idle", hint())), { once: true });
   }
 }
 
@@ -864,12 +876,53 @@ function meantForCauta(text) { // "yes", "no", or the seconds since you last tal
   return together || ASKS.test(text) ? Math.max(0, together ? Math.min(since, 89) : since) : "no";
 }
 
+// A talk begins: load the chosen voice now, so the first answer does not wait for it.
+function wakeVoice() {
+  if (naturalReady && listening?.line.readyState === WebSocket.OPEN) listening.line.send(`awake ${byId("voice").value.split("-")[1] ?? "turbo"}`);
+}
+const hint = () => waiting ? "Say “Cauta”" : "Listening";
+
+// You talk over Cauta: it is silent at once, and what you say next is meant for it.
+let cutInAt = -1e9;
+function cutIn() {
+  if (!playing) return;
+  cutInAt = performance.now();
+  cutAt = nowSaying;
+  hush();
+  byId("hear").textContent = "";
+  setState(document.body.dataset.state, "Go on, I'm listening");
+}
+// The start of your sentence can still hold a few of Cauta's last words. Take those away.
+function withoutEcho(text) {
+  const parts = text.split(/\s+/), mine = ` ${spokenLately.join(" ")} `;
+  for (let n = Math.min(8, parts.length - 1); n > 1; n--) {
+    if (mine.includes(` ${plain(parts.slice(0, n).join(" ")).join(" ")} `)) return parts.slice(n).join(" ");
+  }
+  return text;
+}
+// The name at the start or the end of a sentence wakes it. In the middle it is only talk about Cauta.
+const WAKES = /^(\w+ ){0,2}cauta\b|\bcauta$/;
+
 // Words arrive while you speak. final is the whole sentence, once you have finished.
 function heard(partial, final) {
+  const broke = performance.now() - cutInAt < 15000; // you have just talked over it
+  if (broke && final) final = withoutEcho(final);
   const words = plain(final ?? partial), text = words.join(" ");
   if (!words.length) return;
+  if (waiting) {
+    if (!WAKES.test(text) && !broke) return;
+    waiting = false;
+    wokenByName = true;
+    lastTalk = performance.now();
+    byId("mic").setAttribute("aria-pressed", true);
+    byId("hear").textContent = byId("tell").textContent = "";
+    showTalk(true);
+    setState("idle", "Listening");
+    wakeVoice();
+    preparePhrases();
+  }
   const talkingNow = playing > 0, halt = HALT.test(text);
-  if (talkingNow && !halt && isEcho(words)) return;
+  if (talkingNow && (halt ? spokenLately.slice(-40).includes(words.at(-1)) : isEcho(words))) return;
   if (question) { // it waits for your yes. A yes counts only from a voice it knows
     if (final && NO.test(text)) question.answer("no");
     else if (final && YES.test(text)) knowsVoice ? question.answer("yes") : setState("cloud", "Press Yes. By voice it works once I know your voice");
@@ -885,19 +938,21 @@ function heard(partial, final) {
   if (talkingNow) {
     turnTo(0.25);
     quiet = setTimeout(() => turnTo(1), 1200); // it was only a noise or a single word
-    if (words.length > 1 || halt || final) {
-      cutAt = nowSaying;
-      hush();
-    }
+    if (words.length > 1 || halt || final) cutIn();
   }
   byId("hear").textContent = final ?? partial;
-  if (halt && (busy || talkingNow)) { if (final) { stopAnswer(); setState("idle", "Stopped"); } return; }
+  if (halt && (busy || talkingNow || broke)) {
+    if (final) { cutInAt = -1e9; stopAnswer().then(() => setState("idle", hint())); setState("idle", "Stopped"); }
+    return;
+  }
   if (!final) return;
   if (/^(cauta )?(stop listening|goodbye|bye|that's all)( cauta)?$/.test(text)) return endTalk();
   // You went on after a short pause: it stops, and answers both parts together.
-  const goesOn = busy && sentText && performance.now() - sentAt < 2500;
-  const unsure = meant === "yes" || (goesOn && sentOverheard === null) ? null : meant;
+  const goesOn = sentText && ((busy && performance.now() - sentAt < 2500) || (broke && cutInAt - sentAt < 3500));
+  if (goesOn) cutAt = ""; // it was too early, not interrupted
+  const unsure = meant === "yes" || broke || (goesOn && sentOverheard === null) ? null : meant;
   justOpened = false;
+  cutInAt = -1e9;
   if (unsure === null) lastTalk = performance.now();
   if (/^(hey |hi |ok |okay |hello )?cauta$/.test(text)) { setState("idle", "Yes? I'm listening"); return chime(); }
   sendNext(goesOn ? `${sentText} ${final}` : final, true, unsure);
@@ -906,6 +961,7 @@ function heard(partial, final) {
 function stopListening() {
   const open = listening;
   listening = null;
+  waiting = false;
   onCall = "";
   byId("mic").setAttribute("aria-pressed", false);
   ring.loud = 0;
@@ -923,7 +979,7 @@ function mute(on) {
   byId("mute").setAttribute("aria-pressed", on);
   byId("mute").querySelector("span").textContent = on ? "Unmute" : "Mute";
   byId("mute").querySelector("use").setAttribute("href", on ? "#i-micoff" : "#i-mic");
-  if (listening) { ring.loud = 0; setState(document.body.dataset.state, on ? "Muted" : "Listening"); }
+  if (listening) { ring.loud = 0; setState(document.body.dataset.state, on ? "Muted" : hint()); }
 }
 function showTalk(on) {
   byId("talk").hidden = !on;
@@ -933,24 +989,51 @@ function showTalk(on) {
 async function beginTalk() {
   showTalk(true);
   byId("hear").textContent = byId("tell").textContent = "";
+  if (waiting) stopListening();
+  wokenByName = false;
   if (!listening) await startListening();
 }
 function endTalk() {
   hush();
-  stopListening();
   apart?.close();
   showTalk(false);
+  stopListening();
+  waitForName();
 }
+
+// On the normal screen it waits for its name. Until then nothing is shown, kept or sent to the cloud. Only one
+// open page listens, or two would answer.
+let wokenByName = false, holding = false;
+async function waitForName() {
+  if (!byId("auto-listen").checked || listening || !navigator.mediaDevices || !navigator.locks) return;
+  const allowed = await navigator.permissions.query({ name: "microphone" }).catch(() => null);
+  if (allowed?.state !== "granted") return; // the first time, you press the ring and allow it
+  if (!holding) {
+    holding = await new Promise(told => navigator.locks.request("cauta-waits-for-its-name", { ifAvailable: true }, lock => {
+      told(!!lock);
+      return lock && new Promise(() => {}); // kept until this page closes
+    }));
+  }
+  if (holding) { if (!listening) await startListening(true); } else setTimeout(waitForName, 15000);
+}
+setInterval(() => { // a talk that began with its name ends by itself after a quiet minute
+  if (!wokenByName || !listening || waiting || busy || playing || question || performance.now() - lastTalk < 60000) return;
+  wokenByName = false;
+  apart?.close();
+  showTalk(false);
+  stopListening();
+  waitForName();
+}, 5000);
 // The ring opens the voice window. While Cauta is speaking, it interrupts.
 byId("mic").addEventListener("click", () => {
   if (playing) return hush();
-  if (byId("talk").hidden) beginTalk(); else if (!listening) startListening(); else mute(!muted);
+  if (byId("talk").hidden || waiting) beginTalk(); else if (!listening) startListening(); else mute(!muted);
 });
 byId("mute").addEventListener("click", () => listening ? mute(!muted) : startListening());
 byId("talk-end").addEventListener("click", endTalk);
 byId("talk-small").addEventListener("click", () => showTalk(false));
 addEventListener("keydown", event => {
-  if (event.key.toLowerCase() === "j" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); listening ? endTalk() : beginTalk(); }
+  if (event.key.toLowerCase() === "j" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); listening && !waiting ? endTalk() : beginTalk(); }
 });
 function showWhen() {
   choose("answer-when", Object.keys(WHEN), when, key => WHEN[key][0], key => {
@@ -960,8 +1043,11 @@ function showWhen() {
   byId("when-note").textContent = WHEN[when][1];
 }
 showWhen();
-byId("auto-listen").checked = localStorage.getItem("auto-listen") === "yes";
-byId("auto-listen").addEventListener("change", event => localStorage.setItem("auto-listen", event.target.checked ? "yes" : "no"));
+byId("auto-listen").checked = localStorage.getItem("wake") !== "no";
+byId("auto-listen").addEventListener("change", event => {
+  localStorage.setItem("wake", event.target.checked ? "yes" : "no");
+  if (event.target.checked) waitForName(); else if (waiting) stopListening();
+});
 
 // Chrome can float a small window above every other app. The voice window moves into it, and back.
 byId("talk-pin").hidden = !("documentPictureInPicture" in window);
@@ -1007,6 +1093,17 @@ async function showReminders(list) {
 }
 function listenForNews() {
   const line = new EventSource("/news");
+  let version = "";
+  line.addEventListener("version", ({ data }) => { // Cauta was updated: take the new page as soon as nothing is going on
+    if (version && version !== data) {
+      const fresh = setInterval(() => {
+        if (busy || playing || question || box.value || (listening && !waiting) || document.querySelector("dialog[open]")) return;
+        clearInterval(fresh);
+        location.reload();
+      }, 1000);
+    }
+    version = data;
+  });
   line.addEventListener("message", ({ data }) => {
     const { text, due, missed } = JSON.parse(data), card = make("div", "reminder"), words = make("span", "", text), svg = CHECK.cloneNode(true);
     words.append(make("small", "", `${missed ? "While you were away, " : ""}${new Date(due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`));
@@ -1017,7 +1114,7 @@ function listenForNews() {
     if (missed) return;
     chime();
     lastTalk = performance.now(); // you may answer without saying its name
-    if (isSpeaking() || listening) { talking = true; say(`${text}.`.replace(/\.\.$/, ".")); }
+    if (isSpeaking() || (listening && !waiting)) { talking = true; say(`${text}.`.replace(/\.\.$/, ".")); }
   });
 }
 
@@ -1257,7 +1354,7 @@ async function showStatus() {
     naturalReady = status.voice;
     if (naturalReady && !onMac) findVoices();
     listVoices();
-    if (isSpeaking() || listening) preparePhrases();
+    if (isSpeaking() || (listening && !waiting)) preparePhrases();
     tag("mac-state", status.mac ? status.control === "full" ? "full control" : "asks first" : "not connected", status.mac ? "" : "off");
     tag("voice-state", status.voice ? "on your Mac" : "not connected", status.voice ? "" : "off");
     tag("ears-state", status.ears ? `on your ${status.ears}` : "not connected", status.ears ? "" : "off");
@@ -1438,7 +1535,7 @@ async function openChat(number) { // without a number: a new one
     await stopAnswer();
     await ask(number ? `/conversations/${number}` : "/conversations", { method: "POST" });
     showTurns((await (await ask("/commands")).json()).reverse());
-    setState("idle", listening ? "Listening" : "Ready");
+    setState("idle", listening ? hint() : "Ready");
     byId("chats").close();
     showStatus();
     box.focus();
@@ -1514,5 +1611,5 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
   const hour = new Date().getHours();
   byId("hello").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
   showTurns(commands);
-  if (byId("auto-listen").checked && navigator.mediaDevices) beginTalk();
+  waitForName();
 })();

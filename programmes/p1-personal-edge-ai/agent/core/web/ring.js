@@ -23,7 +23,7 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
   const ask = next => (canvas.ownerDocument.defaultView ?? window).requestAnimationFrame(next);
 
   function draw(now) {
-    if (canvas.ownerDocument.hidden || Math.abs(now - before) < 32) return; // 30 pictures a second are enough, also for the Pi
+    if (canvas.ownerDocument.hidden || Math.abs(now - before) < (ring.state === "idle" ? 80 : 32)) return; // 30 pictures a second are enough, and 12 while it rests
     const step = Math.max(0, Math.min(.1, (now - before) / 1000));
     before = now;
     const size = Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio));

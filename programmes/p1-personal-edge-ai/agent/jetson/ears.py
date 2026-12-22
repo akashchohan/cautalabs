@@ -42,10 +42,15 @@ CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still s
 # How alike two voices must be, for normal and for very short sentences. Measured with 24 people:
 # the owner is missed 1 to 2% of the time, and a stranger gets in 2 to 4% of the time.
 SAME_VOICE, MAYBE_SAME = 0.4, 0.3
+# While Cauta speaks, its own voice can come back through the microphone. So every 0.2 s the last second is
+# compared with the owner. Measured: Cauta alone scores up to 0.2, the owner talking over it 0.5 to 0.75.
+BREAKS_IN, LAST_SECONDS, EVERY = 0.33, 1.0, 6  # EVERY is in windows of 32 ms
+STOP = re.compile(r"\b(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)\b", re.IGNORECASE)
+SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough|cancel|yes|yeah|no|cauta)( it| that| please)?\W*", re.IGNORECASE)
 # It has never heard of Cauta and writes something close to it. These were collected from six voices.
 # Without "hey" in front, a word that also means something else counts only if a request follows.
 SOUNDS_LIKE = "cauter|couter|kauter|kouter|cowter|kaota|kata|cata|cauda|cauta|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kota|couda|cautia|gouda"
-WORDS_LIKE = "kodak|coda|carter|karter|cotter|kotta|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
+WORDS_LIKE = "head ?quarters?|kodak|coda|carter|karter|cotter|kotta|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
 ASKS = "what|who|where|when|why|how|look|play|open|stop|can|could|will|would|turn|show|tell|find|search|is (?:it|there|my|the)|are (?:you|there)|do (?:you|i)|does|did|please|go|set|send|read|remind|pause|let's|i"
 NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE})(?=[,.]? (?:{ASKS})\b|[.,!?]*$))", re.IGNORECASE)
 FLUSH = np.zeros(int(RATE * 0.8), dtype=np.float32)  # silence that pushes out the last words
@@ -69,6 +74,7 @@ def load_detector():
     settings = sherpa_onnx.VadModelConfig()
     settings.silero_vad.model = str(MODELS / "silero_vad.onnx")
     settings.silero_vad.min_silence_duration = PAUSE_SECONDS
+    settings.silero_vad.min_speech_duration = 0.1  # with the usual 0.25 it missed a lone "Stop"
     settings.sample_rate = RATE
     return sherpa_onnx.VoiceActivityDetector(settings, buffer_size_in_seconds=60)
 
@@ -178,12 +184,15 @@ class Listener:
         self.stream = None  # open only while you speak
         self.pieces: list[np.ndarray] = []  # this sentence's sound
         self.began = 0
-        self.told = ""
+        self.told = self.seen = ""  # the words so far: sent to the page, and looked through for a "stop"
         self.loudest = 0.0  # the loudest 32 ms of this sentence
         self.quiet = 0.0  # seconds since you stopped
         self.wait = 0.0  # how long this pause may last before the sentence counts as finished
         self.checks = 0  # how often this sentence was compared with the owner's voice
         self.other = False  # it does not sound like the owner
+        self.speaking = False  # Cauta itself is speaking just now
+        self.latest = np.zeros(0, dtype=np.float32)  # the last second and a bit, whoever it was
+        self.windows = 0
 
     def hear(self, sound: np.ndarray) -> list[dict]:
         news = []
@@ -193,6 +202,14 @@ class Listener:
             self.heard += WINDOW
             self.detector.accept_waveform(piece)
             speaking = self.detector.is_speech_detected()
+            self.latest = np.concatenate([self.latest, piece])[-int(RATE * (LAST_SECONDS + 0.3)) :]
+            if self.speaking and self._breaks_in(speaking):
+                news.append({"interrupt": True})
+                self._drop_reading()
+                self.before = self.latest  # what came before was Cauta, so the sentence starts here
+                self._begin()
+                self.speaking, self.other, self.checks = False, False, len(CHECK_SECONDS)
+                continue
             while not self.detector.empty():
                 self.detector.pop()  # the detector's own copy is not needed
             if self.stream is None:
@@ -216,17 +233,28 @@ class Listener:
             self.quiet += WINDOW / RATE
             if self.quiet > self.wait:
                 news += self._finish()
-        if self.stream and (text := self._read()) and text != self.told and not self._is_someone_else():
-            self.told = text
-            news.append({"partial": text})
+        if self.stream and (text := self._read()) and text != self.told:
+            # Cauta's own words can surround a "stop", so look at every new word. The page checks who said it.
+            stop = STOP.search(text, len(os.path.commonprefix([text, self.seen]))) if self.speaking else None
+            self.seen = text
+            if stop or not self._is_someone_else():
+                self.told = text
+                news.append({"partial": stop[0] if stop else text})
         return news
 
     def _begin(self) -> None:
         self.stream = self.models.words.create_stream()
         self.stream.accept_waveform(RATE, np.concatenate([LEAD, self.before]))
         self.pieces, self.began = [self.before], self.heard - len(self.before)
-        self.told, self.quiet, self.wait, self.loudest = "", 0.0, 0.0, 0.0
+        self.told, self.seen, self.quiet, self.wait, self.loudest = "", "", 0.0, 0.0, 0.0
         self.checks, self.other = 0, True  # a stranger until the first check says otherwise
+
+    def _breaks_in(self, speaking: bool) -> bool:
+        """Is the owner talking over Cauta? Looked at every 0.2 s, and once more right after a short word."""
+        before, self.windows = self.windows, self.windows + 1 if speaking else 0
+        if self.owner is None or self.learning or (self.windows % EVERY if speaking else not before):
+            return False
+        return float(self.models.voices.print_of(self.latest[-int(RATE * LAST_SECONDS) :]) @ self.owner) > BREAKS_IN
 
     def _start_reading(self) -> None:
         self._drop_reading()
@@ -270,6 +298,17 @@ class Listener:
             words.decode_stream(self.stream)
         return with_name(words.get_result(self.stream).strip())
 
+    def _one_word(self, sound: np.ndarray) -> list[dict]:
+        """The quick model misses a lone "Stop". The careful one hears it, but only words like that are believed."""
+        text = ""
+        if self.models.reader and not self.learning:
+            try:
+                text = with_name((self.reading or self.models.reader.start(sound, self.names)).result(timeout=2))
+            except Exception:
+                logging.exception("The careful reader failed")
+        self.reading = None
+        return [{"final": text, "from": self.began, "to": self.heard}] if SHORT.fullmatch(text) else []
+
     def _finish(self) -> list[dict]:
         start = time.perf_counter()
         self.stream.accept_waveform(RATE, FLUSH)
@@ -277,8 +316,7 @@ class Listener:
         text, sound = self._read(), self._sound()
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
         if not text:
-            self._drop_reading()
-            return []
+            return self._one_word(sound)
         facts = {"from": self.began, "to": self.heard}
         if self.learning:
             facts["voice"] = [round(float(n), 5) for n in self.models.voices.print_of(sound)]
@@ -321,6 +359,8 @@ def serve(models: Models) -> None:
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
                 if "names" in message:
                     listeners[number].names = message["names"]
+                if "speaking" in message:
+                    listeners[number].speaking = message["speaking"]
                 if "learning" in message:
                     listeners[number].learning = message["learning"]
                 if "audio" not in message:

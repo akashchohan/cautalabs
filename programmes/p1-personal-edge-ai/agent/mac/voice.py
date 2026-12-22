@@ -26,7 +26,10 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import mlx.core as mx
+import mlx.nn as nn
 import numpy as np
+from mlx.utils import tree_map_with_path
+from mlx_audio.lm.models.cache import KVCache
 from mlx_audio.tts.utils import load_model
 
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
@@ -47,6 +50,7 @@ MOODS = {
     "gentle": "gentle, quiet, close", "serious": "serious, calm", "excited": "excited, talking a little faster",
 }  # fmt: skip
 USUAL = "relaxed, warm, talking to a friend"
+BIG_ONE_LEAVES = 15 * 60  # seconds without use, then the 24 GB voice leaves the memory
 AWAKE_SECONDS, STAYS_AWAKE = 40, 60 * 60  # macOS puts a model's memory to sleep after a few quiet minutes
 
 
@@ -114,15 +118,73 @@ class Orpheus:
     WHO = {"1": "tara", "2": "leah", "3": "leo", "4": "dan"}
     KNOWS = {"sigh": "sigh", "chuckle": "chuckle", "laugh": "laugh", "gasp": "gasp", "sniff": "sniffle", "cough": "cough", "groan": "groan"}
 
+    AUDIO, END = 128266, 128258  # where its sound codes begin, and the mark for "finished speaking"
+    BEGIN = [128261, 128257]  # "now start speaking"
+
     def __init__(self):
-        self.model = load_model(self.MODEL)
+        self.model = load_model(self.MODEL, tokenizer_name=self.MODEL)  # else it looks for a second download
+        from mlx_audio.tts.models.llama.llama import decode_audio_stream  # loading it also loads its sound decoder
+
+        self.decode = decode_audio_stream
+        self.model.update_modules(tree_map_with_path(half_size, self.model.leaf_modules(), is_leaf=nn.Module.is_module))
+        # Only the last 28,000 of its 157,000 words are sounds. Scoring the others would take time for nothing.
+        words = self.model.model.embed_tokens
+        self.sounds = [part[self.END :] for part in (words.weight, words.scales, words.biases)]
+        self.bits = {"group_size": words.group_size, "bits": words.bits}
+
+    def _next(self, tokens: mx.array, cache: list) -> mx.array:
+        hidden = self.model.model(tokens, cache=cache)[:, -1]
+        return mx.quantized_matmul(hidden, *self.sounds, transpose=True, **self.bits)[0]
 
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
         text = re.sub(r"\[([a-z ]+)\]", r"<\1>", tidy(text, self.KNOWS))
         for sentence in sentences(text, 120):
-            for part in self.model.generate(sentence, voice=self.WHO.get(speaker, "tara"), stream=True, streaming_interval=0.4):
-                if part.audio is not None and part.audio.size:
-                    yield self.model.sample_rate, np.array(part.audio)
+            codes, done = [], 0
+            for code in self._codes(sentence, self.WHO.get(speaker, "tara")):
+                codes.append(code)
+                ready = len(codes) // 7 - 2  # it hears two frames ahead, so the joins do not click
+                if ready - done >= (3 if done == 0 else 12):
+                    yield self.model.sample_rate, np.array(self.decode(codes, done, ready))[0]
+                    done = ready
+            if len(codes) // 7 > done:
+                yield self.model.sample_rate, np.array(self.decode(codes, done, len(codes) // 7))[0]
+
+    def _codes(self, sentence: str, who: str) -> Iterator[int]:
+        """The library's own loop goes over everything again at each step and is half as fast. Seven codes make
+        one frame, each from its own range of 4096, so only that range is looked at."""
+        cache = [KVCache() for _ in self.model.layers]
+        latest = mx.zeros((20,), mx.int32)  # do not repeat these
+        prompt = self.model.prepare_input_ids(sentence, who)
+        logits = self._next(mx.concatenate([prompt, mx.array([self.BEGIN], prompt.dtype)], axis=1), cache)
+        for n in range(84 * (4 + len(sentence) // 8)):  # 84 codes a second. Now and then it would never stop
+            low = self.AUDIO - self.END + n % 7 * 4096  # counted from END, the first word that is scored
+            choice = mx.concatenate([logits[low : low + 4096], logits[:1]]).astype(mx.float32)
+            if n % 7:
+                choice[4096] = -mx.inf  # it can only stop between two frames
+            seen = mx.where((latest >= low) & (latest < low + 4096), latest - low, 4096)
+            worse = choice[seen]
+            choice[seen] = mx.where(seen == 4096, worse, mx.where(worse < 0, worse * 1.3, worse / 1.3))
+            order = mx.argsort(-choice)
+            chance = mx.softmax(choice[order] / 0.6)
+            kept = mx.where(mx.cumsum(chance) - chance < 0.8, mx.log(chance), -mx.inf)
+            token = order[mx.random.categorical(kept)] + low
+            latest = mx.concatenate([latest[1:], token[None].astype(mx.int32)])
+            logits = self._next(token.reshape(1, 1) + self.END, cache)
+            mx.async_eval(token, logits)  # the next step is under way while this one is read
+            if (code := token.item() - low) == 4096:
+                return
+            yield code + n % 7 * 4096
+
+
+def half_size(_, layer):
+    """From 8 bits a number to 4: half the memory and faster, without another download."""
+    if not isinstance(layer, nn.QuantizedLinear) or layer.bits != 8:
+        return layer
+    full = mx.dequantize(layer.weight, layer.scales, layer.biases, layer.group_size, layer.bits)
+    small = nn.QuantizedLinear(full.shape[1], full.shape[0], bias=False, group_size=64, bits=4)
+    small.weight, small.scales, small.biases = mx.quantize(full, 64, 4)
+    mx.eval(small.parameters())
+    return small
 
 
 class Drama:
@@ -140,13 +202,13 @@ class Drama:
         text = tidy(text, SOUNDS | MOODS)
         if not text.startswith(tuple(f"[{mood}]" for mood in MOODS.values())):
             text = f"[{USUAL}] {text}"
-        for part in self.model.generate(text, stream=True, first_chunk_frames=6, **extra):
+        for part in self.model.generate(text, stream=True, first_chunk_frames=6, streaming_interval=0.65, **extra):
             if part.audio.size:
                 yield self.model.sample_rate, np.array(part.audio)
 
 
 KINDS = {"turbo": Turbo, "vox": Vox, "orpheus": Orpheus, "drama": Drama}
-LEVEL = {"turbo": 3.1, "vox": 2.25, "vox-2": 2.8, "orpheus": 1.5, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
+LEVEL = {"turbo": 3.1, "vox": 2.25, "vox-2": 2.8, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
 
 
 class Voices:
@@ -169,6 +231,14 @@ class Voices:
             logging.info("%s is ready after %.0f s", name, time.perf_counter() - start)
         self.newest = name
         return self.loaded[name]
+
+    def rest(self) -> None:
+        """The big voice gives its 24 GB back when nobody has used it for a while."""
+        if "drama" in self.loaded:
+            self.loaded.clear()
+            gc.collect()
+            mx.clear_cache()
+            logging.info("drama left the memory")
 
     def stay_awake(self) -> None:
         if voice := self.loaded.get(getattr(self, "newest", "")):
@@ -220,13 +290,18 @@ def serve(voices: Voices, usual: str) -> None:
             try:
                 *_, job = jobs.get(timeout=AWAKE_SECONDS)
             except queue.Empty:  # a tiny word nobody hears keeps it awake for an hour after you last used it
-                if time.monotonic() - used < STAYS_AWAKE:
+                quiet = time.monotonic() - used
+                if quiet > BIG_ONE_LEAVES:
+                    voices.rest()
+                if quiet < STAYS_AWAKE:
                     voices.stay_awake()
                 continue
             if job is None:
                 break
             used = time.monotonic()
-            if job.get("wake"):  # you turned the microphone on, so an answer is coming soon
+            if job.get("wake"):  # you started to talk, so an answer is coming soon
+                if job.get("voice") in KINDS and is_here(job["voice"]):
+                    voices.get(job["voice"])
                 voices.stay_awake()
                 send(job["id"], end=True)
                 continue

@@ -7,8 +7,9 @@ import json
 import logging
 import re
 import time
-from datetime import datetime, timedelta
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -642,14 +643,19 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
                 known = call
                 await line.send_json({"call": call})
 
-    if (voice := request.app[VOICE]).connected:  # an answer is coming soon, so the voice wakes up now
-        waking, _ = voice.open()
-        voice.send(waking, {"wake": True})
-        voice.close(waking)
     passing = [asyncio.create_task(pass_on()), asyncio.create_task(watch_calls())]
     try:
         async for message in line:
             if message.type == web.WSMsgType.TEXT:
+                if message.data in ("speaking", "quiet"):  # Cauta's own voice, which the microphone may hear too
+                    ears.send(number, {"speaking": message.data == "speaking"})
+                    continue
+                if message.data.startswith("awake "):  # a talk begins, so the chosen voice wakes up now
+                    if (voice := request.app[VOICE]).connected:
+                        waking, _ = voice.open()
+                        voice.send(waking, {"wake": True, "voice": message.data[6:]})
+                        voice.close(waking)
+                    continue
                 voices.clear()
                 ears.send(number, {"learning": message.data == "learn"})
             if message.type == web.WSMsgType.BINARY:
@@ -672,6 +678,9 @@ def keep_recording(app: web.Application, said: dict, text: str, command_id: int)
         app[RECORDINGS].save(said["sound"], said["text"], command_id)
 
 
+VERSION = sha256(b"".join(file.read_bytes() for file in sorted(WEB.iterdir()) if file.is_file())).hexdigest()[:12]  # of the page
+
+
 async def news(request: web.Request) -> web.StreamResponse:
     """A line to every open page, for things nobody asked for just now, such as a reminder."""
     app, mine = request.app, asyncio.Queue()
@@ -679,6 +688,7 @@ async def news(request: web.Request) -> web.StreamResponse:
     await reply.prepare(request)
     app[PAGES][mine] = request
     try:
+        await reply.write(f"event: version\ndata: {VERSION}\n\n".encode())
         for reminder in app[REMINDERS].missed():
             mine.put_nowait({**reminder, "missed": True})
         while True:
