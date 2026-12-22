@@ -85,7 +85,7 @@ jetson/deploy.sh                           # ears on the Jetson, after setup-use
 ./desktop-icon.sh                          # set up the Pi's desktop (once)
 ssh cauta@rasp5 'systemctl status cauta'
 mac/app/build.sh dmg                       # build dist/Cauta.dmg (without `dmg` also dist/Cauta.app; not while that one runs)
-open -a OBS --args --startvirtualcam       # the webcam as a camera for Zoom; quit OBS to end it
+open -a OBS                              # only to look at it: Cauta starts and closes OBS itself when an app needs the camera
 mac/programs.sh                            # give the installed app new Mac programs (deploy.sh does this too)
 ssh cauta@rasp5 'cd cauta && .venv/bin/python -m core.check'            # what is ready: service, accounts, camera
 ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.password'      # change the password
