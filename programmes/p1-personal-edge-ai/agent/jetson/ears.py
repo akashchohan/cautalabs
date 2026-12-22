@@ -3,7 +3,8 @@
 It connects out to the Pi. The page sends sound in pieces of a tenth of a second; the words so far go back
 while you are still speaking, and the finished sentence when you stop. Four small models work together:
 one hears that someone speaks, one writes the words, one judges from your tone whether you have finished,
-and one tells your voice from others.
+and one tells your voice from others. On the Mac a fifth, larger one reads the sentence again during the pause:
+it knows the names you use, and its text is the one that counts.
 Try it alone:  python ears.py --try speech.wav     (16,000 samples a second, one channel)
 """
 
@@ -16,6 +17,8 @@ import subprocess
 import sys
 import time
 import wave
+from concurrent.futures import Future, ThreadPoolExecutor
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +36,7 @@ UNFINISHED = re.compile(r"(\b(and|or|but|so|because|the|a|an|to|of|for|with|my|a
 BEFORE_SECONDS = 1.0  # sound kept from just before speech was noticed, so no first word is cut
 LEAD = np.zeros(int(RATE * 0.5), dtype=np.float32)  # the model misses a word that starts at once
 LONGEST_SECONDS = 60  # one sentence never keeps more sound than this
+DIP, DIP_SHARE = 3, 0.12  # three windows this much quieter than the loudest one: perhaps the end
 SURE_SECONDS = 1.5  # less speech than this says too little about who is speaking
 CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still speaks
 # How alike two voices must be, for normal and for very short sentences. Measured with 24 people:
@@ -40,8 +44,8 @@ CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still s
 SAME_VOICE, MAYBE_SAME = 0.4, 0.3
 # It has never heard of Cauta and writes something close to it. These were collected from six voices.
 # Without "hey" in front, a word that also means something else counts only if a request follows.
-SOUNDS_LIKE = "kata|cata|cauda|cauta|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kota|couda|cautia|gouda"
-WORDS_LIKE = "kodak|coda|carter|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
+SOUNDS_LIKE = "cauter|couter|kauter|kouter|cowter|kaota|kata|cata|cauda|cauta|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kota|couda|cautia|gouda"
+WORDS_LIKE = "kodak|coda|carter|karter|cotter|kotta|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
 ASKS = "what|who|where|when|why|how|look|play|open|stop|can|could|will|would|turn|show|tell|find|search|is (?:it|there|my|the)|are (?:you|there)|do (?:you|i)|does|did|please|go|set|send|read|remind|pause|let's|i"
 NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE})(?=[,.]? (?:{ASKS})\b|[.,!?]*$))", re.IGNORECASE)
 FLUSH = np.zeros(int(RATE * 0.8), dtype=np.float32)  # silence that pushes out the last words
@@ -120,9 +124,43 @@ class Voices:
         return numbers / np.linalg.norm(numbers)
 
 
+class Reader:
+    """Qwen3-ASR: slower and more exact, and it can be told which names to expect. Only on a Mac (MLX)."""
+
+    def __init__(self, folder: str):
+        self.worker = ThreadPoolExecutor(1)  # the model stays in one thread of its own
+        self.worker.submit(self._load, folder).result()
+
+    def _load(self, folder: str) -> None:
+        from mlx_audio.stt.utils import load_model
+
+        self.model = load_model(folder)
+        self._read(np.zeros(RATE, dtype=np.float32), ["Cauta"])  # the first one is slow, so do it now
+
+    def start(self, sound: np.ndarray, names: list[str]) -> Future:
+        return self.worker.submit(self._read, sound, names)
+
+    def _read(self, sound: np.ndarray, names: list[str]) -> str:
+        return self.model.generate(sound, language="English", hotwords=names, max_tokens=400).text.strip()
+
+
+def better(careful: str, quick: str) -> str:
+    """The careful text, unless it says something quite different: in silence that model recites its names."""
+    one, two = ([word.strip(".,!?").lower() for word in text.split()] for text in (careful, quick))
+    alike = SequenceMatcher(None, " ".join(one), " ".join(two)).ratio()
+    return careful if careful and alike > 0.6 and len(one) <= len(two) * 1.5 + 2 else quick
+
+
+def with_name(text: str) -> str:
+    """Write "Cauta" where a model wrote something that only sounds like it."""
+    return NAME.sub(lambda m: f"{m[1]} Cauta".replace("Hay", "Hey") if m[1] else "Cauta", text)
+
+
 class Models:
     def __init__(self):
         self.words, self.judge, self.voices = load_words(), Judge(), Voices()
+        folder = os.environ.get("CAUTA_EARS_READER")
+        self.reader = Reader(folder) if folder else None
 
 
 class Listener:
@@ -131,6 +169,8 @@ class Listener:
     def __init__(self, models: Models):
         self.models, self.detector = models, load_detector()
         self.owner = None  # the owner's voice in numbers; None: listen to everyone
+        self.names = ["Cauta"]  # words the careful reader should expect
+        self.reading: Future | None = None  # the careful reader, at work on the sentence so far
         self.learning = False  # give back each sentence's voice instead of checking it
         self.rest = np.zeros(0, dtype=np.float32)
         self.before = np.zeros(0, dtype=np.float32)
@@ -139,6 +179,7 @@ class Listener:
         self.pieces: list[np.ndarray] = []  # this sentence's sound
         self.began = 0
         self.told = ""
+        self.loudest = 0.0  # the loudest 32 ms of this sentence
         self.quiet = 0.0  # seconds since you stopped
         self.wait = 0.0  # how long this pause may last before the sentence counts as finished
         self.checks = 0  # how often this sentence was compared with the owner's voice
@@ -163,10 +204,13 @@ class Listener:
             self.pieces.append(piece)
             if speaking:
                 self.quiet = 0.0
+                self._read_ahead()
                 if len(self.pieces) * WINDOW > LONGEST_SECONDS * RATE:
                     news += self._finish()
                 continue
             if self.quiet == 0:  # a pause has just begun
+                if not self.reading:
+                    self._start_reading()
                 sure = 0 if self.learning or UNFINISHED.search(self._read()) else self.models.judge.finished(self._sound())
                 self.wait = next(wait for least, wait in WAITS if sure >= least)
             self.quiet += WINDOW / RATE
@@ -181,8 +225,28 @@ class Listener:
         self.stream = self.models.words.create_stream()
         self.stream.accept_waveform(RATE, np.concatenate([LEAD, self.before]))
         self.pieces, self.began = [self.before], self.heard - len(self.before)
-        self.told, self.quiet, self.wait = "", 0.0, 0.0
+        self.told, self.quiet, self.wait, self.loudest = "", 0.0, 0.0, 0.0
         self.checks, self.other = 0, True  # a stranger until the first check says otherwise
+
+    def _start_reading(self) -> None:
+        self._drop_reading()
+        if self.models.reader and not self.learning and (self.owner is None or not self.other):
+            self.reading = self.models.reader.start(self._sound(), self.names)
+
+    def _read_ahead(self) -> None:
+        """Start reading as soon as it gets quiet, about 0.2 s before the detector is sure of a pause."""
+        loud = [float(np.abs(piece).mean()) for piece in self.pieces[-DIP:]]
+        self.loudest = max(self.loudest, loud[-1])
+        if max(loud) < self.loudest * DIP_SHARE:
+            if not self.reading:
+                self._start_reading()
+        elif loud[-1] >= self.loudest * DIP_SHARE:
+            self._drop_reading()  # you went on
+
+    def _drop_reading(self) -> None:
+        if self.reading:
+            self.reading.cancel()  # does nothing if it has started; its text is then not used
+            self.reading = None
 
     def _sound(self) -> np.ndarray:
         return np.concatenate(self.pieces)
@@ -204,8 +268,7 @@ class Listener:
         words = self.models.words
         while words.is_ready(self.stream):
             words.decode_stream(self.stream)
-        text = words.get_result(self.stream).strip()
-        return NAME.sub(lambda m: f"{m[1]} Cauta".replace("Hay", "Hey") if m[1] else "Cauta", text)
+        return with_name(words.get_result(self.stream).strip())
 
     def _finish(self) -> list[dict]:
         start = time.perf_counter()
@@ -214,6 +277,7 @@ class Listener:
         text, sound = self._read(), self._sound()
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
         if not text:
+            self._drop_reading()
             return []
         facts = {"from": self.began, "to": self.heard}
         if self.learning:
@@ -222,7 +286,16 @@ class Listener:
             facts["alike"] = round(float(self.models.voices.print_of(sound) @ self.owner), 2)
             if facts["alike"] < (SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME):
                 logging.info("Someone else spoke, alike %.2f", facts["alike"])
+                self._drop_reading()
                 return [{"other": True, "alike": facts["alike"]}]
+        if self.models.reader and not self.learning:
+            if not self.reading:
+                self.reading = self.models.reader.start(sound, self.names)
+            try:
+                text = with_name(better(self.reading.result(timeout=2), text))
+            except Exception:
+                logging.exception("The careful reader failed, so the quick text is used")
+            self.reading = None
         logging.info("Finished a sentence in %.0f ms", (time.perf_counter() - start) * 1000)
         return [{"final": text, **facts}]
 
@@ -246,6 +319,8 @@ def serve(models: Models) -> None:
                     listeners[number] = Listener(models)
                 if "owner" in message:  # the Pi keeps the owner's voice and sends it for each microphone
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
+                if "names" in message:
+                    listeners[number].names = message["names"]
                 if "learning" in message:
                     listeners[number].learning = message["learning"]
                 if "audio" not in message:

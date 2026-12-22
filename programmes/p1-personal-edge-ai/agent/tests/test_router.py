@@ -31,12 +31,17 @@ class RouterTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertTrue(route(text).reason)
 
+    def test_spoken_numbers_turn_the_camera(self):
+        self.assertEqual(route("Cauta, turn the camera left by twenty degrees.").action, "left 20")
+
     def test_quick_mac_commands_need_no_model(self):
         for said, action in {
             "Hey Cauta, open Safari": "open safari",
             "please open the app visual studio code": "open visual studio code",
             "set the volume to 30%": "volume 30",
             "pause the music": "media play_pause",
+            "Hey, Cauta. Set the volume to thirty five percent.": "volume 35",
+            "volume a hundred": "volume 100",
         }.items():
             self.assertEqual((route(said).node, route(said).action), ("mac", action), said)
         self.assertEqual(route("open the letter from my bank and explain it to me in simple words").node, "model")

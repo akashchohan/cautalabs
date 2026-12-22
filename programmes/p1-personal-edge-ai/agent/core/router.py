@@ -58,6 +58,20 @@ SOUND = {
 }
 
 
+ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+SPOKEN = re.compile(rf"\b(?:({'|'.join(TENS)})(?:[ -]({'|'.join(ONES[1:10])}))?|({'|'.join(ONES)})|a hundred|one hundred)\b")
+
+
+def digits(text: str) -> str:
+    """ "thirty five percent" becomes "35 percent"."""
+    text = re.sub(r"\b(?:a|one) hundred\b", "100", text)
+    return SPOKEN.sub(
+        lambda m: str(ONES.index(m[3])) if m[3] else str(20 + 10 * TENS.index(m[1]) + (ONES.index(m[2]) if m[2] else 0)),
+        text,
+    )
+
+
 @dataclass(frozen=True)
 class Route:
     node: str  # "pi", "mac", "camera", "reminder", "recordings", "model", or "none" if there is nothing to do
@@ -68,17 +82,17 @@ class Route:
 def route(text: str) -> Route:
     """Look at what was typed and decide who does it."""
     # "  Hey Cauta, uptime! " becomes "uptime"
-    tidy = re.sub(r"^(hey |ok |okay )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip().lower().rstrip("?.!"))
+    tidy = re.sub(r"^((hey|ok|okay),? )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip().lower().rstrip("?.!"))
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
-    if turn := TURN.fullmatch(tidy):
+    if turn := TURN.fullmatch(digits(tidy)):
         return Route("camera", f"{turn[1]} {turn[2]}", "The words give a direction and an angle")
     if quick(tidy):
-        return Route("reminder", re.sub(r"^\W*(hey |ok |okay )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip(), flags=re.IGNORECASE), "A timer or a reminder")
+        return Route("reminder", re.sub(r"^\W*((hey|ok|okay),? )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip(), flags=re.IGNORECASE), "A timer or a reminder")
     if tidy in SOUND:
         return Route("mac", f"media {SOUND[tidy]}", "A quick sound command for the Mac")
-    if volume := VOLUME.fullmatch(tidy):
+    if volume := VOLUME.fullmatch(digits(tidy)):
         return Route("mac", f"volume {volume[1]}", "A quick sound command for the Mac")
     if play := PLAY.fullmatch(tidy):
         return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")

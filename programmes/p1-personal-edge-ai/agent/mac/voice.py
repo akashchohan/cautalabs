@@ -1,7 +1,7 @@
 """Cauta's voices, made on the Mac's graphics chip. English only, nothing sent out.
 
-  drama   Fish Audio Drama 3: the most human one, with breaths, hesitation and real laughs. About 26 GB of memory.
-  turbo   Chatterbox Turbo: quicker and small, a little flatter. About 4 GB.
+  drama   Fish Audio Drama 3: the liveliest one, with three speakers. About 25 GB of memory.
+  turbo   Chatterbox Turbo: small and flatter. About 3 GB.
 
 It waits for sentences from the Pi and sends the speech back piece by piece, so it plays while the rest
 is still being made. Start it with ./voice.sh.
@@ -9,6 +9,7 @@ Try it alone:  .venv/bin/python voice.py --try drama out.wav "Hello. [sigh] What
 """
 
 import base64
+import gc
 import json
 import logging
 import os
@@ -74,7 +75,7 @@ class Drama:
 
 
 class Voices:
-    """Loads each voice when it is first needed, and keeps it."""
+    """Loads a voice when it is needed, and keeps only that one: the big one takes 24 GB of memory."""
 
     def __init__(self):
         self.loaded = {}
@@ -83,8 +84,12 @@ class Voices:
         kind = {"drama": Drama, "turbo": Turbo}[name]
         if name not in self.loaded:
             start = time.perf_counter()
+            self.loaded.clear()
+            gc.collect()
+            mx.clear_cache()
             self.loaded[name] = kind()
-            list(self.loaded[name].pieces("Ready.", "1"))  # the first one is slow, so do it now
+            for _ in range(2):  # the first ones are slow, so do them now
+                list(self.loaded[name].pieces("I am ready when you are.", "1"))
             logging.info("%s is ready after %.0f s", name, time.perf_counter() - start)
         return self.loaded[name]
 

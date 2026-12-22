@@ -14,7 +14,7 @@ Last updated: 2026-12-22
 | Camera: live view and photos at 2560x1440, closer look at a part in 4K, any angle, zoom, click to turn | Working. Left and right were swapped on 2026-12-22 to match the picture; check once in daylight |
 | Claude and Gemini turn the camera and see through it | Tested on the Pi with a test picture |
 | Camera follows a person ("track me") | Rule installed; switches on (0.8 s) and off (0.5 s) on the real camera. Following a person not seen yet: it was dark |
-| Natural voice | Working from the Pi to the Mac and back: Chatterbox Turbo. Not yet heard through the room speakers. See "Voice" below |
+| Natural voice | Working from the Pi to the Mac and back: Fish Audio Drama 3, three speakers, streamed. Checked by measurement only; the author has not heard it yet. Chatterbox Turbo is still in the voice menu ("Simple"). See "Voice" below |
 | Pi desktop: icons for Cauta and Switch user, top bar check at login | Installed. The check has not been through a real login yet |
 | Memory: facts, current work, files, daily conversations, search | Working. Tested with real models: Claude learned a fact, Gemini knew it in a new conversation |
 | Mac control: apps, sound, status, Shortcuts, AppleScript, and a real browser (open, search, read, scroll, click, type, play music) | Working, tested with real models. See "Control" below |
@@ -60,7 +60,7 @@ uv run python -m unittest discover tests   # test
 ./deploy.sh                                # copy to the Pi and restart
 mac/start-at-login.sh voice                # natural voice, at every login (add `off` to stop)
 mac/start-at-login.sh helper               # Mac control, at every login
-mac/start-at-login.sh ears                 # hearing on the Mac (first run: mac/ears.sh, about 750 MB)
+mac/start-at-login.sh ears                 # hearing on the Mac (first run: mac/ears.sh, about 3.2 GB)
 jetson/deploy.sh                           # ears on the Jetson, after setup-user.sh
 ./desktop-icon.sh                          # set up the Pi's desktop (once)
 ssh cauta@rasp5 'systemctl status cauta'
@@ -105,13 +105,13 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Voice
 
-Chatterbox Turbo (MIT), full quality, English only, with its built-in voice; no real person is copied. It can do: sigh, gasp, chuckle, laugh, clear throat, sniff, cough, groan, shush. It cannot sneeze, and has no breath sound of its own. Its makers stopped updating it in August 2026. Higgs TTS 3 can sneeze, but its licence forbids commercial use. 
+Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB on disk, checksums verified) on the Mac, through `mlx-audio`. It has no voice of its own: the three speakers follow short clips in `~/Library/Application Support/Cauta/voices`, which the model made itself, so no real person is copied. Not in git; without them the voice changes from sentence to sentence. Free for personal use, and commercially under $500k revenue.
 
-It stays on the Mac: one report puts it at about 4 s a sentence on an Orin Nano, another ran out of memory; the Mac takes 0.7 s.
+The models write sounds such as [sigh] or [chuckle]; `SOUNDS` in `mac/voice.py` translates them. All nine are performed, not read out.
 
-Better voice found, not downloaded: Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB). It leads the open models in Artificial Analysis' blind tests (1279, first Chatterbox 1021). Free for personal use, and commercially under $500k revenue. Its speed on an M1 Max is an estimate, so measure before switching.
+Way back: "Simple, uses less memory" in the voice menu is Chatterbox Turbo (MIT, about 3 GB). Only one voice is loaded at a time, so changing between the two takes a moment (Drama 3 needs 16 s). To make Turbo the usual one, change `best` at the end of `mac/voice.py`.
 
-Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-onnx on the Jetson's processor. English only, words appear while you speak. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
+Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) writes the words while you speak. On the Mac, Qwen3-ASR 1.7B (Apache 2.0) reads the sentence again during the pause, with a short list of names from the memory; its text counts unless it differs too much, because in silence it recites the names. The Jetson has only the first one. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
 
 ## Measured (single tries)
 
@@ -125,7 +125,8 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-o
 | Gemini Helium: look, answer | 14.1 s |
 | Changing Claude's model in an open conversation | 0.003 s (a restart took about 1 s) |
 | Last spoken word to finished text, on the Mac | middle 0.55 s, slowest tenth 1.4 s (92 computer-voice sentences; Jetson before: 0.9 to 1.1 s) |
-| Word errors, 40 read sentences | 5.5% (same model on Mac and Jetson) |
+| Word errors, 48 commands with names, four computer voices | fast model alone 11.8%, now 2.6%; with people talking behind 17.5%, now 5.6%. Some of the names were on the list, so expect less in real use |
+| The careful reader's extra delay | none measured (0.53 s with and without) |
 | Voice check, 24 people, 2 s of speech | misses the owner 1%, lets a stranger in 1.7% |
 | Stopping an answer | 0.01 s |
 | Summarising a short conversation | 0.5 s |
@@ -134,8 +135,9 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-o
 | Browser: open Wikipedia, read, answer | 5.2 s |
 | Quick Mac command (open an app), no model | 0.1 s |
 | Noting facts after a conversation (in the background) | 4.3 s |
-| Voice: a short sentence (1.7 s of speech) | made in 0.7 s |
-| Voice: a long reply (15.2 s of speech) | made in 4.1 s |
+| Voice: first sound, measured on the Pi | 0.31 to 0.75 s; 1.3 to 1.5 s for the first sentence of a newly chosen speaker |
+| Voice: speed | 1.4 times real time, no gaps |
+| Mac memory | voice 23 GB (25 GB at its peak), hearing 3.2 GB; 81% of 64 GB still free, nothing swapped |
 
 ## Privacy
 
@@ -150,9 +152,10 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-o
 
 1. The author teaches Cauta their voice (sound menu, five sentences), then tune the waits and limits in `ears.py`.
 2. Daylight check of camera sharpness, directions and following.
-3. Try it during a real call. A Google Meet call in Chrome cannot be told apart from Cauta in Chrome.
-4. Encrypted nightly backup of the database, memory and voice clips (D-022), then the copy to Google Drive.
-5. Measure, write `docs/L0.md`, tag `L0`. A full teaching recap for the author at the end.
+3. The author listens to the three speakers and picks one.
+4. Try it during a real call. A Google Meet call in Chrome cannot be told apart from Cauta in Chrome.
+5. Encrypted nightly backup of the database, memory and voice clips (D-022), then the copy to Google Drive.
+6. Measure, write `docs/L0.md`, tag `L0`. A full teaching recap for the author at the end.
 
 ## Undo
 

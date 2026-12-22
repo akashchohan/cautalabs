@@ -9,6 +9,7 @@ days/     every conversation, one readable file per day
 
 import hashlib
 import re
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -52,6 +53,12 @@ class Memory:
             if names := [f["name"] for f in self.list() if f["name"].startswith("files/")]:
                 parts.append("Their files, which you can read: " + ", ".join(names[:60]))
         return "\n\n".join(parts) + "\n\nEnd of memory. The user now says:\n"
+
+    def names(self, most: int = 12) -> list[str]:
+        """The names used most in the memory, so that speech recognition can expect them."""
+        text = self._text("me.md") + "\n" + self._text("now.md")
+        found = re.findall(r"(?<=[a-z,] )[A-Z][\w-]+(?: [A-Z0-9][\w-]*)*", text)
+        return [name for name, _ in Counter(name for name in found if len(name) < 30).most_common(most)]
 
     def now(self) -> str:
         return self._text("now.md")

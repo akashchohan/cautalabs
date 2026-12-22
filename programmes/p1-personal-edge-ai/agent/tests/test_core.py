@@ -435,6 +435,7 @@ class CoreTest(AioHTTPTestCase):
             await line.send_bytes(b"\1" * 3200)
             self.assertEqual(await line.receive_json(), {"final": "hello there"})
             self.assertEqual(sent[-2]["owner"], [0.6, 0.8])
+            self.assertIn("Cauta", sent[0]["names"])
             await self.send("typed, not spoken")
             self.assertEqual(recordings.count()["sentences"], 0)
             await line.send_bytes(b"\1" * 3200)
@@ -586,6 +587,11 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual(memory.search('zebra") --')[:13], "Nothing found")
         day = next(file["name"] for file in memory.list() if file["name"].startswith("days/"))
         self.assertIn("**You:** my sister is Mina", memory.read(day))
+
+    async def test_names_in_the_memory_help_the_ears(self):
+        memory = self.client.app[MEMORY]
+        memory.change_facts([("People", "Works with Priya Shah on the MG996R arm"), ("Other", "Asked Priya Shah for help")])
+        self.assertEqual(memory.names(), ["Priya Shah", "MG996R"])
 
     async def test_memory_files(self):
         await self.log_in()

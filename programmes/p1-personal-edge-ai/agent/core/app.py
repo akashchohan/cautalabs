@@ -57,6 +57,8 @@ LONGEST_PIECE = 600  # characters of speech in one piece; the page sends a long 
 SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at once
 GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
+# Names speech recognition should expect, next to those in the memory. Keep it short: with 60 it got worse.
+EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry Pi", "Jetson", "Tailscale", "YouTube"]
 CALL_SECONDS = 2  # how often to look whether you are in a call
 LIVE_SECONDS = 0.08  # about 12 pictures a second
 Send = Callable[[dict], Awaitable[None]]
@@ -495,7 +497,8 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
     recordings, sound, voices = request.app[RECORDINGS], Microphone(), []
     try:
         number, words = ears.open()
-        ears.send(number, {"owner": recordings.owner()})
+        names = list(dict.fromkeys(EXPECTED + request.app[MEMORY].names()))
+        ears.send(number, {"owner": recordings.owner(), "names": names})
     except LinkError as error:
         await line.send_json({"error": str(error)})
         await line.close()

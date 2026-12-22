@@ -317,6 +317,7 @@ document.querySelectorAll(".ideas button").forEach(idea =>
 const canSpeak = "speechSynthesis" in window;
 const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
+const HUMAN = [["Natural, bright", NATURAL], ["Natural, warm", "natural-drama-2"], ["Natural, deep", "natural-drama-3"], ["Simple, uses less memory", "natural-turbo"]];
 const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh)\]/gi;
 let talking = false; // is this answer being read aloud?
 let nowSaying = "", cutAt = ""; // what is being read out, and where you interrupted it
@@ -501,7 +502,7 @@ function listVoices() {
   voices.sort((a, b) => a.name.localeCompare(b.name));
   const favourite = localStorage.getItem("voice") ?? NATURAL;
   byId("voice").replaceChildren(
-    Object.assign(new Option(naturalReady ? "Natural voice" : "Natural voice (Mac not connected)", NATURAL, true, favourite === NATURAL), { disabled: !naturalReady }),
+    ...HUMAN.map(([name, value]) => Object.assign(new Option(naturalReady ? name : `${name} (Mac not connected)`, value, value === NATURAL, value === favourite), { disabled: !naturalReady })),
     ...voices.map(voice => new Option(`${voice.name} (${voice.lang})`, voice.voiceURI, false, voice.voiceURI === favourite)));
   byId("speak").disabled = !naturalReady && !voices.length;
   byId("voice-note").textContent = naturalReady
@@ -950,9 +951,13 @@ showLive((localStorage.getItem("live") ?? (innerWidth > 1200 ? "yes" : "no")) ==
 /* ---- Camera. It is on only while this window is open. ---- */
 
 const view = byId("view");
-view.addEventListener("load", () => (byId("view-note").textContent = `Live, ${view.naturalWidth} × ${view.naturalHeight}`));
+view.addEventListener("load", () => {
+  view.style.opacity = 1;
+  byId("view-note").textContent = `Live, ${view.naturalWidth} × ${view.naturalHeight}`;
+});
 byId("view-large").addEventListener("click", () => document.fullscreenElement ? document.exitFullscreen() : view.parentElement.requestFullscreen());
 view.addEventListener("error", async () => {
+  view.style.opacity = 0; // no broken-picture sign
   if (!byId("camera").open) return;
   const stop = new AbortController(); // ask again, only to read the reason
   const reply = await fetch("/camera/live", { signal: stop.signal }).catch(() => null);
