@@ -1192,6 +1192,21 @@ byId("auto-listen").addEventListener("change", event => {
   if (event.target.checked) waitForName(); else if (waiting) stopListening();
 });
 
+// In the Mac app, the empty places around the buttons move the window.
+let grabbed = null;
+function mayGrab(target) {
+  if (target.closest("button, a, input, textarea, select, label, [tabindex]")) return false;
+  return target === document.body || Boolean(target.closest("header, .rail, .talk-top"));
+}
+if (inApp) {
+  addEventListener("pointerdown", event => { grabbed = event.button === 0 && mayGrab(event.target) ? [event.screenX, event.screenY] : null; });
+  addEventListener("pointermove", event => {
+    if (!grabbed || !(event.buttons & 1) || Math.hypot(event.screenX - grabbed[0], event.screenY - grabbed[1]) < 3) return;
+    grabbed = null; // a click stays a click: only moving counts
+    inApp.postMessage("drag");
+  });
+}
+
 // Chrome can float a small window above every other app. The voice window moves into it, and back.
 byId("talk-pin").hidden = !inApp && !("documentPictureInPicture" in window);
 byId("talk-pin").addEventListener("click", async () => {

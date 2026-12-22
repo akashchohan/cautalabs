@@ -29,6 +29,7 @@ A spoken yes counts only from the learned voice; until the author has taught it,
 **One listener.** While Cauta.app listens, browser tabs do not wait for the name (`LINES` in `core/app.py`); pressing the ring in a tab still works.
 
 ## Cauta.app
+- **Moving the window:** the page fills the window and takes every click, also under the clear title bar. So `DragStrip` (`mac/app/Drag.swift`) covers the top 40 points, and the page sends "drag" from empty places in the header and the menu. Nothing clickable may lie in those 40 (`.in-app` rules in `style.css`).
 
 `mac/app/`: `Services.swift` runs `helper.sh`, `voice.sh` and `ears.sh` and checks what is ready, `Page.swift` is the window with the page, `Views.swift` the glass, menu panel and setup window, `Main.swift` the menu bar and ⌃⌥Space. The app holds copies of the scripts, `uv` and Cauta Hands; the Python libraries and models stay in `~/Library/Application Support/Cauta` and are shared with the older setup. It writes nothing into itself, or its seal breaks.
 

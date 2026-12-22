@@ -111,6 +111,8 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**Install first (2026-12-22, 23:40):** `dist/Cauta.dmg` 202612222340 makes the window easy to drag (top edge, header and menu). Measured in hidden test windows; not dragged by hand yet.
+
 **First (2026-12-22, 22:40):** the new `Cauta.app` is installed and takes new programs by itself. The author teaches their voice through the webcam (sound menu), tries it from across the room, and tests a call in Zoom, or WhatsApp Web in Chrome (BlackHole 16ch + OBS Virtual Camera).
 
 The webcam's microphone was in its noise cancelling mode, which cuts far voices. It is now "The whole room" (`reach`, sound menu; `Gimbal.hear`). It has its own voice print (`voice-print-room.json`); through it the author matched the first print only 0.27 to 0.42, and 0.40 is needed. Range not measured yet.

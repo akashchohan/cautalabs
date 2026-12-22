@@ -397,3 +397,10 @@ body:has(#chats[open]) #open-chats, body:has(#memory[open]) #open-memory, body:h
 /* In the Mac app the page has a window of its own: room for its three buttons, and the window's glass shows through. */
 .in-app body { padding-top: 2.6rem; background: color-mix(in srgb, var(--page) 74%, transparent); }
 @media (prefers-reduced-transparency: reduce) { .in-app body { background: var(--page); } }
+/* The top 40 pixels move the window (mac/app/Drag.swift), so nothing you can click may lie there. */
+.in-app dialog { max-height: calc(100dvh - 6rem); }
+.in-app #settings, .in-app #chats { margin-top: 2.7rem; height: calc(100dvh - 3.7rem); max-height: none; }
+.in-app #camera { width: min(76rem, 94vw, calc((100dvh - 18rem) * 16 / 9)); }
+.in-app body.live #live { top: 2.7rem; }
+.in-app header, .in-app .rail, .in-app .talk-top { -webkit-user-select: none; user-select: none; cursor: default; }
+@media (max-width: 62rem) { .in-app #talk { max-height: calc(100dvh - 3.7rem); } }

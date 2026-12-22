@@ -10,6 +10,8 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     let window: NSWindow
     private let web: WKWebView
     private var cover: NSView?
+    private var strip: NSView?
+    private var pressed: NSEvent? // your last click in the window, to drag it from an empty place in the page
     private var loaded = false
     private var before: NSRect? // the size before it became the small window
     private var cameByName = false // it appeared because you said its name
@@ -41,6 +43,11 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         glass.state = .active
         window.contentView = glass
         fill(glass, with: web)
+        strip = DragStrip.add(to: glass)
+        NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            self?.pressed = event.window === self?.window ? event : nil
+            return event
+        }
         window.center()
         window.setFrameAutosaveName("Cauta")
         web.navigationDelegate = self
@@ -59,6 +66,7 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         guard cover == nil, let glass = window.contentView else { return }
         let view = NSHostingView(rootView: ConnectingView())
         fill(glass, with: view)
+        if let strip { glass.addSubview(strip) } // stays above it
         cover = view
     }
 
@@ -146,6 +154,7 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "localhost" else { return }
         switch message.body as? String {
         case "pin": floatOnTop()
+        case "drag": if let pressed, NSEvent.pressedMouseButtons & 1 == 1 { window.performDrag(with: pressed) }
         case "woke": appear()
         case "slept": leave()
         case "wake": run("wakeSound()") // a call from the app counts as your click
