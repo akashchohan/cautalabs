@@ -3,27 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
+  <meta name="color-scheme" content="light dark">
   <title>Cauta: log in</title>
   <style>
-    :root { --page: light-dark(#eef2ef, #0d1513); --ink: light-dark(#14211d, #e6efeb); --home: light-dark(#0b7a66, #4fd1b5); --field: light-dark(#fff, #16211e); }
-    body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 1.5rem; background: var(--page); color: var(--ink); font: 1.05rem/1.5 system-ui, sans-serif; }
-    .orb { width: 5.5rem; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #d8fff4, var(--home) 45%, #0b4d41 100%); box-shadow: 0 0 4rem color-mix(in srgb, var(--home) 45%, transparent); }
-    h1 { margin: 0; font-weight: 600; letter-spacing: -.02em; }
-    form { display: grid; gap: .6rem; width: min(20rem, 85vw); }
-    input, button { font: inherit; padding: .7rem .9rem; border-radius: .7rem; box-sizing: border-box; width: 100%; }
-    input { border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); background: var(--field); color: inherit; }
-    button { border: 0; background: var(--home); color: light-dark(#fff, #06231d); font-weight: 600; cursor: pointer; }
-    :focus-visible { outline: 3px solid var(--home); outline-offset: 2px; }
+    :root { --page: light-dark(#f7f9fc, #111418); --card: light-dark(#fff, #1b1f25); --ink: light-dark(#1b1c1f, #e4e6eb); --soft: light-dark(#5b6068, #a3a9b3); --main: light-dark(#2f5fd0, #a9c4ff); --on: light-dark(#fff, #0b2a6b); --bad: light-dark(#b3261e, #ffb4ab); }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-content: center; background: var(--page); color: var(--ink); font: 1rem/1.5 "Google Sans", Roboto, system-ui, sans-serif; }
+    main { width: min(25rem, 92vw); background: var(--card); border-radius: 1.75rem; padding: 2.5rem 2rem; display: grid; gap: 1.5rem; justify-items: center; animation: up .6s cubic-bezier(.2, 0, 0, 1); }
+    .orb { width: 5rem; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(from 0deg, #4f8cff, #7c6cff, #23c2a5, #4f8cff); filter: blur(1px); animation: turn 7s linear infinite; }
+    h1 { margin: 0; font-size: 1.7rem; font-weight: 500; }
+    form { display: grid; gap: 1rem; width: 100%; }
+    .field { position: relative; }
+    input { width: 100%; font: inherit; color: inherit; background: transparent; border: 1px solid var(--soft); border-radius: .75rem; padding: 1rem; transition: border-color .2s, box-shadow .2s; }
+    input:focus { outline: 0; border-color: var(--main); box-shadow: inset 0 0 0 1px var(--main); }
+    label { position: absolute; left: .75rem; top: 1rem; padding: 0 .25rem; color: var(--soft); background: var(--card); transition: transform .2s, color .2s; transform-origin: left; pointer-events: none; }
+    input:focus + label, input:not(:placeholder-shown) + label { transform: translateY(-1.7rem) scale(.8); color: var(--main); }
+    button { font: inherit; font-weight: 500; border: 0; border-radius: 2rem; padding: .85rem; background: var(--main); color: var(--on); cursor: pointer; transition: border-radius .25s, filter .2s; }
+    button:hover { filter: brightness(1.08); } button:active { border-radius: .9rem; }
+    button:focus-visible { outline: 3px solid var(--main); outline-offset: 3px; }
+    #message { margin: 0; color: var(--bad); } #message:empty { display: none; }
+    @keyframes up { from { opacity: 0; transform: translateY(1.5rem); } }
+    @keyframes turn { to { rotate: 1turn; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
   </style>
 </head>
 <body>
-  <div class="orb" aria-hidden="true"></div>
-  <h1>Cauta</h1>
-  <form method="post" action="/login">
-    <label for="token">Your Cauta token</label>
-    <input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
-    <button>Log in</button>
-  </form>
+  <main>
+    <div class="orb" aria-hidden="true"></div>
+    <h1>Welcome to Cauta</h1>
+    <form method="post" action="/login">
+      <div class="field">
+        <input id="password" name="password" type="password" autocomplete="current-password" placeholder=" " required autofocus aria-describedby="message">
+        <label for="password">Password</label>
+      </div>
+      <!--again-->
+      <p id="message" role="alert"><!--message--></p>
+      <button>Log in</button>
+    </form>
+  </main>
 </body>
 </html>

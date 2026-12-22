@@ -1,5 +1,6 @@
 """The web server: checks the token, serves the page, and takes in commands."""
 
+import asyncio
 import base64
 import hmac
 import json
@@ -10,10 +11,13 @@ from pathlib import Path
 
 from aiohttp import web
 
-from core import camera
 from core.actions import run_on_pi
-from core.backends.claude import Claude, ClaudeError
-from core.chooser import EFFORTS, MODELS, choose
+from core.backends import BackendError
+from core.backends.claude import Claude
+from core.backends.gemini import Gemini
+from core.camera import DIRECTIONS, Camera, CameraError
+from core.chooser import EFFORTS, MODELS, Choice, choose
+from core.password import SHORTEST, Guard, is_right_password, save_password
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
@@ -25,7 +29,11 @@ MAX_LENGTH = 2000
 TOKEN = web.AppKey("token", str)
 STORE = web.AppKey("store", Store)
 CLAUDE = web.AppKey("claude", Claude)
-GEMINI = web.AppKey("gemini", Path)
+GEMINI = web.AppKey("gemini", Gemini)
+CAMERA = web.AppKey("camera", Camera)
+GUARD = web.AppKey("guard", Guard)
+PASSWORD = web.AppKey("password", Path)
+LIVE_SECONDS = 0.08  # about 12 pictures a second
 Send = Callable[[dict], Awaitable[None]]
 
 
@@ -38,27 +46,93 @@ def is_right_token(app: web.Application, given: str) -> bool:
 @web.middleware
 async def require_token(request: web.Request, handler):
     """Runs before every page. Only the login page is open without a token."""
-    if request.path == "/login" or is_right_token(request.app, request.cookies.get(COOKIE, "")):
+    if request.path in ("/login", "/first-password") or is_right_token(request.app, request.cookies.get(COOKIE, "")):
         return await handler(request)
     if request.path == "/":
         raise web.HTTPFound("/login")
     raise web.HTTPUnauthorized(text="Token needed")
 
 
-async def show_login(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(WEB / "login.html")
+def login_page(message: str = "", status: int = 200) -> web.Response:
+    page = (WEB / "login.html").read_text().replace("<!--message-->", message)
+    return web.Response(text=page, status=status, content_type="text/html")
+
+
+NOT_SET = "No password has been chosen yet. Open Cauta on the Pi's own screen to choose one."
+AGAIN = """<div class="field">
+        <input id="again" name="again" type="password" autocomplete="new-password" placeholder=" " required>
+        <label for="again">Type it again</label>
+      </div>"""
+
+
+def first_password_page(message: str = "", status: int = 200) -> web.Response:
+    """The login page, changed to ask for a new password twice."""
+    page = login_page(message or f"Use at least {SHORTEST} characters.", status)
+    for old, new in (
+        ("Welcome to Cauta", "Choose your password"),
+        ('action="/login"', 'action="/first-password"'),
+        ("current-password", "new-password"),
+        ("<!--again-->", AGAIN),
+        ("<button>Log in", "<button>Save and open Cauta"),
+    ):
+        page.text = page.text.replace(old, new)
+    return page
+
+
+def is_on_the_pi(request: web.Request) -> bool:
+    """True when the browser runs on the Pi itself, so it calls from the Pi's own address."""
+    address, port = request.transport.get_extra_info("sockname")[:2]
+    return request.remote == address and request.host == f"{address}:{port}"
+
+
+async def show_login(request: web.Request) -> web.Response:
+    if request.app[PASSWORD].exists():
+        return login_page()
+    return first_password_page() if is_on_the_pi(request) else login_page(NOT_SET)
+
+
+async def choose_first_password(request: web.Request):
+    """Works once, and only on the Pi's own screen. Later changes need the command."""
+    file = request.app[PASSWORD]
+    # The Origin check stops another website from sending this form behind the owner's back.
+    from_our_page = request.headers.get("Origin") == f"http://{request.host}"
+    if file.exists() or not is_on_the_pi(request) or not from_our_page:
+        raise web.HTTPForbidden(text="The first password can only be chosen on the Pi's own screen")
+    form = await request.post()
+    first, again = str(form.get("password", "")), str(form.get("again", ""))
+    if len(first) < SHORTEST:
+        return first_password_page(f"That is too short. Use at least {SHORTEST} characters.", 400)
+    if first != again:
+        return first_password_page("The two were different. Try again.", 400)
+    await asyncio.to_thread(save_password, file, first)
+    raise logged_in(request.app)
 
 
 async def log_in(request: web.Request):
-    form = await request.post()
-    given = str(form.get("token", "")).strip()
-    if not is_right_token(request.app, given):
-        raise web.HTTPUnauthorized(text="Wrong token. Go back and try again.")
+    """Accepts the owner's password, or the long token as a spare key."""
+    app, device = request.app, request.remote or ""
+    if app[GUARD].is_locked(device):
+        return login_page("Too many tries. Wait a minute, then try again.", 429)
+    given = str((await request.post()).get("password", ""))
+    right = is_right_token(app, given.strip()) or await asyncio.to_thread(
+        is_right_password, app[PASSWORD], given
+    )
+    if not right:
+        app[GUARD].note_wrong(device)
+        message = "That password isn't right." if app[PASSWORD].exists() else NOT_SET
+        return login_page(message, 401)
+    app[GUARD].forget(device)
+    raise logged_in(app)
+
+
+def logged_in(app: web.Application) -> web.HTTPSeeOther:
+    """Go to the main page. aiohttp sends redirects by raising them."""
     response = web.HTTPSeeOther("/")
+    # The browser keeps the long random token, never the password.
     # httponly: scripts on the page cannot read it.
     # samesite=Strict: other websites cannot make the browser send it.
-    response.set_cookie(COOKIE, given, max_age=THIRTY_DAYS, httponly=True, samesite="Strict")
-    raise response  # aiohttp sends redirects by raising them
+    response.set_cookie(COOKIE, app[TOKEN], max_age=THIRTY_DAYS, httponly=True, samesite="Strict")
+    return response
 
 
 async def show_page(request: web.Request) -> web.FileResponse:
@@ -99,70 +173,91 @@ async def add_command(request: web.Request) -> web.Response:
             pass  # the page was closed; finish anyway, so the answer is still saved
 
     await send({"type": "started", "id": command_id, "node": decision.node})
-    result = await carry_out(request.app, command_id, text, decision, send)
-    store.add_result(command_id, decision.node, decision.reason, result)
+    who, result = await carry_out(request.app, command_id, text, decision, send)
+    store.add_result(command_id, who, decision.reason, result)
     await send({"type": "done", "command": store.get(command_id)})
     return reply
 
 
 async def carry_out(
     app: web.Application, command_id: int, text: str, decision: Route, send: Send
-) -> str:
-    """Do what the router decided, note how long it took, and return what to show."""
-    store = app[STORE]
+) -> tuple[str, str]:
+    """Do what the router decided. Returns who did it and what to show."""
     if decision.node == "pi":
         start = time.perf_counter()
         result = await run_on_pi(decision.action)
-        store.add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
-        return result
+        app[STORE].add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
+        return "pi", result
     if decision.node == "mac":
-        return "Your Mac is not connected yet"
-    try:
-        if decision.node == "camera":
-            return await use_camera(decision.action, send)
-        if decision.node == "claude":
-            return await ask_claude(app, command_id, text, decision.action == "see", send)
-    except (ClaudeError, camera.CameraError) as error:
-        return str(error)
-    return decision.reason
+        return "mac", "Your Mac is not connected yet"
+    if decision.node == "camera":
+        try:
+            return "camera", await use_camera(app[CAMERA], decision.action, send)
+        except CameraError as error:
+            return "camera", str(error)
+    if decision.node == "model":
+        return await ask_model(app, command_id, text, decision.action == "see", send)
+    return "none", decision.reason
 
 
-async def use_camera(action: str, send: Send) -> str:
-    if action != "photo":
-        await camera.move(action)
-    await send_photo(await camera.photo(), send)
-    return "Here is the photo. It is not saved." if action == "photo" else "Done. This is the view now."
+async def use_camera(camera: Camera, action: str, send: Send) -> str:
+    if action == "photo":
+        await send_photo(await camera.photo(), send)
+        return "Here is the photo. It is not saved."
+    await send_photo(await camera.look(action), send)
+    return "Done. This is the view now."
 
 
 async def send_photo(photo: bytes, send: Send) -> None:
     await send({"type": "photo", "data": base64.b64encode(photo).decode()})
 
 
-async def ask_claude(
+async def ask_model(
     app: web.Application, command_id: int, text: str, with_photo: bool, send: Send
-) -> str:
+) -> tuple[str, str]:
     store = app[STORE]
-    photo = None
-    if with_photo:
-        start = time.perf_counter()
-        photo = await camera.photo()
-        store.add_step(command_id, "pi", "photo", (time.perf_counter() - start) * 1000)
-        await send_photo(photo, send)
     choice = choose(
         text,
         store.setting("model", "auto"),
         store.setting("effort", "auto"),
         store.setting("last_model"),
     )
-    await send({"type": "choice", "model": choice.model, "reason": choice.reason})
-    answer = await app[CLAUDE].ask(text, choice.model, choice.effort, send, photo)
+    if with_photo and choice.backend != "claude":
+        choice = Choice("sonnet", "medium", "Gemini cannot get photos from Cauta yet")
+    who = choice.backend
+    try:
+        extra = {}
+        if with_photo:
+            start = time.perf_counter()
+            extra["photo"] = await app[CAMERA].photo()
+            store.add_step(command_id, "pi", "photo", (time.perf_counter() - start) * 1000)
+            await send_photo(extra["photo"], send)
+        await send({"type": "choice", "backend": who, "model": choice.model, "reason": choice.reason})
+        question = catch_up(store, who) + text
+        backend = app[CLAUDE] if who == "claude" else app[GEMINI]
+        answer = await backend.ask(question, choice.model, choice.effort, send, **extra)
+    except (BackendError, CameraError) as error:
+        return who, str(error)
     if answer.first_words_ms is not None:
-        store.add_step(command_id, "claude", "first words", answer.first_words_ms)
-    store.add_step(command_id, "claude", "whole answer", answer.total_ms)
+        store.add_step(command_id, who, "first words", answer.first_words_ms)
+    store.add_step(command_id, who, "whole answer", answer.total_ms)
     model = f"{answer.model}, {choice.effort} effort ({choice.reason})"
-    store.add_usage(command_id, "claude", model, answer.tokens_in, answer.tokens_out)
+    store.add_usage(command_id, who, model, answer.tokens_in, answer.tokens_out)
     store.save_setting("last_model", choice.model)
-    return answer.text
+    store.save_setting(f"{who}_knows_until", str(command_id))
+    return who, answer.text
+
+
+def catch_up(store: Store, who: str) -> str:
+    """What the other model was asked since this one last answered, so a switch keeps the thread."""
+    since = max(
+        int(store.setting(f"{who}_knows_until", "0")), int(store.setting("conversation_after", "0"))
+    )
+    missed = store.turns_after(since)
+    if not missed:
+        return ""
+    lines = [f"User: {q[:1000]}\nAssistant: {a[:1500]}" for q, a in missed]
+    return "Earlier in this conversation, with another assistant:\n" + "\n".join(lines) + "\n\nNow: "
 
 
 async def list_commands(request: web.Request) -> web.Response:
@@ -174,7 +269,7 @@ async def show_status(request: web.Request) -> web.Response:
     return web.json_response(
         {
             "claude": await claude_sign_in(claude.program),
-            "gemini": await gemini_sign_in(request.app[GEMINI]),
+            "gemini": await gemini_sign_in(request.app[GEMINI].program),
             "model": store.setting("model", "auto"),
             "models": MODELS,
             "effort": store.setting("effort", "auto"),
@@ -195,25 +290,48 @@ async def save_choice(request: web.Request) -> web.Response:
     return web.json_response({name: value})
 
 
-async def camera_photo(request: web.Request) -> web.Response:
+async def move_camera(request: web.Request) -> web.Response:
+    direction = request.match_info["direction"]
+    if direction not in DIRECTIONS:
+        raise web.HTTPBadRequest(text="Unknown direction")
     try:
-        if direction := request.query.get("move"):
-            if direction not in camera.MOVES:
-                raise web.HTTPBadRequest(text="Unknown direction")
-            await camera.move(direction)
-        photo = await camera.photo()
-    except camera.CameraError as error:
+        await request.app[CAMERA].move(direction)
+    except CameraError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
-    return web.Response(body=photo, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    return web.json_response({"moved": direction})
+
+
+async def live_view(request: web.Request) -> web.StreamResponse:
+    """Moving pictures, straight from the Pi to this page, for as long as the page shows them."""
+    camera = request.app[CAMERA]
+    reply = web.StreamResponse(
+        headers={"Content-Type": "multipart/x-mixed-replace; boundary=frame", "Cache-Control": "no-store"}
+    )
+    try:
+        async with camera.on():
+            frame = await camera.next_frame()
+            await reply.prepare(request)
+            while True:
+                heading = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n"
+                await reply.write(heading.encode() + frame + b"\r\n")
+                await asyncio.sleep(LIVE_SECONDS)
+                frame = await camera.next_frame()
+    except CameraError as error:
+        if not reply.prepared:
+            raise web.HTTPServiceUnavailable(text=str(error))
+    except ConnectionError:
+        pass  # the page was closed
+    return reply
 
 
 async def new_conversation(request: web.Request) -> web.Response:
-    """Claude forgets; the saved messages stay."""
+    """The models forget; the saved messages stay."""
     store = request.app[STORE]
     store.save_setting("conversation_after", str(store.last_id()))
     try:
+        await request.app[GEMINI].new_conversation()
         await request.app[CLAUDE].new_conversation()
-    except ClaudeError as error:
+    except BackendError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
     return web.json_response({"conversation_after": store.last_id()})
 
@@ -222,12 +340,13 @@ async def warm_up(app: web.Application) -> None:
     """Open Claude Code now, so the first question does not wait for it to start."""
     try:
         await app[CLAUDE].start()
-    except ClaudeError as error:
+    except BackendError as error:
         logging.warning("%s. Fixed commands still work.", error)
 
 
 async def close_all(app: web.Application) -> None:
     await app[CLAUDE].stop()
+    await app[CAMERA].close()
     app[STORE].close()
 
 
@@ -235,7 +354,15 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app = web.Application(middlewares=[require_token])
     app[TOKEN] = token
     app[STORE] = Store(database)
-    app[GEMINI] = gemini
+    app[CAMERA] = Camera()
+    app[GUARD] = Guard()
+    app[PASSWORD] = database.parent / "password"
+    app[GEMINI] = Gemini(
+        gemini,
+        folder=database.parent / "gemini",
+        session=app[STORE].setting("gemini_session"),
+        save_session=lambda session: app[STORE].save_setting("gemini_session", session),
+    )
     app[CLAUDE] = Claude(
         claude,
         folder=database.parent / "claude",
@@ -246,13 +373,15 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.on_cleanup.append(close_all)
     app.router.add_get("/login", show_login)
     app.router.add_post("/login", log_in)
+    app.router.add_post("/first-password", choose_first_password)
     app.router.add_get("/", show_page)
     app.router.add_get("/ping", ping)
     app.router.add_get("/commands", list_commands)
     app.router.add_post("/commands", add_command)
     app.router.add_get("/status", show_status)
     app.router.add_put("/choice/{name}/{value}", save_choice)
-    app.router.add_post("/camera", camera_photo)
+    app.router.add_post("/camera/{direction}", move_camera)
+    app.router.add_get("/camera/live", live_view)
     app.router.add_post("/new-conversation", new_conversation)
     app.router.add_static("/web", WEB)
     return app

@@ -6,14 +6,12 @@ Claude Code signs in by itself. Cauta never reads its login file.
 import asyncio
 import base64
 import json
-import os
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path
 
-LONGEST_SECONDS = 120
-Tell = Callable[[dict], Awaitable[None]]  # sends news to the page while Claude works
+from core.backends import LONGEST_SECONDS, Answer, BackendError, Tell, clean_environment
+
 INSTRUCTIONS = (
     "You are answering through Cauta, a personal assistant. "
     "Reply in plain, short sentences, with the answer first: it may be read aloud. "
@@ -37,20 +35,6 @@ OPTIONS = [
     "--setting-sources", "",
     "--disable-slash-commands",
 ]  # fmt: skip
-
-
-@dataclass(frozen=True)
-class Answer:
-    text: str
-    model: str
-    first_words_ms: float | None
-    total_ms: float
-    tokens_in: int
-    tokens_out: int
-
-
-class ClaudeError(Exception):
-    """Claude could not answer. The message is safe to show on the page."""
 
 
 class CannotResume(Exception):
@@ -80,8 +64,6 @@ class Claude:
         if self.process and self.process.returncode is None:
             return
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Only these settings are passed on, so Claude Code never sees Cauta's token.
-        passed_on = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "USER") if k in os.environ}
         choices = ["--model", self.model, "--effort", self.effort]
         if self.session:
             choices += ["--resume", self.session]
@@ -92,11 +74,11 @@ class Claude:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
                 cwd=self.folder,
-                env=passed_on,
+                env=clean_environment(),
                 limit=16 * 1024 * 1024,  # the longest single line we accept
             )  # fmt: skip
         except OSError as error:
-            raise ClaudeError(f"Claude Code did not start: {error.strerror}") from error
+            raise BackendError(f"Claude Code did not start: {error.strerror}") from error
 
     async def new_conversation(self) -> None:
         async with self.one_at_a_time:
@@ -128,10 +110,10 @@ class Claude:
                         return await self._ask(text, tell, photo)
             except TimeoutError:
                 await self.stop()
-                raise ClaudeError(f"Claude took longer than {LONGEST_SECONDS} seconds") from None
+                raise BackendError(f"Claude took longer than {LONGEST_SECONDS} seconds") from None
             except (OSError, ValueError) as error:
                 await self.stop()
-                raise ClaudeError("Lost the connection to Claude Code") from error
+                raise BackendError("Lost the connection to Claude Code") from error
             except asyncio.CancelledError:
                 await self.stop()  # or the next question would get this one's answer
                 raise
@@ -170,7 +152,7 @@ class Claude:
                 if "No conversation found" in " ".join(event.get("errors", [])):
                     raise CannotResume
                 if event.get("is_error"):
-                    raise ClaudeError(f"Claude: {event.get('result') or event.get('subtype')}")
+                    raise BackendError(f"Claude: {event.get('result') or event.get('subtype')}")
                 usage = event.get("usage", {})
                 return Answer(
                     text=event.get("result", ""),
@@ -186,7 +168,7 @@ class Claude:
         await self.stop()
         if self.session and model == "unknown":
             raise CannotResume
-        raise ClaudeError("Claude Code stopped before answering. Is it still signed in?")
+        raise BackendError("Claude Code stopped before answering. Is it still signed in?")
 
     async def stop(self) -> None:
         process, self.process = self.process, None

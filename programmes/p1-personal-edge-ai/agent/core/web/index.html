@@ -3,108 +3,111 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark light">
+  <meta name="color-scheme" content="light dark">
   <title>Cauta</title>
   <link rel="icon" href="/web/icon.svg">
   <link rel="stylesheet" href="/web/style.css">
   <script src="/web/app.js" defer></script>
 </head>
 <body data-state="idle">
+  <svg hidden>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 18V7M7 11.5L12 6.5l5 5"/></symbol>
+  </svg>
+
   <header>
     <div class="orb" aria-hidden="true"></div>
-    <div>
-      <h1>Cauta</h1>
-      <p id="state" role="status">Ready</p>
-    </div>
-    <button id="new" class="quiet">New conversation</button>
-    <button id="panel-button" class="quiet" aria-expanded="false" aria-controls="panel">Settings</button>
+    <div class="who"><h1>Cauta</h1><p id="state" role="status">Ready</p></div>
+    <button id="new" class="icon" title="New conversation" aria-label="New conversation"><svg><use href="#i-new"/></svg></button>
+    <button id="speak" class="icon" title="Read answers aloud" aria-label="Read answers aloud" aria-pressed="false"><svg><use href="#i-sound"/></svg></button>
+    <button id="open-settings" class="icon" title="Settings" aria-label="Settings"><svg><use href="#i-tune"/></svg></button>
   </header>
 
   <main>
     <section id="welcome" hidden>
-      <h2>What do you need?</h2>
-      <p>Ask a question, or give a command.</p>
+      <h2><span id="hello">Hello</span><br>What do you need?</h2>
       <div class="ideas">
-        <button>uptime</button>
         <button>What do you see?</button>
         <button>Search the web for today's top science news</button>
+        <button>Compare two ways to learn electronics</button>
+        <button>uptime</button>
       </div>
     </section>
     <div id="log"></div>
   </main>
 
   <form id="form">
-    <label for="text" class="unseen">Message to Cauta</label>
-    <textarea id="text" rows="1" maxlength="2000" placeholder="Ask or tell Cauta…" autofocus></textarea>
-    <button id="send">Send</button>
-    <p class="key"><i class="home"></i>stays on your Pi <i class="cloud"></i>goes to the cloud</p>
+    <div class="box">
+      <label for="text" class="unseen">Message to Cauta</label>
+      <textarea id="text" rows="1" maxlength="2000" placeholder="Ask Cauta" autofocus></textarea>
+      <div class="tools">
+        <button type="button" id="open-camera" class="icon" title="Camera" aria-label="Open the camera"><svg><use href="#i-camera"/></svg></button>
+        <label class="unseen" for="model">Model</label>
+        <select id="model" class="chip"></select>
+        <label class="unseen" for="effort">Effort</label>
+        <select id="effort" class="chip"></select>
+        <button id="send" class="icon" title="Send" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
+      </div>
+    </div>
+    <p class="key"><i class="home"></i>Stays on your Pi <i class="cloud"></i>Goes to the cloud</p>
   </form>
 
-  <aside id="panel" aria-label="Settings">
-    <section>
-      <h2>Brain</h2>
-      <article>
-        <h3>Claude <span id="claude-state" class="tag">checking</span></h3>
-        <p id="claude-detail"></p>
-        <label for="model">Model</label>
-        <select id="model"></select>
-        <label for="effort">Effort</label>
-        <select id="effort"></select>
-        <p>Auto picks both for each question. More effort is slower and uses more of your plan.</p>
-        <details>
-          <summary>Sign in or change account</summary>
-          <p>You sign in through Claude itself, so Cauta never sees your password or code. Run this on your Mac:</p>
-          <div class="copy"><code>ssh -t cauta@rasp5 '~/.local/bin/claude auth login --claudeai'</code><button>Copy</button></div>
-          <p>Then press New conversation, so Claude starts again with that account.</p>
-        </details>
-      </article>
-      <article>
-        <h3>Gemini <span id="gemini-state" class="tag off">checking</span></h3>
-        <p id="gemini-detail"></p>
-        <details>
-          <summary>Sign in with Google</summary>
-          <p>Google shows a link and then a code. Run this on your Mac:</p>
-          <div class="copy"><code>ssh -t cauta@rasp5 '~/.local/bin/agy login --no-browser'</code><button>Copy</button></div>
-        </details>
-      </article>
-    </section>
+  <dialog id="camera" aria-label="Camera">
+    <div class="view">
+      <img id="view" alt="Live view from Cauta's camera">
+      <p id="view-note" role="status"></p>
+      <button class="icon close" aria-label="Close the camera"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="steer">
+      <div class="pad">
+        <button data-move="up" aria-label="Tilt up"><svg><use href="#i-arrow"/></svg></button>
+        <button data-move="left" aria-label="Turn left"><svg style="rotate:-90deg"><use href="#i-arrow"/></svg></button>
+        <button data-move="centre" aria-label="Back to the centre"><b></b></button>
+        <button data-move="right" aria-label="Turn right"><svg style="rotate:90deg"><use href="#i-arrow"/></svg></button>
+        <button data-move="down" aria-label="Tilt down"><svg style="rotate:180deg"><use href="#i-arrow"/></svg></button>
+      </div>
+      <div class="actions">
+        <button data-move="in">Zoom in</button><button data-move="out">Zoom out</button>
+        <button id="ask-view" class="main">Ask Claude what it sees</button>
+        <p>Arrow keys work too. The live view goes only from your Pi to this screen.</p>
+      </div>
+    </div>
+  </dialog>
 
-    <section>
-      <h2>Camera</h2>
-      <article>
-        <img id="view" alt="Latest camera photo" hidden>
-        <div class="pad">
-          <button data-move="left">Left</button><button data-move="up">Up</button><button data-move="down">Down</button><button data-move="right">Right</button>
-          <button data-move="out">Zoom out</button><button data-move="centre">Centre</button><button data-move="in">Zoom in</button><button data-move="">Look</button>
-        </div>
-        <p id="view-note">Takes one photo when you ask. Photos here stay on your devices.</p>
-      </article>
-    </section>
-
-    <section>
-      <h2>Voice</h2>
-      <article>
-        <label class="switch"><input id="speak" type="checkbox"> <span>Read answers aloud</span></label>
-        <label for="voice">Voice on this device</label>
-        <select id="voice"></select>
-        <p id="voice-note"></p>
-      </article>
-      <article>
-        <h3>Talking to Cauta <span class="tag off">not set up</span></h3>
-        <p>Needs speech programs on the Pi or the Jetsons.</p>
-      </article>
-    </section>
-
-    <section>
-      <h2>Devices</h2>
-      <article><h3>Raspberry Pi <span id="pi-state" class="tag">checking</span></h3><p id="pi-detail"></p></article>
-      <article><h3>Mac <span class="tag off">not connected</span></h3><p>Will run Shortcuts and open apps.</p></article>
-    </section>
-
-    <section>
-      <h2>Used today</h2>
-      <article id="usage"></article>
-    </section>
-  </aside>
+  <dialog id="settings" aria-label="Settings">
+    <div class="top"><h2>Settings</h2><button class="icon close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
+    <article>
+      <h3>Claude <span id="claude-state" class="tag">checking</span></h3>
+      <p id="claude-detail"></p>
+      <details><summary>Sign in or change account</summary>
+        <p>Claude signs you in itself, so Cauta never sees that password or code. Run this on your Mac:</p>
+        <div class="copy"><code>ssh -t cauta@rasp5 '~/.local/bin/claude auth login --claudeai'</code><button>Copy</button></div>
+        <p>Then start a new conversation.</p></details>
+    </article>
+    <article>
+      <h3>Gemini <span id="gemini-state" class="tag">checking</span></h3>
+      <p id="gemini-detail"></p>
+      <details><summary>Sign in or change account</summary>
+        <p>Google shows a link and then a code. Run this on your Mac:</p>
+        <div class="copy"><code>ssh -t cauta@rasp5 '~/.local/bin/agy login --no-browser'</code><button>Copy</button></div></details>
+    </article>
+    <article>
+      <h3><label for="voice">Voice on this device</label></h3>
+      <select id="voice" class="chip"></select>
+      <p id="voice-note"></p>
+    </article>
+    <article><h3>Raspberry Pi <span id="pi-state" class="tag">checking</span></h3><p id="pi-detail"></p></article>
+    <article><h3>Mac <span class="tag off">not connected</span></h3><p>Will run Shortcuts and open apps.</p></article>
+    <article><h3>Used today</h3><div id="usage"></div></article>
+    <article><h3>Password</h3>
+      <details><summary>Change it</summary><p>Run this on your Mac and type the new one:</p>
+        <div class="copy"><code>ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.password'</code><button>Copy</button></div></details>
+    </article>
+  </dialog>
 </body>
 </html>

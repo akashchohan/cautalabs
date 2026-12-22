@@ -3,9 +3,11 @@
 import re
 from dataclasses import dataclass
 
-MODELS = ("auto", "haiku", "sonnet", "opus")
+CLAUDE = ("haiku", "sonnet", "opus")
+GEMINI = ("helium", "hydrogen")
+MODELS = ("auto", *CLAUDE, *GEMINI)
 EFFORTS = ("auto", "low", "medium", "high", "xhigh", "max")
-USUAL_EFFORT = {"haiku": "low", "sonnet": "medium", "opus": "high"}
+USUAL_EFFORT = {"haiku": "low", "sonnet": "medium", "opus": "high", "helium": "medium", "hydrogen": "medium"}
 
 HARD = re.compile(
     r"\b(design|architecture|prove|debug|analyse|analyze|compare|trade-?offs?|strategy|"
@@ -23,6 +25,10 @@ class Choice:
     effort: str
     reason: str
 
+    @property
+    def backend(self) -> str:
+        return "gemini" if self.model in GEMINI else "claude"
+
 
 def choose(text: str, model: str = "auto", effort: str = "auto", previous: str = "") -> Choice:
     """model and effort are the owner's settings; previous is the model that answered last."""
@@ -34,6 +40,8 @@ def choose(text: str, model: str = "auto", effort: str = "auto", previous: str =
 
 
 def _pick(text: str, previous: str) -> tuple[str, str]:
+    if re.search(r"\bgemini\b", text):
+        return "helium", "you asked for Gemini"
     if HARD.search(text) or len(text) > 700:
         return "opus", "needs careful thinking"
     if previous in USUAL_EFFORT and FOLLOW_UP.search(text):

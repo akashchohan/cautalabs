@@ -18,7 +18,14 @@ Icon=$HOME/.local/share/icons/cauta.svg
 Categories=Utility;
 Terminal=false
 ICON
-cp ~/.local/share/applications/cauta.desktop ~/Desktop/cauta.desktop
-chmod +x ~/Desktop/cauta.desktop
+# A link to the menu entry, like the Pi's own icons, so it opens without asking "execute?".
+rm -f ~/Desktop/cauta.desktop
+cat > ~/Desktop/cauta.desktop <<ICON
+[Desktop Entry]
+Type=Link
+Name=Cauta
+Icon=$HOME/.local/share/icons/cauta.svg
+URL=$HOME/.local/share/applications/cauta.desktop
+ICON
 echo "Cauta is on the desktop."
 REMOTE

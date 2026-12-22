@@ -17,11 +17,11 @@ class RouterTest(unittest.TestCase):
     def test_capitals_and_spaces_do_not_matter(self):
         self.assertEqual(route("  Uptime ").node, "pi")
 
-    def test_anything_else_is_only_a_question_for_claude(self):
+    def test_anything_else_is_only_a_question(self):
         for text in ["make me a sandwich", "uptime; rm -rf ~", "uptime && hello mac"]:
             with self.subTest(text=text):
                 answer = route(text)
-                self.assertEqual((answer.node, answer.action), ("claude", ""))
+                self.assertEqual((answer.node, answer.action), ("model", ""))
 
     def test_blank_goes_nowhere(self):
         self.assertEqual(route("   ").node, "none")

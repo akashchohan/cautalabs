@@ -33,7 +33,7 @@ function link(words, address, className = "") {
 
 // Splits an answer into its words and the web pages listed under "Sources:".
 function split(text) {
-  const [words, list = ""] = text.split(/\n+\**Sources:?\**:?\s*\n/);
+  const [words, list = ""] = text.split(/\n+\**Sources:?\**:?\s*(?=\n|\[)/);
   const sources = [...list.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g)].map(m => [m[1], m[2]]);
   return sources.length ? { words, sources } : { words: text, sources };
 }
@@ -54,7 +54,7 @@ function write(element, text) {
 
 function addTurn(asked) {
   const turn = make("div", "turn");
-  turn.append(make("div", "asked", asked), make("div", "answer"), make("div", "trip"));
+  turn.append(make("div", "asked", asked), make("div", "answer"), make("details", "trip"));
   byId("log").append(turn);
   byId("welcome").hidden = true;
   return turn;
@@ -62,7 +62,7 @@ function addTurn(asked) {
 
 function finishTurn(turn, command, trip) {
   const [, answer, times] = turn.children;
-  turn.classList.toggle("cloud", command.result?.node === "claude");
+  turn.classList.toggle("cloud", ["claude", "gemini"].includes(command.result?.node));
   const picture = answer.querySelector("img");
   const { words: answerWords, sources } = split(command.result?.text ?? "Saved before Cauta could act on commands.");
   write(answer, answerWords);
@@ -71,7 +71,7 @@ function finishTurn(turn, command, trip) {
     const cards = make("div", "sources");
     for (const [title, address] of sources) {
       const card = link(title, address, "source");
-      card.append(make("small", "", new URL(address).hostname.replace(/^www\./, "")));
+      card.append(make("small", "", new URL(address).hostname.replace(/^www\./, "").replace(/^vertexaisearch.*/, "found by Gemini")));
       cards.append(card);
     }
     answer.append(cards);
@@ -84,7 +84,7 @@ function finishTurn(turn, command, trip) {
   }
   if ("whole answer" in took) {
     const wait = took["first words"] ?? took["whole answer"];
-    pieces.push(["wait", wait, `Claude thinking ${time(wait)}`]);
+    pieces.push(["wait", wait, `thinking ${time(wait)}`]);
     pieces.push(["write", took["whole answer"] - wait, `writing ${time(took["whole answer"] - wait)}`]);
   }
   const bar = make("div", "bar");
@@ -93,23 +93,31 @@ function finishTurn(turn, command, trip) {
     piece.style.flexGrow = ms;
     bar.append(piece);
   }
-  const words = [new Date(command.received_at).toLocaleTimeString([], { timeStyle: "short" })];
-  words.push(...pieces.map(piece => piece[2]));
-  if (trip) words.push(`${time(trip)} in all`);
-  if (command.usage) words.push(command.usage.model);
-  times.replaceChildren(bar, words.join(" · "));
+  // One short line; the details open when it is clicked.
+  const model = command.usage?.model.split(",")[0].replace(/^claude-|-\d.*$/g, "").replace(/^gemini-(\d-)?/, "Gemini ");
+  const who = { pi: "On the Pi", camera: "Camera", mac: "Mac" }[command.result?.node] ?? (model ? model[0].toUpperCase() + model.slice(1) : "Cauta");
+  const total = trip ?? pieces.reduce((sum, piece) => sum + piece[1], 0);
+  const when = new Date(command.received_at).toLocaleTimeString([], { timeStyle: "short" });
+  const more = pieces.map(piece => piece[2]);
+  if (command.usage) more.push(command.usage.model);
+  times.replaceChildren(make("summary", "", `${who} · ${time(total)} · ${when}`), bar, more.join(" · "));
 }
 
-const toBottom = () => document.querySelector("main").scrollTo(0, 1e9);
+const toBottom = () => document.querySelector("main").scrollTo({ top: 1e9, behavior: "smooth" });
 
 /* ---- Sending ---- */
 
 async function send(text) {
   const start = performance.now();
   const turn = addTurn(text);
+  turn.classList.add("fresh");
   const answer = turn.children[1];
+  const waiting = make("div", "waiting");
+  waiting.append(make("i"), make("i"));
+  answer.append(waiting);
   toBottom();
-  byId("send").disabled = true;
+  busy = true;
+  showSend();
   setState("home", "Working");
   hush();
   let soFar = "", finished = false, picture = null;
@@ -120,24 +128,24 @@ async function send(text) {
       body: JSON.stringify({ text }),
     });
     const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
-    let waiting = "";
+    let half = "";
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      const lines = (waiting + value).split("\n");
-      waiting = lines.pop(); // the last piece may be half a line
+      const lines = (half + value).split("\n");
+      half = lines.pop(); // the last piece may be half a line
       for (const line of lines.map(line => JSON.parse(line))) {
-        if (line.type === "started" && line.node === "claude") {
+        if (line.type === "started" && line.node === "model") {
           turn.classList.add("cloud");
-          setState("cloud", "Claude is thinking, in the cloud");
+          setState("cloud", "Thinking");
         } else if (line.type === "choice") {
-          setState("cloud", `Asking Claude ${line.model[0].toUpperCase() + line.model.slice(1)}: ${line.reason}`);
+          setState("cloud", `Asking ${title(line.model)}: ${line.reason}`);
         } else if (line.type === "working") {
           setState("cloud", line.text);
         } else if (line.type === "photo") {
           picture = make("img");
           Object.assign(picture, { src: `data:image/jpeg;base64,${line.data}`, alt: "Photo from Cauta's camera" });
-          answer.replaceChildren(picture);
+          answer.replaceChildren(picture, waiting);
         } else if (line.type === "words") {
           soFar += line.text;
           write(answer, split(soFar).words);
@@ -157,36 +165,40 @@ async function send(text) {
   } catch (error) {
     answer.append(make("p", "", `Something went wrong: ${error.message}`));
   }
+  waiting.remove();
   setState("idle", "Ready");
-  byId("send").disabled = false;
+  busy = false;
+  showSend();
   toBottom();
   showStatus();
 }
 
+let busy = false;
 const box = byId("text");
+const showSend = () => { byId("send").disabled = busy || !box.value.trim(); };
 const fit = () => { box.style.height = "auto"; box.style.height = `${box.scrollHeight + 2}px`; };
-box.addEventListener("input", fit);
+box.addEventListener("input", () => { fit(); showSend(); });
 box.addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
-    byId("form").requestSubmit();
+    if (!byId("send").disabled) byId("form").requestSubmit();
   }
 });
 byId("form").addEventListener("submit", event => {
   event.preventDefault();
   const text = box.value.trim();
-  if (!text || byId("send").disabled) return;
+  if (!text || busy) return;
   box.value = "";
   fit();
-  closePanel();
   send(text);
 });
 document.querySelectorAll(".ideas button").forEach(idea =>
-  idea.addEventListener("click", () => byId("send").disabled || send(idea.textContent)));
+  idea.addEventListener("click", () => busy || send(idea.textContent)));
 
 /* ---- Reading aloud. Only voices stored on this device are offered, so no text leaves it. ---- */
 
 const canSpeak = "speechSynthesis" in window;
+const isSpeaking = () => byId("speak").getAttribute("aria-pressed") === "true";
 let said = 0;
 
 function hush() {
@@ -195,7 +207,7 @@ function hush() {
 }
 
 function sayNewSentences(text, isLast = false) {
-  if (!canSpeak || !byId("speak").checked) return;
+  if (!canSpeak || !isSpeaking()) return;
   const fresh = text.slice(said);
   const end = isLast ? fresh.length : Math.max(...[...fresh.matchAll(/[.!?](?=\s)/g)].map(m => m.index + 1), 0);
   if (!end) return;
@@ -225,11 +237,16 @@ function listVoices() {
     ? "Speech is made on this device, not in the cloud."
     : "This browser has no voices of its own.";
 }
-byId("speak").checked = localStorage.getItem("speak") === "yes";
-byId("speak").addEventListener("change", event => {
-  localStorage.setItem("speak", event.target.checked ? "yes" : "no");
+function setSpeaking(on) {
+  byId("speak").setAttribute("aria-pressed", on);
+  localStorage.setItem("speak", on ? "yes" : "no");
+}
+setSpeaking(localStorage.getItem("speak") === "yes");
+byId("speak").addEventListener("click", () => {
+  setSpeaking(!isSpeaking());
   hush();
-  if (event.target.checked) sayNewSentences("I'll read answers aloud.", true);
+  byId("state").textContent = isSpeaking() ? "Reading answers aloud" : "Quiet";
+  if (isSpeaking()) sayAlso("I'll read answers aloud.");
   said = 0;
 });
 byId("voice").addEventListener("change", event => {
@@ -243,13 +260,12 @@ listVoices();
 
 /* ---- Settings panel ---- */
 
-const about = { auto: "Cauta decides", haiku: "quickest", sonnet: "everyday", opus: "hardest questions" };
+const about = { haiku: "quick", sonnet: "everyday", opus: "hardest questions", helium: "Google", hydrogen: "Google" };
+const title = word => word[0].toUpperCase() + word.slice(1);
 
-function fill(id, values, chosen) {
+function fill(id, values, chosen, words) {
   if (document.activeElement === byId(id)) return; // do not change it while it is being used
-  byId(id).replaceChildren(...values.map(value =>
-    new Option(value[0].toUpperCase() + value.slice(1) + (id === "model" ? `, ${about[value]}` : ""), value, false, value === chosen)));
-  if (id === "model") byId(id).append(Object.assign(new Option("Fable, needs extra paid credits"), { disabled: true }));
+  byId(id).replaceChildren(...values.map(value => new Option(words(value), value, false, value === chosen)));
 }
 
 function tag(id, words, kind = "") {
@@ -261,15 +277,16 @@ async function showStatus() {
   try {
     const status = await (await ask("/status")).json();
     const claude = status.claude;
-    tag("claude-state", claude.state, claude.state === "ready" ? "" : "bad");
-    byId("claude-detail").textContent = claude.state !== "ready" ? "Cauta can only run fixed commands."
+    tag("claude-state", claude.state, claude.state === "ready" ? "" : "off");
+    byId("claude-detail").textContent = claude.state !== "ready" ? "Questions can't go to Claude now."
       : `${claude.plan ?? "Unknown"} plan` + (claude.ends ? `, sign in again by ${new Date(claude.ends).toLocaleDateString([], { dateStyle: "medium" })}` : "");
-    fill("model", status.models, status.model);
-    fill("effort", status.efforts, status.effort);
+    fill("model", status.models, status.model, value => value === "auto" ? "Auto" : `${title(value)}, ${about[value] ?? ""}`);
+    byId("model").append(Object.assign(new Option("Fable, needs extra paid credits"), { disabled: true }));
+    fill("effort", status.efforts, status.effort, value => `${title(value)} effort`);
     const gemini = status.gemini.state;
     tag("gemini-state", gemini, gemini === "signed in" ? "" : "off");
-    byId("gemini-detail").textContent = gemini === "signed in" ? "Signed in. Cauta can't use it for answers yet."
-      : gemini === "signed out" ? "Installed. Sign in to go on." : "Google's Antigravity program isn't answering.";
+    byId("gemini-detail").textContent = gemini === "signed in" ? "Signed in. Choose Helium or Hydrogen, or say \"ask Gemini\"."
+      : gemini === "signed out" ? "Sign in to use it." : "Google's Antigravity program isn't answering.";
     tag("pi-state", "online");
     byId("pi-detail").textContent = status.pi_heat ? `Running Cauta at ${status.pi_heat} °C.` : "Running Cauta.";
     byId("usage").replaceChildren(...(status.used_today.length
@@ -277,7 +294,7 @@ async function showStatus() {
       : [make("p", "", "No questions to a model yet.")]));
     return status;
   } catch (error) {
-    tag("pi-state", "no answer", "bad");
+    tag("pi-state", "no answer", "off");
     setState("idle", "Cannot reach Cauta");
   }
 }
@@ -294,29 +311,46 @@ for (const name of ["model", "effort"]) {
   });
 }
 
-/* ---- Camera ---- */
+/* ---- Camera. It is on only while this window is open. ---- */
 
-let viewUrl = "";
-document.querySelectorAll("[data-move]").forEach(button => button.addEventListener("click", async () => {
-  const buttons = document.querySelectorAll("[data-move]");
-  buttons.forEach(one => (one.disabled = true));
-  byId("view-note").textContent = "Looking…";
+const view = byId("view");
+view.addEventListener("load", () => (byId("view-note").textContent = "Live"));
+view.addEventListener("error", async () => {
+  if (!byId("camera").open) return;
+  const reply = await fetch("/camera/centre", { method: "POST" }).catch(() => null);
+  byId("view-note").textContent = reply && !reply.ok ? await reply.text() : "The live view stopped. Close and open it again.";
+});
+byId("open-camera").addEventListener("click", () => {
+  byId("view-note").textContent = "Waking the camera…";
+  view.src = `/camera/live?${Date.now()}`;
+  byId("camera").showModal();
+});
+byId("camera").addEventListener("close", () => (view.src = "data:,")); // this switches it off
+
+let moving = false;
+async function steer(direction) {
+  if (moving) return;
+  moving = true;
   try {
-    const move = button.dataset.move;
-    const reply = await ask(`/camera${move && `?move=${move}`}`, { method: "POST" });
-    URL.revokeObjectURL(viewUrl);
-    byId("view").src = viewUrl = URL.createObjectURL(await reply.blob());
-    byId("view").hidden = false;
-    byId("view-note").textContent = `Taken at ${new Date().toLocaleTimeString()}. Not saved.`;
+    await ask(`/camera/${direction}`, { method: "POST" });
   } catch (error) {
     byId("view-note").textContent = error.message;
   }
-  buttons.forEach(one => (one.disabled = false));
-}));
+  moving = false;
+}
+document.querySelectorAll("[data-move]").forEach(button => button.addEventListener("click", () => steer(button.dataset.move)));
+byId("camera").addEventListener("keydown", event => {
+  const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[event.key];
+  if (direction) { event.preventDefault(); steer(direction); }
+});
+byId("ask-view").addEventListener("click", () => {
+  byId("camera").close();
+  if (!busy) send("What do you see?");
+});
 
 const divider = () => make("div", "divider", "New conversation");
 byId("new").addEventListener("click", async () => {
-  if (byId("send").disabled) return;
+  if (busy) return;
   try {
     await ask("/new-conversation", { method: "POST" });
     if (byId("log").lastChild && !byId("log").lastChild.matches(".divider")) byId("log").append(divider());
@@ -328,16 +362,21 @@ byId("new").addEventListener("click", async () => {
   }
 });
 
-function closePanel() {
-  document.body.classList.remove("panel-open");
-  byId("panel-button").textContent = "Settings";
-  byId("panel-button").setAttribute("aria-expanded", "false");
-}
-byId("panel-button").addEventListener("click", () => {
-  if (document.body.classList.contains("panel-open")) return closePanel();
-  document.body.classList.add("panel-open");
-  byId("panel-button").textContent = "Close";
-  byId("panel-button").setAttribute("aria-expanded", "true");
+byId("open-settings").addEventListener("click", () => { byId("settings").showModal(); showStatus(); });
+document.querySelectorAll("dialog").forEach(dialog => {
+  dialog.querySelector(".close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("click", event => event.target === dialog && dialog.close()); // the dark area around it
+});
+
+// A soft circle spreads from where a button is pressed.
+document.addEventListener("pointerdown", event => {
+  const button = event.target.closest("button");
+  if (!button || button.disabled) return;
+  const area = button.getBoundingClientRect(), ripple = make("span", "ripple");
+  ripple.style.left = `${event.clientX - area.left}px`;
+  ripple.style.top = `${event.clientY - area.top}px`;
+  button.append(ripple);
+  setTimeout(() => ripple.remove(), 600);
 });
 
 // Browsers allow navigator.clipboard only on https pages, so this uses the older way.
@@ -353,6 +392,8 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
   const [status, reply] = await Promise.all([showStatus(), ask("/commands").catch(() => null)]);
   if (!reply) return;
   const commands = (await reply.json()).reverse();
+  const hour = new Date().getHours();
+  byId("hello").textContent = hour < 5 ? "Hello" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   byId("welcome").hidden = commands.length > 0;
   let isOld = false;
   for (const command of commands) {
@@ -362,5 +403,5 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
     finishTurn(addTurn(command.text), command);
   }
   if (isOld) byId("log").append(divider());
-  toBottom();
+  document.querySelector("main").scrollTop = 1e9;
 })();

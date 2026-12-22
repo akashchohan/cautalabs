@@ -5,6 +5,8 @@ import json
 import time
 from pathlib import Path
 
+from core.backends import clean_environment
+
 HEAT = Path("/sys/class/thermal/thermal_zone0/temp")
 KEEP_SECONDS = 60
 _kept: dict[str, tuple[float, dict]] = {}
@@ -18,6 +20,7 @@ async def _ask(program: Path, *words: str) -> tuple[int, bytes] | None:
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
+            env=clean_environment(),
         )  # fmt: skip
     except OSError:
         return None

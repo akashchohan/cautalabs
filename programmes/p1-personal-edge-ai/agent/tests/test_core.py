@@ -1,6 +1,8 @@
 """Run with: uv run python -m unittest discover tests"""
 
+import asyncio
 import json
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -8,10 +10,13 @@ from unittest.mock import patch
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import CLAUDE, make_app
+from core.app import CAMERA, CLAUDE, GUARD, make_app
+from core.password import save_password
+from core.status import gemini_sign_in
 from core.store import Store
 
 GOOD = "t" * 32
+FAKE_GEMINI = Path(__file__).with_name("fake_gemini.py")
 FAKE_CLAUDE = Path(__file__).with_name("fake_claude.py")
 
 
@@ -20,16 +25,16 @@ class CoreTest(AioHTTPTestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.database = Path(self.folder.name) / "private" / "test.db"
-        return make_app(GOOD, self.database, FAKE_CLAUDE, Path("/nowhere"))
+        return make_app(GOOD, self.database, FAKE_CLAUDE, FAKE_GEMINI)
 
     async def log_in(self):
-        await self.client.post("/login", data={"token": GOOD})
+        await self.client.post("/login", data={"password": GOOD})
 
     async def test_nothing_works_without_the_token(self):
-        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera"), ("POST", "/new-conversation"), ("GET", "/web/app.js")]:
+        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("POST", "/new-conversation"), ("GET", "/web/app.js")]:
             reply = await self.client.request(method, path)
             self.assertEqual(reply.status, 401, path)
-        reply = await self.client.post("/login", data={"token": "wrong"})
+        reply = await self.client.post("/login", data={"password": "wrong"})
         self.assertEqual(reply.status, 401)
 
     async def test_a_command_is_on_disk_with_its_time(self):
@@ -120,22 +125,96 @@ class CoreTest(AioHTTPTestCase):
             await self.send("crash")
             self.assertNotIn("CAUTA", (await self.send("environment"))["result"]["text"])
 
+    async def test_password(self):
+        save_password(self.database.parent / "password", "correct horse")
+        self.assertNotIn("correct", (self.database.parent / "password").read_text())
+        for _ in range(5):
+            reply = await self.client.post("/login", data={"password": "wrong"})
+            self.assertEqual(reply.status, 401)
+        reply = await self.client.post("/login", data={"password": "correct horse"})
+        self.assertEqual(reply.status, 429)  # locked, even for the right one
+        self.client.app[GUARD].wrong.clear()
+        reply = await self.client.post("/login", data={"password": "correct horse"})
+        self.assertEqual((reply.status, reply.url.path), (200, "/"))
+
+    async def test_choosing_the_first_password(self):
+        page = await (await self.client.get("/login")).text()
+        self.assertIn("Choose your password", page)
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        new = {"password": "correct horse", "again": "correct horse"}
+
+        async def choose(form, headers=ours):
+            return (await self.client.post("/first-password", data=form, headers=headers)).status
+
+        self.assertEqual(await choose(new, {"Origin": "http://evil.example"}), 403)
+        self.assertEqual(await choose(new, {}), 403)
+        with patch("core.app.is_on_the_pi", return_value=False):  # another device
+            self.assertEqual(await choose(new), 403)
+            page = await (await self.client.get("/login")).text()
+            self.assertIn("No password has been chosen yet", page)
+            self.assertNotIn("Choose your password", page)
+        self.assertEqual(await choose({"password": "short", "again": "short"}), 400)
+        self.assertEqual(await choose({**new, "again": "different"}), 400)
+        self.assertFalse((self.database.parent / "password").exists())
+        self.assertEqual(await choose(new), 200)  # saved and logged in
+        self.assertEqual((await self.client.get("/status")).status, 200)
+        self.assertEqual(await choose(new), 403)  # only once
+
+    async def test_switching_to_gemini_and_back_keeps_the_thread(self):
+        await self.log_in()
+        await self.send("my word is mango")
+        gemini = await self.send("ask gemini something")
+        self.assertEqual(gemini["result"]["node"], "gemini")
+        self.assertIn("User: my word is mango", gemini["result"]["text"])
+        self.assertIn("gemini-helium-medium", gemini["result"]["text"])
+        await self.client.put("/choice/model/helium")
+        self.assertIn("resumed g1", (await self.send("again"))["result"]["text"])
+        await self.client.put("/choice/model/haiku")
+        back = (await self.send("back"))["result"]["text"]
+        self.assertIn("ask gemini something", back)
+        self.assertIn("assistant:\nUser: ask gemini something", back)  # not what Claude knew
+
+    async def test_other_programs_never_get_the_token(self):
+        with patch.dict("os.environ", CAUTA_TOKEN=GOOD), patch.dict("core.status._kept", clear=True):
+            self.assertEqual(await gemini_sign_in(FAKE_GEMINI), {"state": "signed in"})
+            await self.log_in()
+            self.assertIn("heard", (await self.send("ask gemini hello"))["result"]["text"])
+
     async def test_camera(self):
         await self.log_in()
         moves = []
 
-        async def fake_run(*command):
-            moves.append(command[-1])
-            return b"pan_absolute: 530000" if "--get" in command[-1] else b"JPEG"
+        async def fake_start(*command):
+            if command[0] == "ffmpeg":
+                program = "import sys,time\nwhile 1: sys.stdout.buffer.write(b'--x\\r\\nContent-length: 4\\r\\n\\r\\nJPEG\\r\\n'); sys.stdout.flush(); time.sleep(.005)"
+                command = (sys.executable, "-c", program)
+            else:
+                moves.append(command[-1])
+                command = ("true",)
+            return await asyncio.create_subprocess_exec(*command, stdin=-3, stdout=-1, stderr=-1)
 
-        with patch("core.camera._run", fake_run), patch("core.camera.asyncio.sleep"):
+        with patch("core.camera._start", fake_start), patch("core.camera.TURN_SECONDS", 0.01):
+            self.client.app[CAMERA].position["pan_absolute"] = 530000
             await self.send("look right")
-            self.assertIn("--set-ctrl=pan_absolute=540000", moves)  # stops at its limit
+            self.assertEqual(moves[-1], "--set-ctrl=pan_absolute=540000")  # stops at its limit
             self.assertEqual(self.lines[1], {"type": "photo", "data": "SlBFRw=="})
-            seen = await self.send("What do you see?")
-            self.assertEqual(seen["result"]["text"], "got image+text")
-            self.assertEqual((await self.client.post("/camera?move=up")).status, 200)
-            self.assertEqual((await self.client.post("/camera?move=away")).status, 400)
+            self.assertEqual((await self.send("What do you see?"))["result"]["text"], "got image+text")
+            self.assertEqual((await self.client.post("/camera/up")).status, 200)
+            self.assertEqual((await self.client.post("/camera/away")).status, 400)
+            live = await self.client.get("/camera/live")
+            self.assertIn(b"JPEG", await live.content.read(100))
+            live.close()
+
+    async def test_a_missing_camera_is_explained(self):
+        await self.log_in()
+
+        async def no_camera(*command):
+            words = "print('Permission denied', file=__import__('sys').stderr)"
+            return await asyncio.create_subprocess_exec(sys.executable, "-c", words, stdin=-3, stdout=-1, stderr=-1)
+
+        with patch("core.camera._start", no_camera):
+            self.assertIn("not allowed", (await self.send("take a photo"))["result"]["text"])
+            self.assertEqual((await self.client.get("/camera/live")).status, 503)
 
     async def test_bad_commands_are_refused_and_not_saved(self):
         await self.log_in()

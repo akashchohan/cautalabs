@@ -19,13 +19,13 @@ CREATE TABLE IF NOT EXISTS steps (
 );
 CREATE TABLE IF NOT EXISTS results (
     command_id INTEGER PRIMARY KEY REFERENCES commands(id),
-    node       TEXT NOT NULL,  -- pi, mac, claude or none
+    node       TEXT NOT NULL,  -- pi, mac, camera, claude, gemini or none
     reason     TEXT NOT NULL,  -- why it went there
     text       TEXT NOT NULL   -- what came back
 );
 CREATE TABLE IF NOT EXISTS usage (
     command_id INTEGER PRIMARY KEY REFERENCES commands(id),
-    backend    TEXT NOT NULL,  -- claude, later antigravity or a local model
+    backend    TEXT NOT NULL,  -- claude, gemini, later a local model
     model      TEXT NOT NULL,
     tokens_in  INTEGER NOT NULL,
     tokens_out INTEGER NOT NULL
@@ -103,6 +103,17 @@ class Store:
             " GROUP BY backend ORDER BY questions DESC"
         )
         return [dict(row) for row in rows]
+
+    def turns_after(self, command_id: int, limit: int = 6) -> list[tuple[str, str]]:
+        """The latest questions a model answered after this one, oldest first."""
+        rows = self.db.execute(
+            "SELECT commands.text, results.text FROM usage"
+            " JOIN commands ON commands.id = usage.command_id"
+            " JOIN results ON results.command_id = usage.command_id"
+            " WHERE commands.id > ? ORDER BY commands.id DESC LIMIT ?",
+            (command_id, limit),
+        )
+        return [tuple(row) for row in rows][::-1]
 
     def recent(self, limit: int = 50) -> list[dict]:
         """The newest commands first, each with its steps in the order they happened."""

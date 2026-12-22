@@ -13,6 +13,15 @@ ALLOWED = [
 ]
 
 
+def database_file() -> Path:
+    # Outside the code folder, so a deploy can never touch it (D-020).
+    return Path(os.environ.get("CAUTA_DB", Path.home() / ".local/share/cauta/cauta.db"))
+
+
+def password_file() -> Path:
+    return database_file().parent / "password"
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str
@@ -27,9 +36,7 @@ def read_settings() -> Settings:
     host = os.environ.get("CAUTA_HOST", "127.0.0.1")
     port = int(os.environ.get("CAUTA_PORT", "8420"))
     token = os.environ.get("CAUTA_TOKEN", "")
-    # Outside the code folder, so a deploy can never touch it (D-020).
-    default_database = Path.home() / ".local/share/cauta/cauta.db"
-    database = Path(os.environ.get("CAUTA_DB", default_database))
+    database = database_file()
 
     address = ipaddress.ip_address(host)
     if not any(address in network for network in ALLOWED):

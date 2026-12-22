@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-# Fixed commands. They run without any model. Anything else is a question for Claude.
+# Fixed commands. They run without any model. Anything else is a question for a model.
 #   what you type: (which machine does it, the name of the action there)
 KNOWN = {
     "uptime": ("pi", "uptime"),
@@ -23,7 +23,7 @@ SEE = ("what do you see", "what can you see", "look at this", "what am i holding
 
 @dataclass(frozen=True)
 class Route:
-    node: str  # "pi", "mac", "camera", "claude", or "none" if there is nothing to do
+    node: str  # "pi", "mac", "camera", "model", or "none" if there is nothing to do
     action: str  # the action's name on that machine, or "" if there is none
     reason: str  # one short sentence for the log: why this decision?
 
@@ -37,5 +37,5 @@ def route(text: str) -> Route:
     if not tidy:
         return Route("none", "", "Nothing was typed")
     if tidy.startswith(SEE):
-        return Route("claude", "see", "You asked Claude to look through the camera")
-    return Route("claude", "", "Not a fixed command, so Claude answers")
+        return Route("model", "see", "You asked Claude to look through the camera")
+    return Route("model", "", "Not a fixed command, so a model answers")
