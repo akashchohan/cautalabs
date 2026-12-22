@@ -5,6 +5,7 @@ import base64
 import hmac
 import json
 import logging
+import re
 import time
 from datetime import datetime, timedelta
 from collections.abc import Awaitable, Callable
@@ -183,10 +184,10 @@ async def add_command(request: web.Request) -> web.Response:
     store = request.app[STORE]
     start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
     command_id = store.add_command(text)
+    if (decision := route(text)).node == "recordings":
+        request.app[LAST_SAID].clear()  # the request to delete is not kept either
     keep_recording(request.app, text, command_id)
     store.add_step(command_id, "pi", "save", (time.perf_counter() - start) * 1000)
-
-    decision = route(text)
 
     # The answer goes out as lines of JSON: words as they arrive, then the finished record.
     reply = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})
@@ -218,6 +219,9 @@ async def carry_out(
         result = await run_on_pi(decision.action)
         app[STORE].add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
         return "pi", result
+    if decision.node == "recordings":
+        words = app[RECORDINGS].remove_last()
+        return "pi", f"Deleted the recording of “{words}”." if words else "There is no recording to delete."
     if decision.node == "reminder":
         words, seconds = quick(decision.action)
         due = datetime.now() + timedelta(seconds=seconds)
@@ -440,16 +444,44 @@ async def live_view(request: web.Request) -> web.StreamResponse:
     return reply
 
 
-async def speak(request: web.Request) -> web.Response:
-    """Turn one piece of an answer into speech, for the page to play."""
+async def speak(request: web.Request) -> web.StreamResponse:
+    """Turn one piece of an answer into speech. It is passed on while the rest is still being made."""
     text = (await request.text()).strip()
     if not 1 <= len(text) <= LONGEST_PIECE:
         raise web.HTTPBadRequest(text=f"Send 1 to {LONGEST_PIECE} characters")
+    voice, speaker = request.query.get("voice", ""), request.query.get("speaker", "")
+    if voice not in ("", "drama", "turbo") or not re.fullmatch(r"\w{0,20}", speaker):
+        raise web.HTTPBadRequest(text="Unknown voice")
+    link, reply, over = request.app[VOICE], None, False
     try:
-        sound = base64.b64decode((await request.app[VOICE].ask({"text": text}, 60))["audio"])
+        number, pieces = link.open()
+        link.send(number, {"text": text, "voice": voice, "speaker": speaker})
     except LinkError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
-    return web.Response(body=sound, content_type="audio/wav", headers={"Cache-Control": "no-store"})
+    try:
+        while request.transport and not request.transport.is_closing():  # or nobody listens any more
+            try:
+                async with asyncio.timeout(0.5):
+                    piece = await pieces.get()
+            except TimeoutError:
+                continue
+            if "error" in piece and reply is None:
+                over = True
+                raise web.HTTPServiceUnavailable(text=str(piece["error"]))
+            if "audio" not in piece:
+                over = True
+                break
+            if reply is None:
+                reply = web.StreamResponse(headers={"X-Rate": str(piece["rate"]), "Cache-Control": "no-store"})
+                await reply.prepare(request)
+            await reply.write(base64.b64decode(piece["audio"]))
+    except ConnectionError:
+        pass  # the page stopped it
+    finally:
+        link.close(number)
+        if not over and link.connected:
+            link.send(number, {"skip": True})
+    return reply or web.Response(status=204)
 
 
 async def listen(request: web.Request) -> web.WebSocketResponse:

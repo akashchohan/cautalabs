@@ -232,6 +232,10 @@ class Store:
     def _add_conversations(self) -> None:
         """Older databases had one thread, cut by "New conversation". Turn that into conversations."""
         if "conversation_id" in [row["name"] for row in self.db.execute("PRAGMA table_info(commands)")]:
+            with self.db:  # written while an older version of Cauta was running
+                self.db.execute(
+                    "UPDATE commands SET conversation_id = ? WHERE conversation_id IS NULL", (self.conversation(),)
+                )
             return
         with self.db:
             self.db.execute("ALTER TABLE commands ADD COLUMN conversation_id INTEGER REFERENCES conversations(id)")

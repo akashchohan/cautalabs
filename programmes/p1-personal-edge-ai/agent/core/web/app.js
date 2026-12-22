@@ -354,7 +354,7 @@ const spokenLately = []; // Cauta's own words, so it does not answer itself
 function say(words) {
   spokenLately.push(...plain(words));
   spokenLately.splice(0, Math.max(0, spokenLately.length - 120));
-  if (naturalReady && byId("voice").value === NATURAL) return sayNaturally(words);
+  if (naturalReady && byId("voice").value.startsWith(NATURAL)) return sayNaturally(words);
   const voice = canSpeak && speechSynthesis.getVoices().find(voice => voice.voiceURI === byId("voice").value);
   if (!voice) return;
   const speech = new SpeechSynthesisUtterance(words.replace(SOUNDS, "").replace(/[`*#]/g, ""));
@@ -366,23 +366,66 @@ function say(words) {
 // Ask for every piece at once, but play them in order.
 function sayNaturally(words) {
   const { signal } = stopTalking;
-  const sound = phrases.get(words) ?? makeSpeech(words, signal);
+  if (phrases.get(words)?.error) phrases.clear(); // the Mac was away when it was made
+  const speech = phrases.get(words) ?? makeSpeech(words, signal);
   playing += 1;
-  nowSaying = words;
-  sound.catch(() => {}); // it is handled below, when its turn comes
   talk = talk.then(async () => {
     if (signal.aborted) return;
+    nowSaying = words;
     mood();
-    await playSound(await sound, signal);
+    await playSpeech(speech, signal);
   }).catch(error => {
     if (!signal.aborted) byId("voice-note").textContent = `The natural voice stopped: ${error.message ?? error}`;
-  }).finally(() => { if (!signal.aborted) { playing -= 1; mood(); } });
+  }).finally(() => { if (!signal.aborted) { playing -= 1; mood(); if (!playing) lastTalk = performance.now(); } });
 }
 
-async function makeSpeech(words, signal) {
-  const reply = await fetch("/voice", { method: "POST", body: words, signal });
-  if (!reply.ok) throw new Error(await reply.text());
-  return speakers().audio.decodeAudioData(await reply.arrayBuffer());
+// Speech arrives in pieces, and plays while the rest is still being made on the Mac.
+function makeSpeech(words, signal) {
+  const speech = { pieces: [], over: false, error: null, wake() {} };
+  const [voice, speaker = ""] = byId("voice").value.split("-").slice(1);
+  (async () => {
+    const reply = await fetch(`/voice?voice=${voice ?? ""}&speaker=${speaker}`, { method: "POST", body: words, signal });
+    if (!reply.ok) throw new Error(await reply.text());
+    const rate = Number(reply.headers.get("X-Rate")), reader = reply.body.getReader();
+    let rest = new Uint8Array(0);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const all = new Uint8Array(rest.length + value.length);
+      all.set(rest);
+      all.set(value, rest.length);
+      rest = all.slice(all.length & ~1);
+      const wave = Float32Array.from(new Int16Array(all.buffer, 0, all.length >> 1), n => n / 32768);
+      if (!wave.length) continue;
+      const sound = speakers().audio.createBuffer(1, wave.length, rate);
+      sound.copyToChannel(wave, 0);
+      speech.pieces.push(sound);
+      speech.wake();
+    }
+  })().catch(error => (speech.error = error)).finally(() => { speech.over = true; speech.wake(); });
+  return speech;
+}
+async function playSpeech(speech, signal) {
+  const { audio, volume } = speakers(), sources = [], stop = watchLoudness();
+  signal.addEventListener("abort", () => { sources.forEach(source => source.stop()); speech.wake(); });
+  await audio.resume();
+  await output.player?.play().catch(() => {});
+  let at = 0, last = Promise.resolve();
+  for (let i = 0; !signal.aborted; i++) {
+    while (!speech.pieces[i] && !speech.over && !signal.aborted) await new Promise(next => (speech.wake = next));
+    if (signal.aborted || !speech.pieces[i]) break;
+    const source = audio.createBufferSource();
+    source.buffer = speech.pieces[i];
+    source.connect(volume);
+    at = Math.max(at, audio.currentTime + (i ? 0.05 : 0.12)); // a little in reserve, so it does not stutter
+    source.start(at);
+    at += source.buffer.duration;
+    last = new Promise(done => source.addEventListener("ended", done));
+    sources.push(source);
+  }
+  if (!signal.aborted) await last;
+  stop();
+  if (speech.error && !signal.aborted) throw speech.error;
 }
 
 // Everything Cauta says goes through here, to the speaker you chose, and moves the ring.
@@ -414,24 +457,22 @@ async function useSpeaker() {
     await way.setSinkId("");
   }
 }
-async function playSound(sound, signal) {
-  const { audio, meter } = speakers(), source = audio.createBufferSource(), waves = new Float32Array(meter.fftSize);
+async function playSound(sound) {
+  const { audio } = speakers(), source = audio.createBufferSource(), stop = watchLoudness();
   await audio.resume();
   await output.player?.play().catch(() => {});
-  if (signal?.aborted) return;
   source.buffer = sound;
   source.connect(output.volume);
+  await new Promise(done => { source.addEventListener("ended", done); source.start(); });
+  stop();
+}
+function watchLoudness() { // it moves the ring
+  const { meter } = speakers(), waves = new Float32Array(meter.fftSize);
   const beat = setInterval(() => {
     meter.getFloatTimeDomainData(waves);
     ring.loud = Math.min(1, Math.sqrt(waves.reduce((sum, wave) => sum + wave * wave, 0) / waves.length) * 5);
   }, 40);
-  await new Promise(done => {
-    source.addEventListener("ended", done);
-    signal?.addEventListener("abort", () => source.stop());
-    source.start();
-  });
-  clearInterval(beat);
-  ring.loud = 0;
+  return () => { clearInterval(beat); ring.loud = 0; };
 }
 
 // Short phrases made ready beforehand, so there is no silence while Cauta starts on something longer.
@@ -439,9 +480,7 @@ const phrases = new Map();
 function preparePhrases() {
   if (!naturalReady || phrases.size) return;
   for (const words of ["Hmm, let me have a look.", "Okay, um, one second.", "Right, let me check that."]) {
-    const sound = makeSpeech(words);
-    phrases.set(words, sound);
-    sound.catch(() => phrases.clear());
+    phrases.set(words, makeSpeech(words, new AbortController().signal));
   }
 }
 let saidAtOnce = 0;
@@ -478,6 +517,7 @@ byId("speak").addEventListener("change", () => {
 });
 byId("voice").addEventListener("change", event => {
   localStorage.setItem("voice", event.target.value);
+  phrases.clear();
   hush();
   sayAlso("This is how I sound.");
   said = 0;

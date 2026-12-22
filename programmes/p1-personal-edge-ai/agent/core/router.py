@@ -24,6 +24,10 @@ KNOWN = {
     "stop tracking": ("camera", "untrack"),
     "stop tracking me": ("camera", "untrack"),
     "stop following me": ("camera", "untrack"),
+    "delete that recording": ("recordings", "remove last"),
+    "delete the last recording": ("recordings", "remove last"),
+    "delete my last recording": ("recordings", "remove last"),
+    "don't keep that recording": ("recordings", "remove last"),
 }
 
 # These send one photo to the model, so it must be clear from the words that a photo is wanted.
@@ -56,7 +60,7 @@ SOUND = {
 
 @dataclass(frozen=True)
 class Route:
-    node: str  # "pi", "mac", "camera", "model", or "none" if there is nothing to do
+    node: str  # "pi", "mac", "camera", "reminder", "recordings", "model", or "none" if there is nothing to do
     action: str  # the action's name on that machine, or "" if there is none
     reason: str  # one short sentence for the log: why this decision?
 

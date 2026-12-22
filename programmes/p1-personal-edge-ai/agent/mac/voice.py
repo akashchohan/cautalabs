@@ -1,11 +1,14 @@
-"""Cauta's voice: Chatterbox Turbo on the Mac's graphics chip. English only, nothing sent out.
+"""Cauta's voices, made on the Mac's graphics chip. English only, nothing sent out.
 
-It waits for sentences from the Pi and sends the speech back. Start it with ./voice.sh.
-Try it alone:  .venv/bin/python voice.py --try out.wav "Hello. [sigh] What a day."
+  drama   Fish Audio Drama 3: the most human one, with breaths, hesitation and real laughs. About 26 GB of memory.
+  turbo   Chatterbox Turbo: quicker and small, a little flatter. About 4 GB.
+
+It waits for sentences from the Pi and sends the speech back piece by piece, so it plays while the rest
+is still being made. Start it with ./voice.sh.
+Try it alone:  .venv/bin/python voice.py --try drama out.wav "Hello. [sigh] What a day."
 """
 
 import base64
-import io
 import json
 import logging
 import os
@@ -16,40 +19,86 @@ import sys
 import threading
 import time
 import wave
+from collections.abc import Iterator
+from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
 from mlx_audio.tts.utils import load_model
 
-MODEL = "mlx-community/chatterbox-turbo-fp16"
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
       "cauta@rasp5", "exec cauta/.venv/bin/python cauta/core/bridge.py "
       + os.environ.get("CAUTA_VOICE_SOCKET", ".local/share/cauta/voice.sock")]  # fmt: skip
-SOUNDS = {"clear throat", "sigh", "shush", "cough", "groan", "sniff", "gasp", "chuckle", "laugh"}
+SPEAKERS = Path(os.environ.get("CAUTA_SPEAKERS") or Path.home() / "Library/Application Support/Cauta/voices")
+# The models write these sounds. Each voice has its own words for them.
+SOUNDS = {
+    "sigh": "sighs", "chuckle": "chuckles", "laugh": "laughs", "gasp": "gasps", "clear throat": "clears throat",
+    "sniff": "sniffs", "cough": "coughs", "groan": "groans", "shush": "shushes",
+}  # fmt: skip
 
 
-def tidy(text: str) -> str:
-    """Leave only what should be spoken: no symbols, and only sounds the voice knows."""
-    text = re.sub(r"\[([^\]]*)\]", lambda m: m[0] if m[1].lower() in SOUNDS else m[1], text)
+def tidy(text: str, sounds: dict[str, str]) -> str:
+    """Leave only what should be spoken: no symbols, and only sounds this voice knows."""
+    text = re.sub(r"\[([^\]]*)\]", lambda m: f"[{sounds[m[1].lower()]}]" if m[1].lower() in sounds else "", text)
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"[*_`#|>]", "", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
-def speak(model, text: str) -> bytes:
-    pieces = [np.array(part.audio) for part in model.generate(tidy(text), max_tokens=800)]
-    sound = np.concatenate(pieces)
-    file = io.BytesIO()
-    with wave.open(file, "wb") as out:
-        out.setnchannels(1)
-        out.setsampwidth(2)
-        out.setframerate(model.sample_rate)
-        out.writeframes((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
-    mx.clear_cache()
-    return file.getvalue()
+class Turbo:
+    MODEL = "mlx-community/chatterbox-turbo-fp16"
+
+    def __init__(self):
+        self.model = load_model(self.MODEL)
+
+    def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
+        for part in self.model.generate(tidy(text, {name: name for name in SOUNDS}), max_tokens=800):
+            yield self.model.sample_rate, np.array(part.audio)
+        mx.clear_cache()
 
 
-def serve(model) -> None:
+class Drama:
+    MODEL = "mlx-community/fish-audio-drama-3-4bit"
+
+    def __init__(self):
+        self.model = load_model(self.MODEL)
+
+    def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
+        """speaker names a short clip that sets the voice. All clips were made by the model itself: no real person."""
+        clip, extra = SPEAKERS / f"{speaker}.wav", {}
+        if clip.exists():
+            extra = {"ref_audio": str(clip), "ref_text": clip.with_suffix(".txt").read_text().strip()}
+        for part in self.model.generate(tidy(text, SOUNDS), stream=True, first_chunk_frames=6, **extra):
+            if part.audio.size:
+                yield self.model.sample_rate, np.array(part.audio)
+
+
+class Voices:
+    """Loads each voice when it is first needed, and keeps it."""
+
+    def __init__(self):
+        self.loaded = {}
+
+    def get(self, name: str):
+        kind = {"drama": Drama, "turbo": Turbo}[name]
+        if name not in self.loaded:
+            start = time.perf_counter()
+            self.loaded[name] = kind()
+            list(self.loaded[name].pieces("Ready.", "1"))  # the first one is slow, so do it now
+            logging.info("%s is ready after %.0f s", name, time.perf_counter() - start)
+        return self.loaded[name]
+
+
+def has_drama() -> bool:
+    hub = Path.home() / ".cache/huggingface/hub/models--mlx-community--fish-audio-drama-3-4bit"
+    return len(list(hub.glob("snapshots/*/*.safetensors"))) == 7
+
+
+def as_bytes(sound: np.ndarray) -> bytes:
+    return (np.clip(sound.reshape(-1), -1, 1) * 32767).astype("<i2").tobytes()
+
+
+def serve(voices: Voices, usual: str) -> None:
     """Stay connected to the Pi, and connect again whenever the line drops."""
     while True:
         line = subprocess.Popen(PI, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -62,39 +111,59 @@ def serve(model) -> None:
                 skipped.add(job["id"]) if "skip" in job else jobs.put(job)
             jobs.put(None)
 
+        def send(number: int, **facts) -> None:
+            line.stdin.write(json.dumps({"id": number, **facts}).encode() + b"\n")
+            line.stdin.flush()
+
         threading.Thread(target=listen, daemon=True).start()
         while (job := jobs.get()) is not None:
-            if job["id"] in skipped:
+            number, name = job["id"], job.get("voice") or usual
+            if number in skipped:
                 continue
-            start = time.perf_counter()
+            start, first, seconds = time.perf_counter(), 0.0, 0.0
             try:
-                answer = {"audio": base64.b64encode(speak(model, job["text"])).decode()}
-            except Exception:
-                logging.exception("Could not say a sentence")
-                answer = {"error": "The voice could not say that"}
-            logging.info("%d characters in %.1f s", len(job["text"]), time.perf_counter() - start)
-            try:
-                line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")
-                line.stdin.flush()
+                for rate, sound in voices.get(name if name != "drama" or has_drama() else "turbo").pieces(job["text"], job.get("speaker") or "1"):
+                    if number in skipped:
+                        break  # you interrupted
+                    first = first or time.perf_counter() - start
+                    seconds += sound.size / rate
+                    send(number, audio=base64.b64encode(as_bytes(sound)).decode(), rate=rate)
+                send(number, end=True)
             except BrokenPipeError:
                 break
+            except Exception:
+                logging.exception("Could not say a sentence")
+                send(number, error="The voice could not say that")
+            logging.info("%s: %d characters, first sound after %.2f s, %.1f s of speech in %.1f s",
+                         name, len(job["text"]), first, seconds, time.perf_counter() - start)  # fmt: skip
         line.kill()
         line.wait()
         time.sleep(3)
 
 
+def try_it(voice, file: str, words: str, speaker: str = "1") -> None:
+    start, first, sounds, rate = time.perf_counter(), 0.0, [], 1
+    for rate, sound in voice.pieces(words, speaker):
+        first = first or time.perf_counter() - start
+        sounds.append(as_bytes(sound))
+    took, data = time.perf_counter() - start, b"".join(sounds)
+    with wave.open(file, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(data)
+    length = len(data) / 2 / rate
+    print(f"{file}: first sound {first:.2f} s, {length:.1f} s of speech in {took:.1f} s ({length / took:.2f} times real time)", flush=True)
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    voice = load_model(MODEL)
-    speak(voice, "Ready.")  # the first one is slow, so do it now
+    everyone, best = Voices(), "drama" if has_drama() else "turbo"
     if sys.argv[1:2] == ["--try"]:
-        for name, words in zip(sys.argv[2::2], sys.argv[3::2]):
-            begin = time.perf_counter()
-            sound = speak(voice, words)
-            took, length = time.perf_counter() - begin, (len(sound) - 44) / 2 / voice.sample_rate
-            print(f"{name}: {length:.1f} s of speech made in {took:.1f} s, {len(words)} characters")
-            open(name, "wb").write(sound)
+        for name, words in zip(sys.argv[3::2], sys.argv[4::2]):
+            try_it(everyone.get(sys.argv[2]), name, words)
     else:
+        everyone.get(best)
         logging.info("The voice is ready")
-        serve(voice)
+        serve(everyone, best)

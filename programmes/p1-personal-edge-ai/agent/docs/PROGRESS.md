@@ -11,7 +11,7 @@ Last updated: 2026-12-22
 | Password login | Working. The first password can be chosen only on the Pi's own screen |
 | Claude (Haiku, Sonnet, Opus), web search | Working. In Auto, Haiku starts at once and hands over to Sonnet or Opus in the middle of the answer when the *meaning* deserves it (`think_deeper` in `core/tools.py`) |
 | Gemini (Helium, Hydrogen), web search | Working. Used when chosen, or when the message says "Gemini" |
-| Camera: live view, any angle, zoom, click to turn | Working. Left and right were swapped on 2026-12-22 to match the picture; check once in daylight |
+| Camera: live view and photos at 2560x1440, closer look at a part in 4K, any angle, zoom, click to turn | Working. Left and right were swapped on 2026-12-22 to match the picture; check once in daylight |
 | Claude and Gemini turn the camera and see through it | Tested on the Pi with a test picture |
 | Camera follows a person ("track me") | Rule installed; switches on (0.8 s) and off (0.5 s) on the real camera. Following a person not seen yet: it was dark |
 | Natural voice | Working from the Pi to the Mac and back: Chatterbox Turbo. Not yet heard through the room speakers. See "Voice" below |
@@ -20,7 +20,10 @@ Last updated: 2026-12-22
 | Mac control: apps, sound, status, Shortcuts, AppleScript, and a real browser (open, search, read, scroll, click, type, play music) | Working, tested with real models. See "Control" below |
 | Commands on the Pi | Working, in a closed room (`core/shell.py`): it sees only the owner's files |
 | Voice and Mac helper start at Mac login | Working (`com.cauta.voice`, `com.cauta.helper`) |
-| Talking to Cauta | Jetson part running and measured with made-up speech. Not yet tried with the author's own voice and microphone |
+| Talking to Cauta | Runs on the Mac first (`com.cauta.ears`), the Jetson is the reserve. Rehearsed with made-up voices: it learns the owner's voice, ignores others, stops when interrupted, needs "Cauta" again after a minute, pauses during a call. Not yet tried with the author's own voice, microphone and speakers |
+| Conversations: list, search, rename, switch, continue; long ones are summarised by themselves | Working, tested with real models |
+| Voice clips of what the author said to Cauta | Saved on the Pi. "Delete that recording" removes the newest. The copy to Google Drive is not set up: it needs the author's sign-in |
+| Reminders and timers, also repeating | Working. Simple ones need no model (4 ms). Shown on open pages and as a Mac notification; missed ones are shown later |
 | Jetsons | `cauta@jetson` runs the ears (`jetson/`), at every start. `pjetson@jetson2` is free. Both: Orin Nano Super, 8 GB, JetPack 6.2 |
 | New look: glass, menus, Live panel, moving ring, microphone and speaker choice | Working on the Mac and phone size. Not yet seen on the Pi's own screen |
 
@@ -31,17 +34,20 @@ page (any device) --Tailscale--> core/app.py on the Pi --> core/router.py
    fixed commands  -> core/actions.py, core/camera.py
    everything else -> core/chooser.py -> core/backends/claude.py or gemini.py
                          they reach core/tools.py (camera, memory, Mac) through core/bridge.py
-   speech, Mac, microphone -> core/link.py <- core/bridge.py <- SSH <- mac/voice.py, mac/helper.py, jetson/ears.py
+   speech, Mac, microphone -> core/link.py <- core/bridge.py <- SSH <- mac/voice.py, mac/helper.py, jetson/ears.py (on Mac and Jetson)
    memory          -> core/memory.py (files); core/keeper.py notes new facts 45 s after a conversation goes quiet
 ```
 
-`core/store.py` is the database, `core/tracking.py` the camera's follow mode, `core/password.py` the login, `core/status.py` the settings panel, `core/web/` the page.
+`core/store.py` is the database, `core/tracking.py` the camera's follow mode, `core/password.py` the login, `core/status.py` the settings panel, `core/recordings.py` the owner's voice, `core/reminders.py` reminders, `mac/calls.py` finds out whether a call is on, `core/web/` the page.
 
 | On the Pi | Where |
 | --- | --- |
 | Running copy of the code | `/home/cauta/cauta` |
 | Conversations, settings, password fingerprint, private sockets | `/home/cauta/.local/share/cauta/` (no backup yet) |
 | Memory: `me.md`, `now.md`, `files/`, `days/`, older versions in `.old/` | `/home/cauta/.local/share/cauta/memory/`, also in the page under Memory |
+| Voice clips by day, `words.jsonl` with their text, `voice-print.json` to recognise the owner | `/home/cauta/.local/share/cauta/recordings/` |
+| Copy of the database and memory from before the conversations change | `/home/cauta/backup/` |
+| Ears on the Mac: programs and models | `~/Library/Application Support/Cauta/ears-python` and `…/ears` |
 | Ears on the Jetson | `/home/cauta/ears`, service `systemctl --user status ears`. Its key can only join the ears socket on the Pi |
 | Cauta's Chrome profile on the Mac | `~/Library/Application Support/Cauta/Chrome` |
 | Address and long token (spare key) | `/etc/cauta/env`, root only |
@@ -54,6 +60,7 @@ uv run python -m unittest discover tests   # test
 ./deploy.sh                                # copy to the Pi and restart
 mac/start-at-login.sh voice                # natural voice, at every login (add `off` to stop)
 mac/start-at-login.sh helper               # Mac control, at every login
+mac/start-at-login.sh ears                 # hearing on the Mac (first run: mac/ears.sh, about 750 MB)
 jetson/deploy.sh                           # ears on the Jetson, after setup-user.sh
 ./desktop-icon.sh                          # set up the Pi's desktop (once)
 ssh cauta@rasp5 'systemctl status cauta'
@@ -75,8 +82,9 @@ Open Cauta: `http://localhost:8420` on the Mac (needed for the microphone; works
 
 The author asked for full control on 2026-12-22, so it is on; "Ask me first" is in the menu at the top right.
 
-- Always needs a Yes: pressing or entering anything that sends, posts, buys, deletes, submits or accepts, and scripts with such words.
-- For 10 minutes after Cauta read a website, AppleScript and Shortcuts need a Yes, because a page can hide instructions. Pi commands then run without internet.
+- The author's rule of 2026-12-22: do everything at once, ask only before deleting. Cauta also asks before paying (added for safety).
+- Sending and posting go through at once when the author's own words asked for it. They need a Yes when Cauta read a website in the last 10 minutes and the words did not ask for it, because a page can hide instructions. Pi commands then run without internet.
+- `CLAUDE.md` still has the older rule "send, delete, buy and post always need a yes". The author should choose one.
 - Never: typing into password, code or card boxes; claude.ai, the Claude app or Antigravity; Keychain and SSH keys.
 - The browser is a separate Chrome window. The author signs in there once to the sites Cauta should use.
 
@@ -103,7 +111,7 @@ It stays on the Mac: one report puts it at about 4 s a sentence on an Orin Nano,
 
 Better voice found, not downloaded: Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB). It leads the open models in Artificial Analysis' blind tests (1279, first Chatterbox 1021). Free for personal use, and commercially under $500k revenue. Its speed on an M1 Max is an estimate, so measure before switching.
 
-Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-onnx on the Jetson's processor. English only, words appear while you speak. It waits 0.5 s of silence, or 1.5 s if the sentence sounds unfinished. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
+Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-onnx on the Jetson's processor. English only, words appear while you speak. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
 
 ## Measured (single tries)
 
@@ -116,7 +124,12 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-o
 | Claude Haiku: turn the camera, look, answer | 8.7 s |
 | Gemini Helium: look, answer | 14.1 s |
 | Changing Claude's model in an open conversation | 0.003 s (a restart took about 1 s) |
-| Last spoken word to finished text | 0.9 to 1.1 s |
+| Last spoken word to finished text, on the Mac | middle 0.55 s, slowest tenth 1.4 s (92 computer-voice sentences; Jetson before: 0.9 to 1.1 s) |
+| Word errors, 40 read sentences | 5.5% (same model on Mac and Jetson) |
+| Voice check, 24 people, 2 s of speech | misses the owner 1%, lets a stranger in 1.7% |
+| Stopping an answer | 0.01 s |
+| Summarising a short conversation | 0.5 s |
+| Camera: photo 2560x1440 / closer look | 1.1 s / 2.1 s |
 | Greeting, first words | 0.6 s |
 | Browser: open Wikipedia, read, answer | 5.2 s |
 | Quick Mac command (open an app), no model | 0.1 s |
@@ -129,15 +142,18 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B, int8, through sherpa-o
 - Photos are not saved by Cauta. A photo a model looks at goes to that company, and its program keeps a copy in `/home/cauta/.claude` or `.gemini`. The page always shows it too.
 - Models can use the camera only while answering a message. The live view stays between the Pi and the browser.
 - The memory files are sent to whichever company's model answers. Facts are noted by Claude Haiku, which is told never to store passwords or codes.
-- Sound from the microphone goes to the Pi and the Jetson only, and is never saved.
+- Sound from the microphone goes to the Pi and to the Mac or Jetson only. Only sentences really sent to Cauta are saved, on the Pi (switch in the sound menu). The last 90 s are held in memory, not on disk.
 - When you switch between Claude and Gemini, the new one gets up to 6 recent questions and answers.
 - Speech is made on the Mac and never sent to the cloud.
 
 ## Next
 
-1. Try the ears with the author's voice, then tune the pause length.
-2. Voice: download Drama 3 if the author says yes, measure, compare by ear.
-3. Listen while Cauta speaks (now the ring interrupts it).
-4. Daylight check of camera directions and following.
-5. Encrypted nightly backup of the database and memory (D-022). The readable daily files exist.
-6. Measure, write `docs/L0.md`, tag `L0`. A full teaching recap for the author at the end.
+1. The author teaches Cauta their voice (sound menu, five sentences), then tune the waits and limits in `ears.py`.
+2. Daylight check of camera sharpness, directions and following.
+3. Try it during a real call. A Google Meet call in Chrome cannot be told apart from Cauta in Chrome.
+4. Encrypted nightly backup of the database, memory and voice clips (D-022), then the copy to Google Drive.
+5. Measure, write `docs/L0.md`, tag `L0`. A full teaching recap for the author at the end.
+
+## Undo
+
+Each night's work is its own commit: `git revert <commit>`, then `./deploy.sh`. The older code ignores the new database columns. Single parts can be switched off in the page: voice, "Answer only after Cauta", recordings, "Ask me first".

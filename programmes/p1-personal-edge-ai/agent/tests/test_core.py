@@ -380,10 +380,11 @@ class CoreTest(AioHTTPTestCase):
     async def test_the_natural_voice(self):
         await self.log_in()
         self.assertEqual((await self.client.post("/voice", data="Hello.")).status, 503)  # no Mac yet
-        say = lambda job: [{"error": "no"} if job["text"] == "bad" else {"audio": "UklGRg=="}]  # noqa: E731
+        say = lambda job: [{"error": "no"}] if job["text"] == "bad" else [{"audio": "UklGRg==", "rate": 8000}, {"audio": "UklGRg=="}, {"end": True}]  # noqa: E731
         async with self.helper(VOICE, say):
-            reply = await self.client.post("/voice", data="Hello. [sigh]")
-            self.assertEqual((await reply.read(), reply.content_type), (b"RIFF", "audio/wav"))
+            reply = await self.client.post("/voice?voice=drama&speaker=2", data="Hello. [sigh]")
+            self.assertEqual((await reply.read(), reply.headers["X-Rate"]), (b"RIFFRIFF", "8000"))
+            self.assertEqual((await self.client.post("/voice?speaker=../x", data="Hello.")).status, 400)
             self.assertEqual((await self.client.post("/voice", data="bad")).status, 503)
             self.assertEqual((await self.client.post("/voice", data="x" * 601)).status, 400)
         self.assertFalse((await (await self.client.get("/status")).json())["voice"])
@@ -446,6 +447,10 @@ class CoreTest(AioHTTPTestCase):
             await line.receive_json()
             await self.send("hello there")
             self.assertEqual(recordings.count()["sentences"], 1)
+            answer = await self.send("Delete that recording.")
+            self.assertIn("hello there", answer["result"]["text"])
+            self.assertEqual((recordings.count()["sentences"], saved.exists()), (0, False))
+            self.assertIn("no recording", (await self.send("delete that recording"))["result"]["text"])
             await line.close()
         self.assertEqual((await self.client.delete("/voice-print")).status, 200)
         self.assertIsNone(recordings.owner())

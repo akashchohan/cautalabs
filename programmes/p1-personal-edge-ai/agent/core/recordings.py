@@ -52,6 +52,19 @@ class Recordings:
         with self.list.open("a") as words:
             words.write(json.dumps(facts, ensure_ascii=False) + "\n")
 
+    def remove_last(self) -> str:
+        """Take away the newest recording, and say which one it was."""
+        lines = self.list.read_text().splitlines() if self.list.exists() else []
+        if not lines:
+            return ""
+        last = json.loads(lines.pop())
+        (self.folder / last["file"]).unlink(missing_ok=True)
+        shorter = self.list.with_suffix(".new")
+        shorter.write_text("".join(line + "\n" for line in lines))
+        shorter.chmod(0o600)
+        shorter.replace(self.list)
+        return last["text"]
+
     def count(self) -> dict:
         lines = self.list.read_text().splitlines() if self.list.exists() else []
         return {"sentences": len(lines), "minutes": round(sum(json.loads(line)["seconds"] for line in lines) / 60, 1)}
