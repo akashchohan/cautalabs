@@ -1,8 +1,10 @@
-"""Cauta's ears: speech to text on a Jetson. English only. Sound is never saved and never leaves your machines.
+"""Cauta's ears: speech to text, on the Mac or on a Jetson. English only. Nothing is saved here.
 
-It connects out to the Pi, like the Mac does. The page sends sound in pieces of a tenth of a second;
-the words so far go back while you are still speaking, and the finished sentence when you stop.
-Try it alone:  .venv/bin/python ears.py --try speech.wav     (16,000 samples a second, one channel)
+It connects out to the Pi. The page sends sound in pieces of a tenth of a second; the words so far go back
+while you are still speaking, and the finished sentence when you stop. Four small models work together:
+one hears that someone speaks, one writes the words, one judges from your tone whether you have finished,
+and one tells your voice from others.
+Try it alone:  python ears.py --try speech.wav     (16,000 samples a second, one channel)
 """
 
 import base64
@@ -17,18 +19,31 @@ import wave
 from pathlib import Path
 
 import numpy as np
+import onnxruntime
 import sherpa_onnx
 
-MODELS = Path(__file__).with_name("models")
+MODELS = Path(os.environ.get("CAUTA_EARS_MODELS") or Path(__file__).with_name("models"))
 RATE = 16000
 WINDOW = 512  # the speech detector looks at 32 ms at a time
-QUIET_SECONDS = 0.5  # this much silence means you have finished...
-THINKING_SECONDS = 1.0  # ...but wait this much longer if the sentence sounds unfinished
-UNFINISHED = re.compile(r"(\b(and|or|but|so|because|the|a|an|to|of|for|with|my|in|on|at|if|that|is|are|um|uh|hmm)|,)$", re.IGNORECASE)
+PAUSE_SECONDS = 0.2  # a pause this long is judged: have you finished?
+# How sure the judge is (0 to 1), and how much longer to wait then. If you go on after all, the page
+# joins the two parts, so a wrong guess costs little.
+WAITS = ((0.5, 0.1), (0.15, 0.45), (0, 1.0))
+UNFINISHED = re.compile(r"(\b(and|or|but|so|because|the|a|an|to|of|for|with|my|at|if|um|uh|hmm|some|open|play|call|tell|ask|send|find|about|from|then|when|i|was|like|very|please can you|can you|could you)|,)$", re.IGNORECASE)
 BEFORE_SECONDS = 1.0  # sound kept from just before speech was noticed, so no first word is cut
 LEAD = np.zeros(int(RATE * 0.5), dtype=np.float32)  # the model misses a word that starts at once
-# It has never heard of Cauta and writes something close to it.
-NAME = re.compile(r"^((?:hey|hi|ok|okay)[ ,]+)?(?:kata|cata|cauda|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kodak|coda|kota|carter|cutter|gouda)\b", re.IGNORECASE)
+LONGEST_SECONDS = 60  # one sentence never keeps more sound than this
+SURE_SECONDS = 1.5  # less speech than this says too little about who is speaking
+CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still speaks
+# How alike two voices must be, for normal and for very short sentences. Measured with 24 people:
+# the owner is missed 1 to 2% of the time, and a stranger gets in 2 to 4% of the time.
+SAME_VOICE, MAYBE_SAME = 0.4, 0.3
+# It has never heard of Cauta and writes something close to it. These were collected from six voices.
+# Without "hey" in front, a word that also means something else counts only if a request follows.
+SOUNDS_LIKE = "kata|cata|cauda|cauta|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kota|couda|cautia|gouda"
+WORDS_LIKE = "kodak|coda|carter|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
+ASKS = "what|who|where|when|why|how|look|play|open|stop|can|could|will|would|turn|show|tell|find|search|is (?:it|there|my|the)|are (?:you|there)|do (?:you|i)|does|did|please|go|set|send|read|remind|pause|let's|i"
+NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE})(?=[,.]? (?:{ASKS})\b|[.,!?]*$))", re.IGNORECASE)
 FLUSH = np.zeros(int(RATE * 0.8), dtype=np.float32)  # silence that pushes out the last words
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
       "cauta@rasp5", "exec cauta/.venv/bin/python cauta/core/bridge.py "
@@ -49,27 +64,92 @@ def load_words():
 def load_detector():
     settings = sherpa_onnx.VadModelConfig()
     settings.silero_vad.model = str(MODELS / "silero_vad.onnx")
-    settings.silero_vad.min_silence_duration = QUIET_SECONDS
+    settings.silero_vad.min_silence_duration = PAUSE_SECONDS
     settings.sample_rate = RATE
     return sherpa_onnx.VoiceActivityDetector(settings, buffer_size_in_seconds=60)
+
+
+class Judge:
+    """Has the speaker finished, or only paused? Smart Turn v3.2 listens to the tone of the last 8 seconds."""
+
+    LENGTH = RATE * 8
+
+    def __init__(self):
+        settings = onnxruntime.SessionOptions()
+        settings.intra_op_num_threads = 2
+        self.model = onnxruntime.InferenceSession(MODELS / "turn.onnx", settings, providers=["CPUExecutionProvider"])
+        self.window = np.hanning(401)[:-1]
+        self.bands = self._bands()
+
+    def finished(self, sound: np.ndarray) -> float:
+        sound = np.pad(sound[-self.LENGTH :], (max(0, self.LENGTH - len(sound)), 0))
+        return float(self.model.run(None, {"input_features": self._picture(sound)})[0].ravel()[0])
+
+    def _picture(self, sound: np.ndarray) -> np.ndarray:
+        """The sound as the picture Whisper models read: 80 pitch bands, 100 columns a second."""
+        sound = (sound - sound.mean()) / np.sqrt(sound.var() + 1e-7)
+        frames = np.lib.stride_tricks.sliding_window_view(np.pad(sound, 200, mode="reflect"), 400)[::160][:-1]
+        power = np.abs(np.fft.rfft(frames * self.window)) ** 2
+        bands = np.log10(np.maximum(power @ self.bands, 1e-10)).T
+        return ((np.maximum(bands, bands.max() - 8) + 4) / 4).astype(np.float32)[None]
+
+    @staticmethod
+    def _bands() -> np.ndarray:
+        def mel(hz):
+            return np.where(hz < 1000, hz * 3 / 200, 15 + np.log(np.maximum(hz, 1) / 1000) * 27 / np.log(6.4))
+
+        steps = np.linspace(0, mel(np.array(8000.0)), 82)
+        edges = np.where(steps < 15, steps * 200 / 3, 1000 * np.exp((steps - 15) * np.log(6.4) / 27))
+        tones, width = np.linspace(0, 8000, 201)[:, None], np.diff(edges)
+        slopes = np.minimum((tones - edges[:-2]) / width[:-1], (edges[2:] - tones) / width[1:])
+        return np.maximum(0, slopes) * 2 / (edges[2:] - edges[:-2])
+
+
+class Voices:
+    """Turns a voice into a short list of numbers, so two sentences can be compared. CAM++."""
+
+    def __init__(self):
+        settings = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(MODELS / "speaker.onnx"), num_threads=2)
+        self.model = sherpa_onnx.SpeakerEmbeddingExtractor(settings)
+
+    def print_of(self, sound: np.ndarray) -> np.ndarray:
+        stream = self.model.create_stream()
+        stream.accept_waveform(RATE, sound)
+        stream.input_finished()
+        numbers = np.array(self.model.compute(stream))
+        return numbers / np.linalg.norm(numbers)
+
+
+class Models:
+    def __init__(self):
+        self.words, self.judge, self.voices = load_words(), Judge(), Voices()
 
 
 class Listener:
     """One open microphone. hear() takes sound and returns what is worth telling the page."""
 
-    def __init__(self, words):
-        self.words, self.detector = words, load_detector()
+    def __init__(self, models: Models):
+        self.models, self.detector = models, load_detector()
+        self.owner = None  # the owner's voice in numbers; None: listen to everyone
+        self.learning = False  # give back each sentence's voice instead of checking it
         self.rest = np.zeros(0, dtype=np.float32)
         self.before = np.zeros(0, dtype=np.float32)
+        self.heard = 0  # samples since the microphone was opened
         self.stream = None  # open only while you speak
+        self.pieces: list[np.ndarray] = []  # this sentence's sound
+        self.began = 0
         self.told = ""
         self.quiet = 0.0  # seconds since you stopped
+        self.wait = 0.0  # how long this pause may last before the sentence counts as finished
+        self.checks = 0  # how often this sentence was compared with the owner's voice
+        self.other = False  # it does not sound like the owner
 
     def hear(self, sound: np.ndarray) -> list[dict]:
         news = []
         self.rest = np.concatenate([self.rest, sound])
         while len(self.rest) >= WINDOW:
             piece, self.rest = self.rest[:WINDOW], self.rest[WINDOW:]
+            self.heard += WINDOW
             self.detector.accept_waveform(piece)
             speaking = self.detector.is_speech_detected()
             while not self.detector.empty():
@@ -77,40 +157,81 @@ class Listener:
             if self.stream is None:
                 self.before = np.concatenate([self.before, piece])[-int(RATE * BEFORE_SECONDS) :]
                 if speaking:
-                    self.stream = self.words.create_stream()
-                    self.stream.accept_waveform(RATE, np.concatenate([LEAD, self.before]))
-                    self.told, self.quiet = "", 0.0
-            else:
-                self.stream.accept_waveform(RATE, piece)
-                self.quiet = 0.0 if speaking else self.quiet + WINDOW / RATE
-                if self.quiet and self.quiet > (THINKING_SECONDS if UNFINISHED.search(self._read()) else 0):
+                    self._begin()
+                continue
+            self.stream.accept_waveform(RATE, piece)
+            self.pieces.append(piece)
+            if speaking:
+                self.quiet = 0.0
+                if len(self.pieces) * WINDOW > LONGEST_SECONDS * RATE:
                     news += self._finish()
-        if self.stream and (text := self._read()) and text != self.told:
+                continue
+            if self.quiet == 0:  # a pause has just begun
+                sure = 0 if self.learning or UNFINISHED.search(self._read()) else self.models.judge.finished(self._sound())
+                self.wait = next(wait for least, wait in WAITS if sure >= least)
+            self.quiet += WINDOW / RATE
+            if self.quiet > self.wait:
+                news += self._finish()
+        if self.stream and (text := self._read()) and text != self.told and not self._is_someone_else():
             self.told = text
             news.append({"partial": text})
         return news
 
+    def _begin(self) -> None:
+        self.stream = self.models.words.create_stream()
+        self.stream.accept_waveform(RATE, np.concatenate([LEAD, self.before]))
+        self.pieces, self.began = [self.before], self.heard - len(self.before)
+        self.told, self.quiet, self.wait = "", 0.0, 0.0
+        self.checks, self.other = 0, True  # a stranger until the first check says otherwise
+
+    def _sound(self) -> np.ndarray:
+        return np.concatenate(self.pieces)
+
+    def _speech(self) -> float:
+        """Seconds of speech so far. About 0.3 s of the sound kept from before belongs to it."""
+        return (len(self.pieces) - 1) * WINDOW / RATE + 0.3 - self.quiet
+
+    def _is_someone_else(self) -> bool:
+        """Compare the voice after 0.8 and after 1.5 seconds, so a stranger's words never reach the page."""
+        if self.owner is None or self.learning:
+            return False
+        if self.checks < len(CHECK_SECONDS) and self._speech() > CHECK_SECONDS[self.checks]:
+            self.checks += 1
+            self.other = float(self.models.voices.print_of(self._sound()) @ self.owner) < MAYBE_SAME
+        return self.other
+
     def _read(self) -> str:
-        while self.words.is_ready(self.stream):
-            self.words.decode_stream(self.stream)
-        text = self.words.get_result(self.stream).strip()
-        return NAME.sub(lambda m: (m[1] or "") + "Cauta", text)
+        words = self.models.words
+        while words.is_ready(self.stream):
+            words.decode_stream(self.stream)
+        text = words.get_result(self.stream).strip()
+        return NAME.sub(lambda m: f"{m[1]} Cauta".replace("Hay", "Hey") if m[1] else "Cauta", text)
 
     def _finish(self) -> list[dict]:
         start = time.perf_counter()
         self.stream.accept_waveform(RATE, FLUSH)
         self.stream.input_finished()
-        text = self._read()
+        text, sound = self._read(), self._sound()
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
+        if not text:
+            return []
+        facts = {"from": self.began, "to": self.heard}
+        if self.learning:
+            facts["voice"] = [round(float(n), 5) for n in self.models.voices.print_of(sound)]
+        elif self.owner is not None:
+            facts["alike"] = round(float(self.models.voices.print_of(sound) @ self.owner), 2)
+            if facts["alike"] < (SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME):
+                logging.info("Someone else spoke, alike %.2f", facts["alike"])
+                return [{"other": True, "alike": facts["alike"]}]
         logging.info("Finished a sentence in %.0f ms", (time.perf_counter() - start) * 1000)
-        return [{"final": text}] if text else []
+        return [{"final": text, **facts}]
 
 
 def as_sound(data: bytes) -> np.ndarray:
     return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768
 
 
-def serve(words) -> None:
+def serve(models: Models) -> None:
     """Stay connected to the Pi, and connect again whenever the line drops."""
     while True:
         line = subprocess.Popen(PI, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -118,11 +239,17 @@ def serve(words) -> None:
         try:
             for message in map(json.loads, line.stdout):
                 number = message["id"]
-                if "audio" not in message:
+                if message.get("end"):
                     listeners.pop(number, None)
                     continue
                 if number not in listeners:
-                    listeners[number] = Listener(words)
+                    listeners[number] = Listener(models)
+                if "owner" in message:  # the Pi keeps the owner's voice and sends it for each microphone
+                    listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
+                if "learning" in message:
+                    listeners[number].learning = message["learning"]
+                if "audio" not in message:
+                    continue
                 for news in listeners[number].hear(as_sound(base64.b64decode(message["audio"]))):
                     line.stdin.write(json.dumps({"id": number, **news}).encode() + b"\n")
                 line.stdin.flush()
@@ -133,12 +260,12 @@ def serve(words) -> None:
         time.sleep(3)
 
 
-def try_file(words, name: str) -> None:
+def try_file(models: Models, name: str) -> None:
     """Play a recording in at normal speed and show when each word came out."""
     with wave.open(name) as file:
         sound = as_sound(file.readframes(file.getnframes()))
     sound = np.concatenate([sound, np.zeros(RATE, dtype=np.float32)])
-    listener, busy, begin = Listener(words), 0.0, time.perf_counter()
+    listener, busy, begin = Listener(models), 0.0, time.perf_counter()
     for at in range(0, len(sound), RATE // 10):
         time.sleep(max(0, begin + (at + RATE // 10) / RATE - time.perf_counter()))
         start = time.perf_counter()
@@ -150,9 +277,9 @@ def try_file(words, name: str) -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    recognizer = load_words()
+    everything = Models()
     if sys.argv[1:2] == ["--try"]:
-        try_file(recognizer, sys.argv[2])
+        try_file(everything, sys.argv[2])
     else:
         logging.info("The ears are ready")
-        serve(recognizer)
+        serve(everything)

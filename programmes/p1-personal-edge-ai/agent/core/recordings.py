@@ -1,0 +1,75 @@
+"""The owner's own voice, kept on the Pi: what Cauta recognises them by, and recordings of what they said to it.
+
+A sentence is saved only when it was really sent to Cauta. Nothing here goes to a cloud or into git.
+"""
+
+import json
+import wave
+from datetime import datetime
+from pathlib import Path
+
+RATE = 16000
+KEEP_BYTES = RATE * 2 * 90  # the last 90 seconds of an open microphone, in memory only
+ENOUGH = 5  # sentences needed to learn a voice
+
+
+class Recordings:
+    def __init__(self, folder: Path):
+        self.folder = folder
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.list = folder / "words.jsonl"
+        self.print = folder / "voice-print.json"
+
+    # ---- Recognising the owner ----
+
+    def owner(self) -> list[float] | None:
+        return json.loads(self.print.read_text())["voice"] if self.print.exists() else None
+
+    def learn(self, voices: list[list[float]]) -> None:
+        """The middle of several sentences describes a voice better than one."""
+        total = [sum(numbers) for numbers in zip(*voices, strict=True)]
+        size = sum(number * number for number in total) ** 0.5
+        self.print.write_text(json.dumps({"voice": [round(n / size, 6) for n in total], "sentences": len(voices)}))
+        self.print.chmod(0o600)
+
+    def forget(self) -> None:
+        self.print.unlink(missing_ok=True)
+
+    # ---- What was said ----
+
+    def save(self, sound: bytes, text: str, command_id: int) -> None:
+        now = datetime.now()
+        day = self.folder / now.strftime("%Y-%m-%d")
+        day.mkdir(mode=0o700, exist_ok=True)
+        file = day / f"{now:%H%M%S}-{command_id}.wav"
+        with wave.open(str(file), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(RATE)
+            out.writeframes(sound)
+        file.chmod(0o600)
+        facts = {"file": str(file.relative_to(self.folder)), "text": text, "seconds": round(len(sound) / RATE / 2, 2)}
+        with self.list.open("a") as words:
+            words.write(json.dumps(facts, ensure_ascii=False) + "\n")
+
+    def count(self) -> dict:
+        lines = self.list.read_text().splitlines() if self.list.exists() else []
+        return {"sentences": len(lines), "minutes": round(sum(json.loads(line)["seconds"] for line in lines) / 60, 1)}
+
+
+class Microphone:
+    """The newest sound of one open microphone, so a finished sentence can be cut out of it."""
+
+    def __init__(self):
+        self.sound = bytearray()
+        self.dropped = 0  # bytes no longer kept
+
+    def add(self, piece: bytes) -> None:
+        self.sound += piece
+        if (extra := len(self.sound) - KEEP_BYTES) > 0:
+            del self.sound[:extra]
+            self.dropped += extra
+
+    def cut(self, first: int, last: int) -> bytes:
+        """first and last are counted in samples since the microphone was opened."""
+        return bytes(self.sound[max(0, first * 2 - self.dropped) : max(0, last * 2 - self.dropped)])

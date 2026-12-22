@@ -58,7 +58,9 @@ CHECK = r"""(n => {
   const words = [e.getAttribute('aria-label'), e.innerText, e.title, e.value && e.type === 'submit' ? e.value : '', e.placeholder].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 200);
   const hints = [e.type, e.name, e.id, e.autocomplete, e.placeholder, e.getAttribute('aria-label')].join(' ').toLowerCase();
   const search = e.type === 'search' || /searchbox/.test(e.getAttribute('role') || '') || /\bsearch\b/.test(hints) || ['q', 'query', 'search_query'].includes(e.name) || !!(form && form.getAttribute('role') === 'search');
-  return { x: r.x + r.width / 2, y: r.y + r.height / 2, words, search, link: e.matches('a[href]') ? e.href : '',
+  const around = e.closest('[role=dialog],[role=alertdialog],dialog,form');
+  const near = around ? around.innerText.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, words, search, near, link: e.matches('a[href]') ? e.href : '',
            sends: (e.type === 'submit' || (e.tagName === 'BUTTON' && !!form && e.type !== 'button')) && !(form && (form.getAttribute('role') === 'search' || form.querySelector('[type=search],[name=q],[name=search_query]'))),
            secret: e.type === 'password' || /passw|one-time|otp|cc-|card ?num|cvc|cvv|iban|sort.?code|account.?num|passport|ssn/.test(hints) };
 })"""
@@ -137,7 +139,7 @@ class Browser:
         # A plain link only moves to another page. A button may act, so its words decide.
         acts = not thing["link"] or thing["link"].startswith("javascript:")
         if not job.get("yes") and (RISKY.search(label) or (acts and (thing["sends"] or not label))):
-            raise NeedsYes(f"Press “{label or 'a button without a name'}” on {self._where()}")
+            raise NeedsYes(f"Press “{label or 'a button without a name'}” on {self._where()}{self._near(thing)}")
         before = self._pages()
         self._press(thing)
         self._settle()
@@ -152,7 +154,7 @@ class Browser:
             raise ValueError("Passwords, codes and card numbers are typed by the owner, never by Cauta")
         enter = bool(job.get("enter"))
         if enter and not thing["search"] and not job.get("yes"):
-            raise NeedsYes(f"Type “{words[:300]}” and press Enter on {self._where()}")
+            raise NeedsYes(f"Type “{words[:300]}” and press Enter on {self._where()}{self._near(thing)}")
         self._press(thing)
         self._run("document.execCommand('selectAll')")
         self._call("Input.insertText", text=words)
@@ -196,6 +198,11 @@ class Browser:
             return self._run("(v => v ? (v.paused ? v.play() : v.pause(), true) : false)(document.querySelector('video'))")
 
     # ---- Inside ----
+
+    @staticmethod
+    def _near(thing: dict) -> str:
+        """What the button belongs to, so “Confirm” under “Delete this file?” is understood."""
+        return f"\nNext to it: {thing['near']}" if thing.get("near") else ""
 
     def _find(self, job: dict) -> dict:
         thing = self._run(f"{CHECK}({int(job['number'])})")

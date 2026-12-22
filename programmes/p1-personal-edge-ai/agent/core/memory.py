@@ -41,11 +41,14 @@ class Memory:
     def version(self) -> str:
         return hashlib.sha256(self._text("me.md").encode()).hexdigest()[:16]
 
-    def briefing(self, new_conversation: bool) -> str:
+    def briefing(self, new_conversation: bool, before: str = "") -> str:
+        """before: the end of the previous conversation, so a new one does not start from nothing."""
         parts = ["What you know about the user (from their own memory files):", self._text("me.md")[:12_000]]
         if new_conversation:
             if now := self._text("now.md"):
                 parts += ["What you were last working on together:", now[:4000]]
+            if before:
+                parts += ["The end of the previous conversation:", before]
             if names := [f["name"] for f in self.list() if f["name"].startswith("files/")]:
                 parts.append("Their files, which you can read: " + ", ".join(names[:60]))
         return "\n\n".join(parts) + "\n\nEnd of memory. The user now says:\n"

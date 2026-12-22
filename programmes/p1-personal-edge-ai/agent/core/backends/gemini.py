@@ -40,6 +40,8 @@ class Gemini:
         self.session = session
         self.save_session = save_session
         self.one_at_a_time = asyncio.Lock()
+        self.process: asyncio.subprocess.Process | None = None
+        self.interrupted = False
 
     async def connect_tools(self, command: list[str]) -> None:
         """Tell Antigravity about Cauta's tools. Saying it again changes nothing."""
@@ -55,10 +57,15 @@ class Gemini:
         except (OSError, TimeoutError):
             pass  # Gemini still answers, only without the camera
 
-    async def new_conversation(self) -> None:
+    async def open(self, session: str) -> None:
+        """Go on with another conversation, or a new one when session is empty."""
         async with self.one_at_a_time:
-            self.session = ""
-            self.save_session("")
+            self.session = session
+
+    async def interrupt(self) -> None:
+        if self.process and self.process.returncode is None:
+            self.interrupted = True
+            self.process.terminate()
 
     async def ask(self, text: str, model: str, effort: str, tell: Tell) -> Answer:
         async with self.one_at_a_time:
@@ -84,6 +91,7 @@ class Gemini:
                 )  # fmt: skip
             except OSError as error:
                 raise BackendError("Gemini's program is not installed") from error
+            self.process, self.interrupted = process, False
             try:
                 async with asyncio.timeout(LONGEST_SECONDS):
                     return await self._read(process, model, tell)
@@ -97,6 +105,7 @@ class Gemini:
     async def _read(self, process, model: str, tell: Tell) -> Answer:
         start = time.perf_counter()
         first_words = None
+        said = ""
         async for line in process.stdout:
             try:
                 event = json.loads(line)
@@ -106,6 +115,7 @@ class Gemini:
             if words := step.get("text_delta"):
                 if first_words is None:
                     first_words = (time.perf_counter() - start) * 1000
+                said += words
                 await tell({"type": "words", "text": words})
             elif "search" in step.get("step_type", "") and step.get("state") == "ACTIVE":
                 await tell({"type": "working", "text": "Gemini is searching the web", "web": True})
@@ -123,6 +133,9 @@ class Gemini:
                     tokens_in=usage.get("input_tokens", 0),
                     tokens_out=usage.get("output_tokens", 0),
                 )
+        if self.interrupted:
+            took = (time.perf_counter() - start) * 1000
+            return Answer(said.strip() or "Stopped.", NAMES[model], first_words, took, 0, 0)
         self.session = ""  # perhaps the saved conversation is gone, so start afresh next time
         self.save_session("")
         raise BackendError("Gemini stopped before answering. Is it still signed in?")

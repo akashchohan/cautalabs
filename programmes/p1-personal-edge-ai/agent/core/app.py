@@ -6,7 +6,7 @@ import hmac
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -18,11 +18,13 @@ from core.backends import BackendError
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
 from core.camera import DIRECTIONS, Camera, CameraError
-from core.chooser import EFFORTS, MODELS, Choice, choose, usual
+from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
 from core.keeper import Keeper
 from core.link import Link, LinkError
 from core.memory import Memory, MemoryProblem
 from core.password import SHORTEST, Guard, is_right_password, save_password
+from core.recordings import ENOUGH, Microphone, Recordings
+from core.reminders import Reminders, quick
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
@@ -39,14 +41,22 @@ GEMINI = web.AppKey("gemini", Gemini)
 CAMERA = web.AppKey("camera", Camera)
 TOOLS = web.AppKey("tools", Tools)
 VOICE = web.AppKey("voice", Link)
-EARS = web.AppKey("ears", Link)
+EARS = web.AppKey("ears", Link)  # on the Jetson
+MAC_EARS = web.AppKey("mac_ears", Link)  # on the Mac: quicker, so it goes first
+RECORDINGS = web.AppKey("recordings", Recordings)
+LAST_SAID = web.AppKey("last_said", dict)  # the sound of the newest sentence, until it is sent or replaced
 MAC = web.AppKey("mac", Link)
 MEMORY = web.AppKey("memory", Memory)
 KEEPER = web.AppKey("keeper", Keeper)
+REMINDERS = web.AppKey("reminders", Reminders)
+PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
+CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
+LONG_CONVERSATION = 120_000  # tokens; a longer one is summarised in a quiet moment, which keeps answers fast
 LONGEST_PIECE = 600  # characters of speech in one piece; the page sends a long answer in several
 SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at once
 GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
+CALL_SECONDS = 2  # how often to look whether you are in a call
 LIVE_SECONDS = 0.08  # about 12 pictures a second
 Send = Callable[[dict], Awaitable[None]]
 
@@ -163,7 +173,8 @@ async def add_command(request: web.Request) -> web.Response:
     if request.content_type != "application/json":
         raise web.HTTPUnsupportedMediaType(text="Send JSON")
     try:
-        text = (await request.json())["text"].strip()
+        wish = await request.json()
+        text, cut = wish["text"].strip(), str(wish.get("cut") or "")[:200]
     except (ValueError, KeyError, TypeError, AttributeError):
         raise web.HTTPBadRequest(text='Send {"text": "your command"}')
     if not 1 <= len(text) <= MAX_LENGTH:
@@ -172,6 +183,7 @@ async def add_command(request: web.Request) -> web.Response:
     store = request.app[STORE]
     start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
     command_id = store.add_command(text)
+    keep_recording(request.app, text, command_id)
     store.add_step(command_id, "pi", "save", (time.perf_counter() - start) * 1000)
 
     decision = route(text)
@@ -187,7 +199,7 @@ async def add_command(request: web.Request) -> web.Response:
             pass  # the page was closed; finish anyway, so the answer is still saved
 
     await send({"type": "started", "id": command_id, "node": decision.node})
-    who, result = await carry_out(request.app, command_id, text, decision, send)
+    who, result = await carry_out(request.app, command_id, text, decision, send, cut)
     store.add_result(command_id, who, decision.reason, result)
     request.app[MEMORY].write_day(datetime.now().strftime("%Y-%m-%d"))
     if decision.node == "model":
@@ -198,7 +210,7 @@ async def add_command(request: web.Request) -> web.Response:
 
 
 async def carry_out(
-    app: web.Application, command_id: int, text: str, decision: Route, send: Send
+    app: web.Application, command_id: int, text: str, decision: Route, send: Send, cut: str = ""
 ) -> tuple[str, str]:
     """Do what the router decided. Returns who did it and what to show."""
     if decision.node == "pi":
@@ -206,13 +218,18 @@ async def carry_out(
         result = await run_on_pi(decision.action)
         app[STORE].add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
         return "pi", result
+    if decision.node == "reminder":
+        words, seconds = quick(decision.action)
+        due = datetime.now() + timedelta(seconds=seconds)
+        app[REMINDERS].add(words, due)
+        return "pi", f"Okay, I'll tell you at {due:%H:%M}{f':{due:%S}' if seconds < 600 else ''}."
     if decision.node == "mac":
         start = time.perf_counter()
         try:
             result = await use_mac(app[MAC], decision.action)
         except LinkError as error:
             if decision.action.startswith("open ") and app[MAC].connected:  # not an app: let a model try
-                return await ask_model(app, command_id, text, False, send)
+                return await ask_model(app, command_id, text, False, send, cut)
             return "mac", str(error)
         app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
         return "mac", result
@@ -222,7 +239,7 @@ async def carry_out(
         except CameraError as error:
             return "camera", str(error)
     if decision.node == "model":
-        return await ask_model(app, command_id, text, decision.action == "see", send)
+        return await ask_model(app, command_id, text, decision.action == "see", send, cut)
     return "none", decision.reason
 
 
@@ -261,13 +278,13 @@ async def send_photo(photo: bytes, send: Send) -> None:
 
 
 async def ask_model(
-    app: web.Application, command_id: int, text: str, with_photo: bool, send: Send
+    app: web.Application, command_id: int, text: str, with_photo: bool, send: Send, cut: str = ""
 ) -> tuple[str, str]:
     store = app[STORE]
     choice = choose(
         text,
         store.setting("model", "auto"),
-        store.setting("effort", "auto"),
+        store.setting(f"effort_{store.setting('model', 'auto')}", "auto"),
     )
     who, tools = choice.backend, app[TOOLS]
 
@@ -278,7 +295,7 @@ async def ask_model(
 
     async def hand_over(model: str, why: str) -> None:
         nonlocal choice
-        choice = Choice(model, usual(model, store.setting("effort", "auto")), why)
+        choice = Choice(model, usual(model, store.setting("effort_auto", "auto")), why)
         await app[CLAUDE].change(choice.model, choice.effort)
         await send({"type": "choice", "backend": who, "model": model, "reason": why})
 
@@ -291,11 +308,12 @@ async def ask_model(
             await send_photo(extra["photo"], send)
         await send({"type": "choice", "backend": who, "model": choice.model, "reason": choice.reason})
         memory = app[MEMORY]
-        version, conversation = memory.version(), store.setting("conversation_after", "0")
-        known = store.setting(f"{who}_memory").split()  # which memory and conversation it has seen
-        question = catch_up(store, who) + f"({clock()}) {text}"
-        if known != [version, conversation]:
-            question = memory.briefing(new_conversation=known[1:] != [conversation]) + question
+        version, conversation = memory.version(), store.conversation()
+        known = store.fact(f"{who}_memory")  # which version of the memory it has seen in this conversation
+        heard = f"(I interrupted your last answer while you were saying “{cut}”. I heard nothing after that.) " if cut else ""
+        question = catch_up(store, who) + f"({clock()}) {heard}{text}"
+        if known != version:
+            question = memory.briefing(new_conversation=not known, before=ending_before(store)) + question
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]
         tools.tell, tools.question = tell, text  # its tools work only during this question
         tools.stronger = hand_over if choice.may_hand_over else None
@@ -310,22 +328,27 @@ async def ask_model(
     store.add_step(command_id, who, "whole answer", answer.total_ms)
     model = f"{answer.model}, {choice.effort} effort ({choice.reason})"
     store.add_usage(command_id, who, model, answer.tokens_in, answer.tokens_out)
-    store.save_setting("last_model", choice.model)
-    store.save_setting(f"{who}_memory", f"{version} {conversation}")
-    store.save_setting(f"{who}_knows_until", str(command_id))
+    store.save_fact(f"{who}_memory", version, conversation)
+    store.save_fact(f"{who}_knows_until", str(command_id), conversation)
     return who, answer.text
 
 
 def catch_up(store: Store, who: str) -> str:
     """What the other model was asked since this one last answered, so a switch keeps the thread."""
-    since = max(
-        int(store.setting(f"{who}_knows_until", "0")), int(store.setting("conversation_after", "0"))
-    )
-    missed = store.turns_after(since)
+    missed = store.turns_after(int(store.fact(f"{who}_knows_until", "0")))
     if not missed:
         return ""
     lines = [f"User: {q[:1000]}\nAssistant: {a[:1500]}" for q, a in missed]
     return "Earlier in this conversation, with another assistant:\n" + "\n".join(lines) + "\n\nNow: "
+
+
+def ending_before(store: Store) -> str:
+    """The last few turns of the conversation before this one."""
+    others = [found for found in store.conversations() if found["id"] != store.conversation()]
+    if not others:
+        return ""
+    turns = store.turns_after(0, 3, others[0]["id"])
+    return "\n".join(f"User: {q[:600]}\nAssistant: {a[:600]}" for q, a in turns)
 
 
 async def list_commands(request: web.Request) -> web.Response:
@@ -340,15 +363,19 @@ async def show_status(request: web.Request) -> web.Response:
             "gemini": await gemini_sign_in(request.app[GEMINI].program),
             "model": store.setting("model", "auto"),
             "models": MODELS,
-            "effort": store.setting("effort", "auto"),
+            "effort": store.setting(f"effort_{store.setting('model', 'auto')}", "auto"),
             "control": store.setting("control", "ask"),
-            "efforts": EFFORTS,
-            "conversation_after": int(store.setting("conversation_after", "0")),
+            "efforts": {"auto": EFFORTS, **OFFERED},
+            "conversation": store.conversation(),
+            "context": request.app[CONTEXT],
             "used_today": store.used_today(),
             "pi_heat": pi_heat(),
             "camera": request.app[CAMERA].state(),
             "voice": request.app[VOICE].connected,
-            "ears": request.app[EARS].connected,
+            "ears": "Mac" if request.app[MAC_EARS].connected else "Jetson" if request.app[EARS].connected else "",
+            "knows_voice": request.app[RECORDINGS].owner() is not None,
+            "keep_voice": store.setting("keep_voice", "yes"),
+            "recordings": request.app[RECORDINGS].count(),
             "mac": request.app[MAC].connected,
         }
     )
@@ -357,9 +384,12 @@ async def show_status(request: web.Request) -> web.Response:
 async def save_choice(request: web.Request) -> web.Response:
     """Save the owner's model or effort. "auto" lets Cauta decide for each question."""
     name, value = request.match_info["name"], request.match_info["value"]
-    if value not in {"model": MODELS, "effort": EFFORTS, "control": ("ask", "full")}.get(name, ()):
+    model = request.app[STORE].setting("model", "auto")
+    efforts = OFFERED.get(model, EFFORTS)
+    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no")}.get(name, ()):
         raise web.HTTPBadRequest(text="Unknown choice")
-    request.app[STORE].save_setting(name, value)
+    # Each model remembers its own effort.
+    request.app[STORE].save_setting(f"effort_{model}" if name == "effort" else name, value)
     return web.json_response({name: value})
 
 
@@ -429,9 +459,11 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
         raise web.HTTPForbidden(text="Wrong origin")
     line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20)
     await line.prepare(request)
-    ears = request.app[EARS]
+    ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
+    recordings, sound, voices = request.app[RECORDINGS], Microphone(), []
     try:
         number, words = ears.open()
+        ears.send(number, {"owner": recordings.owner()})
     except LinkError as error:
         await line.send_json({"error": str(error)})
         await line.close()
@@ -440,24 +472,116 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
     async def pass_on() -> None:
         while True:
             message = await words.get()
+            if "voice" in message:  # it is learning the owner's voice
+                voices.append(message.pop("voice"))
+                message = {"learned": len(voices), "enough": len(voices) >= ENOUGH}
+                if message["enough"]:
+                    recordings.learn(voices)
+                    ears.send(number, {"learning": False, "owner": recordings.owner()})
+                    voices.clear()
+            elif "final" in message:
+                said = request.app[LAST_SAID]
+                said.update(text=message["final"], sound=sound.cut(message.pop("from", 0), message.pop("to", 0)))
             await line.send_json({name: value for name, value in message.items() if name != "id"})
             if "error" in message:
                 await line.close()
                 return
 
-    passing = asyncio.create_task(pass_on())
+    async def watch_calls() -> None:
+        """While you are in a call on the Mac, the page stops listening."""
+        known = ""
+        while True:
+            await asyncio.sleep(CALL_SECONDS)
+            try:
+                call = (await request.app[MAC].ask({"do": "call"}, 3))["text"]
+            except (LinkError, KeyError):
+                call = ""
+            if call != known:
+                known = call
+                await line.send_json({"call": call})
+
+    passing = [asyncio.create_task(pass_on()), asyncio.create_task(watch_calls())]
     try:
         async for message in line:
+            if message.type == web.WSMsgType.TEXT:
+                voices.clear()
+                ears.send(number, {"learning": message.data == "learn"})
             if message.type == web.WSMsgType.BINARY:
+                sound.add(message.data)
                 ears.send(number, {"audio": base64.b64encode(message.data).decode()})
     except LinkError:
         pass
     finally:
-        passing.cancel()
+        for task in passing:
+            task.cancel()
         if ears.connected:
             ears.send(number, {"end": True})
         ears.close(number)
     return line
+
+
+def keep_recording(app: web.Application, text: str, command_id: int) -> None:
+    """Keep the sound only of a sentence that was really sent to Cauta."""
+    said = app[LAST_SAID]
+    if said.get("sound") and text.endswith(said["text"]) and app[STORE].setting("keep_voice", "yes") == "yes":
+        app[RECORDINGS].save(said["sound"], said["text"], command_id)
+    said.clear()
+
+
+async def news(request: web.Request) -> web.StreamResponse:
+    """A line to every open page, for things nobody asked for just now, such as a reminder."""
+    app, mine = request.app, asyncio.Queue()
+    reply = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"})
+    await reply.prepare(request)
+    app[PAGES][mine] = request
+    try:
+        for reminder in app[REMINDERS].missed():
+            mine.put_nowait({**reminder, "missed": True})
+        while True:
+            try:
+                async with asyncio.timeout(20):
+                    item = await mine.get()
+                if item is None:
+                    break  # Cauta is closing
+                line = f"data: {json.dumps(item)}\n\n"
+            except TimeoutError:
+                line = ": still here\n\n"  # shows whether the page is still open
+            await reply.write(line.encode())
+    except ConnectionError:
+        pass  # the page was closed
+    finally:
+        del app[PAGES][mine]
+    return reply
+
+
+async def say_goodbye(app: web.Application) -> None:
+    for page in app[PAGES]:
+        page.put_nowait(None)
+
+
+async def announce(app: web.Application, reminder: dict) -> bool:
+    open_pages = [mine for mine, request in app[PAGES].items() if request.transport and not request.transport.is_closing()]
+    for page in open_pages:
+        page.put_nowait(reminder)
+    try:
+        await app[MAC].ask({"do": "notify", "text": reminder["text"]}, 5)
+        return True
+    except LinkError:
+        return bool(open_pages)
+
+
+async def list_reminders(request: web.Request) -> web.Response:
+    return web.json_response(request.app[REMINDERS].coming())
+
+
+async def remove_reminder(request: web.Request) -> web.Response:
+    request.app[REMINDERS].remove(int(request.match_info["number"]))
+    return web.json_response(request.app[REMINDERS].coming())
+
+
+async def forget_voice(request: web.Request) -> web.Response:
+    request.app[RECORDINGS].forget()
+    return web.json_response({})
 
 
 async def approve(request: web.Request) -> web.Response:
@@ -486,28 +610,99 @@ async def memory_file(request: web.Request) -> web.Response:
     return web.json_response({"name": name})
 
 
-async def new_conversation(request: web.Request) -> web.Response:
-    """The models forget; the saved messages stay."""
+async def list_conversations(request: web.Request) -> web.Response:
     store = request.app[STORE]
-    store.save_setting("conversation_after", str(store.last_id()))
+    return web.json_response(
+        {"open": store.conversation(), "list": store.conversations(request.query.get("words", ""))}
+    )
+
+
+async def new_conversation(request: web.Request) -> web.Response:
+    """The old one stays in the list, with its own thread."""
+    store = request.app[STORE]
+    must_be_free(request.app)
+    if store.recent(1):  # an empty one can simply be used
+        store.start_conversation()
+    return await open_models(request.app)
+
+
+async def open_conversation(request: web.Request) -> web.Response:
+    store, number = request.app[STORE], int(request.match_info["number"])
+    must_be_free(request.app)
+    if not store.is_conversation(number):
+        raise web.HTTPNotFound(text="That conversation is gone")
+    store.save_setting("conversation", str(number))
+    return await open_models(request.app)
+
+
+async def change_conversation(request: web.Request) -> web.Response:
+    """Rename it, or take it off the list. Its words stay in the daily files and in search."""
+    store, number, wish = request.app[STORE], int(request.match_info["number"]), await request.json()
+    if title := " ".join(str(wish.get("title") or "").split()):
+        store.change_conversation(number, title=title[:60])
+    if wish.get("hidden") is True:
+        store.change_conversation(number, hidden=1)
+        if store.conversation() == number:
+            must_be_free(request.app)
+            store.start_conversation()
+            return await open_models(request.app)
+    return web.json_response({"open": store.conversation()})
+
+
+def must_be_free(app: web.Application) -> None:
+    if app[TOOLS].tell is not None:
+        raise web.HTTPConflict(text="Cauta is still answering. Stop it first")
+
+
+async def open_models(app: web.Application) -> web.Response:
+    """Give both models the thread of the conversation that is open now."""
+    store = app[STORE]
+    app[CONTEXT].clear()
+    app[KEEPER].conversation_moved()
     try:
-        await request.app[GEMINI].new_conversation()
-        await request.app[CLAUDE].new_conversation()
+        await app[GEMINI].open(store.fact("gemini_session"))
+        await app[CLAUDE].open(store.fact("claude_session"))
     except BackendError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
-    return web.json_response({"conversation_after": store.last_id()})
+    return web.json_response({"open": store.conversation()})
+
+
+async def stop_answer(request: web.Request) -> web.Response:
+    """The owner interrupts: whoever is answering stops at once."""
+    app = request.app
+    for asked in app[TOOLS].asked.values():
+        if not asked.done():
+            asked.set_result(False)
+    await app[CLAUDE].interrupt()
+    await app[GEMINI].interrupt()
+    return web.json_response({})
+
+
+async def shorten(app: web.Application) -> None:
+    """In a quiet moment, look how full the conversation is and summarise a long one."""
+    app[CONTEXT].update(await app[CLAUDE].context())
+    if app[CONTEXT].get("used", 0) > LONG_CONVERSATION:
+        await app[CLAUDE].compact()
+        app[CONTEXT].update(await app[CLAUDE].context())
+    last = app[STORE].recent(1)
+    usage = last[0]["usage"] if last else None
+    if usage and usage["backend"] == "gemini" and usage["tokens_in"] > LONG_CONVERSATION:
+        keep_session(app[STORE], "gemini", "")  # it starts again with the memory, the note and the last turns
+        app[STORE].save_fact("gemini_knows_until", "0")
+        await app[GEMINI].open("")
 
 
 async def warm_up(app: web.Application) -> None:
     """Open Claude Code now, so the first question does not wait for it to start."""
     await app[TOOLS].start()
-    for link in (VOICE, EARS, MAC):
+    for link in (VOICE, EARS, MAC_EARS, MAC):
         await app[link].start()
     await app[GEMINI].connect_tools(app[TOOLS].command)
     try:
         await app[CLAUDE].start()
     except BackendError as error:
         logging.warning("%s. Fixed commands still work.", error)
+    app[REMINDERS].task = asyncio.create_task(app[REMINDERS].run())
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
 
 
@@ -515,16 +710,17 @@ async def close_all(app: web.Application) -> None:
     await app[CLAUDE].stop()
     await app[TOOLS].stop()
     app[KEEPER].stop()
-    for link in (VOICE, EARS, MAC):
+    app[REMINDERS].task.cancel()
+    for link in (VOICE, EARS, MAC_EARS, MAC):
         await app[link].stop()
     await app[CAMERA].close()
     app[STORE].close()
 
 
-def keep_session(store: Store, who: str, name: str, session: str) -> None:
-    store.save_setting(name, session)
+def keep_session(store: Store, who: str, session: str) -> None:
+    store.save_fact(f"{who}_session", session)
     if not session:
-        store.save_setting(f"{who}_memory", "")  # a fresh session knows nothing yet
+        store.save_fact(f"{who}_memory", "")  # a fresh session knows nothing yet
 
 
 def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Application:
@@ -535,23 +731,30 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     home = database.parent
     app[VOICE] = Link(home / "voice.sock", "The natural voice")
     app[EARS] = Link(home / "ears.sock", "Speech recognition")
+    app[MAC_EARS] = Link(home / "ears-mac.sock", "Speech recognition")
+    app[RECORDINGS] = Recordings(home / "recordings")
+    app[LAST_SAID] = {}
     app[MAC] = Link(home / "mac.sock", "Your Mac")
     app[MEMORY] = Memory(home / "memory", app[STORE])
-    app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper")
+    app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper", lambda: shorten(app))
+    app[CONTEXT] = {}
     app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock")
+    app[PAGES] = {}
+    app.on_shutdown.append(say_goodbye)
+    app[REMINDERS] = app[TOOLS].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
     app[GUARD] = Guard()
     app[PASSWORD] = database.parent / "password"
     app[GEMINI] = Gemini(
         gemini,
         folder=database.parent / "gemini",
-        session=app[STORE].setting("gemini_session"),
-        save_session=lambda session: keep_session(app[STORE], "gemini", "gemini_session", session),
+        session=app[STORE].fact("gemini_session"),
+        save_session=lambda session: keep_session(app[STORE], "gemini", session),
     )
     app[CLAUDE] = Claude(
         claude,
         folder=database.parent / "claude",
-        session=app[STORE].setting("session"),
-        save_session=lambda session: keep_session(app[STORE], "claude", "session", session),
+        session=app[STORE].fact("claude_session"),
+        save_session=lambda session: keep_session(app[STORE], "claude", session),
         tools=app[TOOLS].command,
     )
     app.on_startup.append(warm_up)
@@ -570,11 +773,19 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/camera/live", live_view)
     app.router.add_post("/voice", speak)
     app.router.add_get("/listen", listen)
+    app.router.add_delete("/voice-print", forget_voice)
     app.router.add_post(r"/approve/{number:\d+}/{answer:yes|no}", approve)
     app.router.add_get("/memory", memory_files)
     app.router.add_route("GET", "/memory/file", memory_file)
     app.router.add_route("PUT", "/memory/file", memory_file)
     app.router.add_route("DELETE", "/memory/file", memory_file)
-    app.router.add_post("/new-conversation", new_conversation)
+    app.router.add_get("/conversations", list_conversations)
+    app.router.add_post("/conversations", new_conversation)
+    app.router.add_post(r"/conversations/{number:\d+}", open_conversation)
+    app.router.add_put(r"/conversations/{number:\d+}", change_conversation)
+    app.router.add_post("/stop", stop_answer)
+    app.router.add_get("/news", news)
+    app.router.add_get("/reminders", list_reminders)
+    app.router.add_delete(r"/reminders/{number:\d+}", remove_reminder)
     app.router.add_static("/web", WEB)
     return app

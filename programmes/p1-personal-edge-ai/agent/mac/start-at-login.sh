@@ -2,13 +2,15 @@
 # Start a Cauta program by itself whenever you log in to this Mac.
 #   ./start-at-login.sh voice        turn it on    (the natural voice)
 #   ./start-at-login.sh helper       turn it on    (Mac control)
+#   ./start-at-login.sh ears         turn it on    (speech to text)
 #   ./start-at-login.sh voice off    turn it off
 set -euo pipefail
 cd "$(dirname "$0")"
 case "${1:-}" in
   voice) run="<string>/bin/bash</string><string>$PWD/voice.sh</string>" ;;
+  ears) run="<string>/bin/bash</string><string>$PWD/ears.sh</string>" ;;
   helper) run="<string>/usr/bin/python3</string><string>$PWD/helper.py</string>" ;;
-  *) echo "Use: ./start-at-login.sh voice|helper [off]"; exit 1 ;;
+  *) echo "Use: ./start-at-login.sh voice|ears|helper [off]"; exit 1 ;;
 esac
 name="com.cauta.$1"
 file="$HOME/Library/LaunchAgents/$name.plist"

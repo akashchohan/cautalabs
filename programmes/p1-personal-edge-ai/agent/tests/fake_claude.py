@@ -4,8 +4,8 @@
 import json
 import os
 import re
+import select
 import sys
-import time
 
 
 def say(**event):
@@ -33,18 +33,26 @@ count = 0
 for line in sys.stdin:
     message = json.loads(line)
     if message["type"] == "control_request":
+        if message["request"]["subtype"] == "get_context_usage":
+            parts = [{"tokens": 9, "kind": "used"}, {"tokens": 1, "kind": "free"}]
+            say(type="control_response", response={"response": {"categories": parts}})
         model = message["request"].get("model", model)
         effort = message["request"].get("settings", {}).get("effortLevel", effort)
         continue
     content = message["message"]["content"]
+    if isinstance(content, str):  # /compact
+        say(type="result", result="")
+        continue
     whole = content[-1]["text"]
     text = re.sub(r"\(It is [^)]*\) ", "", whole.rpartition("The user now says:\n")[2])
     count += 1
     kinds = "+".join(part["type"] for part in content)
     if text == "crash":
         sys.exit(1)
-    if text == "slow":
-        time.sleep(3)
+    if text == "slow" and select.select([sys.stdin], [], [], 3)[0]:  # something arrived: it is an interruption
+        assert json.loads(sys.stdin.readline())["request"]["subtype"] == "interrupt"
+        say(type="result", subtype="error_during_execution", is_error=True, result="")
+        continue
     answer = " ".join(os.environ) if text == "environment" else f"answer {count} to: {text}"
     if text == "what were you told":
         answer = whole

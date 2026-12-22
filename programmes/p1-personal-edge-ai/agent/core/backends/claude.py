@@ -60,6 +60,7 @@ class Claude:
         self.folder = folder  # an empty folder for it to run in
         self.process: asyncio.subprocess.Process | None = None
         self.one_at_a_time = asyncio.Lock()
+        self.interrupted = False
 
     async def start(self) -> None:
         if self.process and self.process.returncode is None:
@@ -81,11 +82,51 @@ class Claude:
         except OSError as error:
             raise BackendError(f"Claude Code did not start: {error.strerror}") from error
 
-    async def new_conversation(self) -> None:
+    async def open(self, session: str) -> None:
+        """Go on with another conversation, or a new one when session is empty."""
         async with self.one_at_a_time:
-            self._use_session("")
             await self.stop()
+            self.session = session
             await self.start()
+
+    async def interrupt(self) -> None:
+        """Stop the answer that is being written. What was said so far stays in the conversation."""
+        if self.process and self.process.returncode is None and self.one_at_a_time.locked():
+            self.interrupted = True
+            await self._control(subtype="interrupt")
+
+    async def context(self) -> dict:
+        """How full the conversation is: {"used": tokens, "room": tokens}."""
+        async with self.one_at_a_time:
+            facts = await self._answer_to("get_context_usage", 5)
+        parts = facts.get("categories", [])
+        used = sum(part["tokens"] for part in parts if part.get("kind") == "used")
+        return {"used": used, "room": used + sum(part["tokens"] for part in parts if part.get("kind") != "used")}
+
+    async def compact(self) -> None:
+        """Replace the older part of a long conversation with a summary. Claude Code writes it."""
+        async with self.one_at_a_time:
+            await self.start()
+            keep = "/compact Keep decisions, open plans, names, numbers, files and what the user prefers."
+            await self._say({"type": "user", "message": {"role": "user", "content": keep}})
+            async with asyncio.timeout(LONGEST_SECONDS):
+                async for line in self.process.stdout:
+                    if json.loads(line).get("type") == "result":
+                        return
+
+    async def _answer_to(self, question: str, seconds: float) -> dict:
+        if not self.process or self.process.returncode is not None:
+            return {}
+        await self._control(subtype=question)
+        try:
+            async with asyncio.timeout(seconds):
+                async for line in self.process.stdout:
+                    event = json.loads(line)
+                    if event.get("type") == "control_response" and "categories" in event["response"].get("response", {}):
+                        return event["response"]["response"]
+        except TimeoutError:
+            pass
+        return {}
 
     def _use_session(self, session: str) -> None:
         if session != self.session:
@@ -135,6 +176,7 @@ class Claude:
     async def _ask(self, text: str, tell: Tell, photo: bytes | None) -> Answer:
         start = time.perf_counter()
         first_words = None
+        self.interrupted = False
         said = ""  # everything it wrote, also what it said before using a tool
         model = "unknown"
         content = [{"type": "text", "text": text}]
@@ -171,11 +213,11 @@ class Claude:
             elif kind == "result":
                 if "No conversation found" in " ".join(event.get("errors", [])):
                     raise CannotResume
-                if event.get("is_error"):
+                if event.get("is_error") and not self.interrupted:
                     raise BackendError(f"Claude: {event.get('result') or event.get('subtype')}")
                 usage = event.get("usage", {})
                 return Answer(
-                    text=said.strip() or event.get("result", ""),
+                    text=said.strip() or event.get("result", "") or "Stopped.",
                     model=model,
                     first_words_ms=first_words,
                     total_ms=(time.perf_counter() - start) * 1000,

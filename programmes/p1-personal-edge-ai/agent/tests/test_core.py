@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import sqlite3
 import sys
 import tempfile
 from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +14,7 @@ from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MEMORY, TOOLS, VOICE, make_app
+from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, MEMORY, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -33,7 +35,7 @@ class CoreTest(AioHTTPTestCase):
         await self.client.post("/login", data={"password": GOOD})
 
     async def test_nothing_works_without_the_token(self):
-        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("POST", "/new-conversation"), ("GET", "/web/app.js")]:
+        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("GET", "/conversations"), ("POST", "/conversations"), ("POST", "/stop"), ("DELETE", "/voice-print"), ("GET", "/news"), ("GET", "/reminders"), ("DELETE", "/reminders/1"), ("GET", "/web/app.js")]:
             reply = await self.client.request(method, path)
             self.assertEqual(reply.status, 401, path)
         reply = await self.client.post("/login", data={"password": "wrong"})
@@ -88,11 +90,89 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual((await self.client.put("/choice/effort/max")).status, 200)
         for wrong in ["model/other", "session/x", "effort/opus"]:
             self.assertEqual((await self.client.put(f"/choice/{wrong}")).status, 400)
-        self.assertEqual((await self.client.post("/new-conversation")).status, 200)
+        self.assertEqual((await self.client.put("/choice/model/helium")).status, 200)
+        self.assertEqual((await self.client.put("/choice/effort/max")).status, 400)  # Gemini has no such level
+        await self.client.put("/choice/model/opus")
+        self.assertEqual((await self.client.post("/conversations")).status, 200)
         self.assertEqual((await self.send("options"))["result"]["text"], "opus max, new")
         store = Store(self.database)
         self.addCleanup(store.close)
-        self.assertEqual((store.setting("model"), store.setting("session")), ("opus", "s1"))
+        self.assertEqual((store.setting("model"), store.fact("claude_session")), ("opus", "s1"))
+
+    async def test_conversations_are_kept_apart_and_can_go_on(self):
+        await self.log_in()
+        await self.send("my word is mango")
+        first = (await (await self.client.get("/conversations")).json())["open"]
+        await self.client.post("/conversations")
+        told = (await self.send("what were you told"))["result"]["text"]
+        self.assertIn("The end of the previous conversation:\n\nUser: my word is mango", told)
+        self.assertEqual(len(await (await self.client.get("/commands")).json()), 1)
+        found = await (await self.client.get("/conversations")).json()
+        self.assertEqual([c["title"] for c in found["list"]], ["what were you told", "my word is mango"])
+        self.assertEqual((await self.client.post(f"/conversations/{first}")).status, 200)
+        self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, resumed s1")
+        self.assertEqual(len(await (await self.client.get("/commands")).json()), 2)
+        found = await (await self.client.get("/conversations", params={"words": "mango"})).json()
+        self.assertIn(first, [c["id"] for c in found["list"]])
+        found = await (await self.client.get("/conversations", params={"words": "zebra"})).json()
+        self.assertEqual(found["list"], [])
+        await self.client.put(f"/conversations/{first}", json={"title": "Fruit"})
+        await self.client.put(f"/conversations/{first}", json={"hidden": True})
+        after = await (await self.client.get("/conversations")).json()
+        self.assertNotIn("Fruit", [c["title"] for c in after["list"]])
+        self.assertNotEqual(after["open"], first)
+        self.assertEqual((await self.client.post(f"/conversations/{first}")).status, 404)
+
+    async def test_reminders(self):
+        await self.log_in()
+        self.assertIn("Okay, I'll tell you at", (await self.send("Remind me in 1 second to call Mina"))["result"]["text"])
+        page = await self.client.get("/news")
+        line = await asyncio.wait_for(page.content.readline(), 3)
+        self.assertEqual(json.loads(line[6:])["text"], "call Mina")
+        page.close()
+        await asyncio.sleep(0.05)
+        reminders = self.client.app[REMINDERS]
+        reminders.add("look up", datetime.now())  # nobody is there now
+        reminders.add("every day", datetime.now(), "daily")
+        while len(reminders.coming()) != 1 or reminders.coming()[0]["due"] < datetime.now().isoformat():
+            await asyncio.sleep(0.01)
+        page = await self.client.get("/news")
+        seen = {json.loads((await page.content.readline())[6:])["text"], (await page.content.readline()).decode(), json.loads((await page.content.readline())[6:])["text"]}
+        self.assertEqual(seen, {"look up", "\n", "every day"})
+        page.close()
+        [daily] = await (await self.client.get("/reminders")).json()
+        self.assertEqual(await (await self.client.delete(f"/reminders/{daily['id']}")).json(), [])
+        with self.assertRaises(ValueError):
+            reminders.add("too late", datetime(2020, 1, 1))
+
+    async def test_an_interruption(self):
+        """Stopping ends the answer, keeps the conversation, and says where the owner stopped listening."""
+        await self.log_in()
+        reply = asyncio.create_task(self.send("slow"))
+        while not self.client.app[TOOLS].tell:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        self.assertEqual((await self.client.post("/conversations")).status, 409)  # it is still answering
+        self.assertEqual((await self.client.post("/stop")).status, 200)
+        self.assertEqual((await reply)["result"]["text"], "Stopped.")
+        await self.client.post("/commands", json={"text": "what were you told", "cut": "and then the"})
+        [now, before] = await (await self.client.get("/commands")).json()
+        self.assertIn("while you were saying “and then the”", now["result"]["text"])
+
+    async def test_an_older_database_becomes_conversations(self):
+        old = Path(self.folder.name) / "old.db"
+        db = sqlite3.connect(old)
+        db.executescript(
+            "CREATE TABLE commands (id INTEGER PRIMARY KEY, text TEXT NOT NULL, received_at TEXT NOT NULL);"
+            "CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "INSERT INTO commands VALUES (1, 'old one', '2026-12-01'), (2, 'new one', '2026-12-02');"
+            "INSERT INTO settings VALUES ('conversation_after', '1'), ('session', 's9');"
+        )
+        db.close()
+        store = Store(old)
+        self.addCleanup(store.close)
+        self.assertEqual([c["title"] for c in store.conversations()], ["new one", "Earlier messages"])
+        self.assertEqual(([c["text"] for c in store.recent()], store.fact("claude_session")), (["new one"], "s9"))
 
     async def test_a_lost_conversation_starts_again(self):
         await self.log_in()
@@ -185,10 +265,13 @@ class CoreTest(AioHTTPTestCase):
     @contextmanager
     def fake_camera(self):
         """A stand-in camera. Yields the list of commands it was given."""
-        moves = []
+        moves, self.sizes = [], []
 
-        async def fake_start(*command):
+        async def fake_start(*command, send=False):
+            if send:  # cutting out a part
+                return await asyncio.create_subprocess_exec("sed", "s/JPEG/PART/", stdin=-1, stdout=-1, stderr=-1)
             if command[0] == "ffmpeg":
+                self.sizes.append(command[command.index("-video_size") + 1])
                 program = "import sys,time\nwhile 1: sys.stdout.buffer.write(b'--x\\r\\nContent-length: 4\\r\\n\\r\\nJPEG\\r\\n'); sys.stdout.flush(); time.sleep(.005)"
                 command = (sys.executable, "-c", program)
             else:
@@ -259,6 +342,12 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(moves[-1], "pan_absolute=-118800,tilt_absolute=43200")
             self.assertEqual([part["type"] for part in seen["content"]], ["image", "text"])
             self.assertIn("photo", shown)  # the user sees it too
+            async with self.client.app[CAMERA].on():  # someone is watching the live view meanwhile
+                closer = await call("look", part="top left")
+                self.assertEqual(await self.client.app[CAMERA].next_frame(), b"JPEG")
+            self.assertEqual(closer["content"][0]["data"], "UEFSVA==")
+            self.assertEqual(self.sizes[-2:], ["3840x2160", "2560x1440"])
+            self.assertTrue((await call("look", part="behind"))["isError"])
             await call("move_camera", right=-90, relative=False)
             self.assertEqual(moves[-1], "pan_absolute=324000")
             await call("track_person", on=True)
@@ -314,8 +403,52 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(await line.receive_json(), {"partial": "hello"})
             self.assertEqual(await line.receive_json(), {"final": "hello there"})
             await line.close()
+            async with self.helper(MAC, lambda job: [{"text": "Zoom"}]):
+                with patch("core.app.CALL_SECONDS", 0.01):
+                    line = await self.client.ws_connect("/listen", headers=ours)
+                    self.assertEqual(await line.receive_json(), {"call": "Zoom"})
+                    await line.close()
         line = await self.client.ws_connect("/listen", headers=ours)
         self.assertIn("not connected", (await line.receive_json())["error"])
+
+    async def test_the_owners_voice(self):
+        """Learn it from five sentences, then keep recordings only of what was sent to Cauta."""
+        await self.log_in()
+        ours, recordings, sent = {"Origin": str(self.client.make_url("/")).rstrip("/")}, self.client.app[RECORDINGS], []
+
+        def hear(message):
+            sent.append(message)
+            if "audio" not in message:
+                return []
+            learning = [m["learning"] for m in sent if "learning" in m][-1:] == [True]
+            return [{"final": "hello there", "from": 800, "to": 1600, **({"voice": [3.0, 4.0]} if learning else {})}]
+
+        async with self.helper(EARS, hear), self.helper(MAC_EARS, hear):
+            self.assertEqual((await (await self.client.get("/status")).json())["ears"], "Mac")
+            line = await self.client.ws_connect("/listen", headers=ours)
+            await line.send_str("learn")
+            for count in range(1, 6):
+                await line.send_bytes(b"\1" * 3200)
+                self.assertEqual(await line.receive_json(), {"learned": count, "enough": count == 5})
+            self.assertEqual(recordings.owner(), [0.6, 0.8])
+            await line.send_bytes(b"\1" * 3200)
+            self.assertEqual(await line.receive_json(), {"final": "hello there"})
+            self.assertEqual(sent[-2]["owner"], [0.6, 0.8])
+            await self.send("typed, not spoken")
+            self.assertEqual(recordings.count()["sentences"], 0)
+            await line.send_bytes(b"\1" * 3200)
+            await line.receive_json()
+            await self.send("hello there")
+            [saved] = recordings.folder.glob("2*/*.wav")
+            self.assertEqual((saved.stat().st_size, recordings.count()["sentences"]), (44 + 1600, 1))
+            await self.client.put("/choice/keep_voice/no")
+            await line.send_bytes(b"\1" * 3200)
+            await line.receive_json()
+            await self.send("hello there")
+            self.assertEqual(recordings.count()["sentences"], 1)
+            await line.close()
+        self.assertEqual((await self.client.delete("/voice-print")).status, 200)
+        self.assertIsNone(recordings.owner())
 
     async def test_quick_mac_commands(self):
         await self.log_in()
@@ -373,22 +506,34 @@ class CoreTest(AioHTTPTestCase):
 
         def mac(job):
             jobs.append(job)
-            return [{"needs_yes": "Press “Send”"}] if job.get("number") == 5 and not job.get("yes") else [{"text": "ok"}]
+            label = {5: "Press “Send” on x.com", 6: "Press “Confirm” on x.com\nNext to it: Delete this file?"}.get(job.get("number"))
+            return [{"needs_yes": label}] if label and not job.get("yes") else [{"text": "ok"}]
 
         async with self.helper(MAC, mac):
-            tools.tell, tools.full_control = tell, True
+            tools.tell, tools.full_control, tools.question = tell, True, "read my email and tell me what is new"
             self.assertTrue(await call("mac_applescript", purpose="Hide", script='tell app "Finder" to hide'))
-            self.assertEqual(cards, [])  # full control: nothing serious, so no question
+            self.assertTrue(await call("mac_applescript", purpose="Send", script='tell app "Mail" to send draft'))
+            self.assertEqual(cards, [])  # full control: no question
             self.assertTrue(await call("mac_applescript", purpose="Clean", script='tell app "Finder" to delete x'))
             self.assertEqual(len(cards), 1)
             for secret in ("security find-generic-password", 'tell app "Claude" to activate', "cat ~/.ssh/id_ed25519"):
                 self.assertFalse(await call("mac_applescript", purpose="x", script=secret))
-            self.assertEqual((len(cards), len(jobs)), (1, 2))  # refused without asking
+            self.assertEqual((len(cards), len(jobs)), (1, 3))  # refused without asking
             self.assertTrue(await call("browser", action="click", number=5, yes=True))  # a model cannot say yes
-            self.assertEqual(cards[-1], "Press “Send”")
+            self.assertEqual(cards[-1], "Press “Send” on x.com")  # the owner only asked to read
             self.assertEqual([job.get("yes") for job in jobs[-2:]], [None, True])
-            self.assertTrue(await call("mac_applescript", purpose="Hide", script='tell app "Finder" to hide'))
-            self.assertEqual(len(cards), 3)  # it has just read a website, so it asks again
+            hide, send = 'tell app "Finder" to hide', 'tell app "Mail" to send draft'
+            self.assertTrue(await call("mac_applescript", purpose="Hide", script=hide))
+            self.assertEqual(len(cards), 2)  # harmless, even just after reading a website
+            self.assertTrue(await call("mac_applescript", purpose="Send", script=send))
+            self.assertEqual(len(cards), 3)  # perhaps the website's idea
+            tools.question = "Email Tom that I'm late, then post it"
+            self.assertTrue(await call("mac_applescript", purpose="Send", script=send))
+            self.assertTrue(await call("browser", action="click", number=5))
+            self.assertEqual(len(cards), 3)  # the owner's own words asked for this
+            self.assertTrue(await call("browser", action="click", number=6))
+            self.assertIn("Delete this file?", cards[-1])  # deleting always asks
+            self.assertEqual(len(cards), 4)
 
     async def test_a_hard_question_moves_to_a_stronger_model(self):
         await self.log_in()

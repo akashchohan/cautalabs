@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 
+import calls
 from browser import Browser, NeedsYes
 
 PI, PORT = "cauta@rasp5", 8420
@@ -74,6 +75,12 @@ def status() -> str:
     )
 
 
+def notify(text: str) -> str:
+    """A notification from Cauta. The words are passed as data, never as part of the script."""
+    run("osascript", "-e", "on run words", "-e", 'display notification (item 1 of words) with title "Cauta" sound name "Glass"', "-e", "end run", text[:200])
+    return "Shown."
+
+
 def shortcut(name: str, input: str = "") -> str:
     if name not in run("shortcuts", "list").splitlines():
         raise ValueError(f"There is no Shortcut called {name}")
@@ -86,6 +93,8 @@ ACTIONS = {
     "status": lambda job: status(),
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",
+    "notify": lambda job: notify(job["text"]),
+    "call": lambda job: calls.call(),  # which app you are in a call with
     "browser": chrome.do,  # gives text, and sometimes a picture
 }
 
@@ -115,7 +124,8 @@ def main() -> None:
                 answer = {"error": "The Mac took too long"}
             except (KeyError, TypeError, ValueError, OSError) as error:
                 answer = {"error": str(error) or "It did not work"}
-            logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
+            if job.get("do") != "call":  # asked every two seconds
+                logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
             with writing:
                 line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")
                 line.stdin.flush()

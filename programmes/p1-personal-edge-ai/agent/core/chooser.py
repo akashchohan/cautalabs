@@ -12,6 +12,8 @@ CLAUDE = ("haiku", "sonnet", "opus")
 GEMINI = ("helium", "hydrogen")
 MODELS = ("auto", *CLAUDE, *GEMINI)
 EFFORTS = ("auto", "low", "medium", "high", "xhigh", "max")
+# What each program really offers (Claude Code 2.1.352 and `agy models`, 2026-12-22). Gemini has no "max".
+OFFERED = {**{m: EFFORTS for m in CLAUDE}, **{m: EFFORTS[:-1] for m in GEMINI}}
 USUAL_EFFORT = {"haiku": "low", "sonnet": "medium", "opus": "high", "helium": "medium", "hydrogen": "medium"}
 
 
@@ -28,15 +30,17 @@ class Choice:
 
 
 def choose(text: str, model: str = "auto", effort: str = "auto") -> Choice:
-    """model and effort are the owner's settings."""
+    """model and effort are the owner's settings. In automatic mode the quick start stays quick, and the
+    chosen effort counts for the stronger model that takes over."""
     if model != "auto":
         picked, reason = model, "you chose it"
     elif re.search(r"\bgemini\b", text.lower()):
         picked, reason = "helium", "you asked for Gemini"
     else:
         picked, reason = "haiku", "quick start"
-    return Choice(picked, usual(picked, effort), reason, may_hand_over=model == "auto" and picked == "haiku")
+    quick = model == "auto" and picked == "haiku"
+    return Choice(picked, usual(picked, "auto" if quick else effort), reason, may_hand_over=quick)
 
 
 def usual(model: str, effort: str) -> str:
-    return USUAL_EFFORT[model] if effort == "auto" else effort
+    return effort if effort != "auto" and effort in OFFERED[model] else USUAL_EFFORT[model]

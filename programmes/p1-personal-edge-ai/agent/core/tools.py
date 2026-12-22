@@ -16,9 +16,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from core.backends import Tell
-from core.camera import Camera, CameraError
+from core.camera import PARTS, Camera, CameraError
 from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
+from core.reminders import Reminders
 from core.shell import run_in_room
 
 RANGE = " It reaches 150 degrees to each side and 90 up and down. One picture is about 57 degrees wide."
@@ -32,8 +33,9 @@ ANGLES = {
 TOOLS = {
     "look": (
         "See through the user's camera now. Can turn it first. Returns a photo. Use only when the user wants "
-        "you to see something. Call it again to look around." + RANGE,
-        ANGLES,
+        "you to see something. Call it again to look around. To read small print or see something far away, set "
+        "part to where it is in the photo you just got: you get that quarter much sharper." + RANGE,
+        {**ANGLES, "part": ("string", "look closer at one quarter: " + ", ".join(PARTS))},
         [],
     ),
     "move_camera": ("Turn or zoom the user's camera to any angle, without a photo." + RANGE, ANGLES, []),
@@ -42,6 +44,14 @@ TOOLS = {
         {"on": ("boolean", "")},
         ["on"],
     ),
+    "set_reminder": (
+        "Remind the user of something at a time, once or repeatedly. Work out the exact time from the current time.",
+        {"text": ("string", "what to say to the user then, short"), "when": ("string", "local time, like 2026-12-31T18:30"),
+         "repeat": ("string", "daily, weekdays or weekly; leave out for once")},
+        ["text", "when"],
+    ),
+    "list_reminders": ("The reminders and timers that are still to come, with their numbers.", {}, []),
+    "remove_reminder": ("Cancel a reminder or timer.", {"number": ("integer", "from list_reminders")}, ["number"]),
     "remember": (
         "Save a lasting fact about the user, when they ask you to remember something. Only what the user said.",
         {"fact": ("string", "one short sentence"), "section": ("string", " or ".join(SECTIONS))},
@@ -129,15 +139,30 @@ TOOLS = {
     ),
 }
 # These always need a yes, even with full control.
-SERIOUS = re.compile(
-    r"\b(delete|remove|erase|trash|empty|rm|rmdir|unlink|shred|dd|mkfs|format|send|reply|forward|post|publish|tweet|buy|pay|"
-    r"purchase|order|checkout|sudo|administrator|password|passwd|keychain|security|credential\w*|token|ssh|scp|"
-    r"curl|wget|nc|osascript|launchctl|defaults|chmod|chown|kill|killall|shut ?down|restart|log ?out|git push|"
-    r"system settings|system preferences|overwrite|eval|base64)\b",
+# With full control only these always need a yes: what cannot be undone, and money.
+DELETES = re.compile(
+    r"\b(delet\w*|remov\w*|eras\w*|trash|empty|rm|rmdir|unlink|shred|dd|mkfs|format|truncate|overwrite|discard|wipe|"
+    r"clear (?:all|history)|deactivate|close account|reset --hard|cancel (?:my |the )?(?:account|subscription|order|booking))\b",
+    re.IGNORECASE,
+)
+PAYS = re.compile(r"\b(buy|pay|payment|purchase|(?:place|complete|confirm)(?: \w+)? order|checkout|check out|donate|transfer (?:money|funds|\W?\d+)|subscribe)\b", re.IGNORECASE)
+# These reach other people or places. They go ahead when the owner's own words asked for it. Otherwise
+# the idea may have come from a website, so they need a yes.
+REACHES_OUT = re.compile(
+    r"\b(send|reply|forward|post|publish|tweet|share|comment|invite|follow|submit|confirm|accept|agree|allow|"
+    r"authori[sz]e|sign up|create account|register|apply|book|reserve|unsubscribe|log ?out|sign out|save changes|"
+    r"curl|wget|nc|ssh|scp|osascript|do shell script|keystroke|key code|password\w*|token|credential\w*)\b|https?://|without a name|press enter",
+    re.IGNORECASE,
+)
+# The owner asks for it with a verb: "email Tom", "then post it". "Read my email" does not count.
+ASKED = re.compile(
+    r"(?:^|[.,!?;:]\s*|\b(?:and|then|please|to|you|also|just|now|cauta|okay|ok|yes|let's)\s+)(?:go ahead|do it|send|reply|respond|"
+    r"forward|post|publish|tweet|share|comment|message|text|e?mail|tell (?!me\b|us\b)|invite|follow|submit|confirm|accept|agree|"
+    r"allow|sign (?:up|in|out)|log ?(?:in|out)|create|register|apply|book|reserve|unsubscribe|fill|save|press|click|download|upload)\b",
     re.IGNORECASE,
 )
 OFF_LIMITS = re.compile(r"claude|antigravity|keychain|security find-|\.ssh|cookies|login data", re.IGNORECASE)
-WARY_SECONDS = 600  # after reading a website, free-form scripts need a yes for this long
+WARY_SECONDS = 600  # a website that was just read may still be steering the model for this long
 SEARCH_PAGES = {
     ("www.google.com", "/search"),
     ("www.google.com", "/maps/search/"),
@@ -155,6 +180,7 @@ class Refused(Exception):
 class Tools:
     def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path):
         self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
+        self.reminders: Reminders | None = None
         self.tell: Tell | None = None  # set only while a question is being answered
         self.question = ""  # what the user said
         self.full_control = False  # the owner's setting: act without asking, except for serious things
@@ -252,11 +278,15 @@ class Tools:
         return time.monotonic() - self.web_read_at < WARY_SECONDS
 
     async def _may_run(self, text: str, script: str, closed_room: bool = False) -> None:
-        """Scripts can do anything, so a yes is needed unless full control is on and nothing looks serious."""
         if OFF_LIMITS.search(script):
             raise Refused("Cauta does not touch other assistants, saved passwords or keys")
-        if not self.full_control or (self.wary and not closed_room) or SERIOUS.search(script):
+        if not self.full_control or self._needs_yes(script, self.wary and not closed_room):
             await self._ask_owner(text, script)
+
+    def _needs_yes(self, action: str, saw_a_website: bool) -> bool:
+        if DELETES.search(action) or PAYS.search(action):
+            return True
+        return bool(saw_a_website and REACHES_OUT.search(action) and not ASKED.search(self.question))
 
     # ---- Camera ----
 
@@ -271,10 +301,12 @@ class Tools:
         now = self.camera.position
         return f"It points {now['right']} degrees right and {now['up']} up of the middle, zoom {now['zoom']}%."
 
-    async def _look(self, **angles) -> list[dict]:
+    async def _look(self, part: str = "", **angles) -> list[dict]:
+        if part and part not in PARTS:
+            raise Refused("part must be one of: " + ", ".join(PARTS))
         words = await self._move_camera(**angles)
-        await self._working("Looking through the camera")
-        photo = base64.b64encode(await self.camera.photo()).decode()
+        await self._working(f"Looking closer: {part}" if part else "Looking through the camera")
+        photo = base64.b64encode(await (self.camera.closer(part) if part else self.camera.photo())).decode()
         await self.tell({"type": "photo", "data": photo})  # the user always sees what a model sees
         return [{"type": "image", "data": photo, "mimeType": "image/jpeg"}, _text(words)]
 
@@ -284,6 +316,20 @@ class Tools:
         return "The camera now follows the person." if on is True else "Tracking is off."
 
     # ---- Memory ----
+
+    # ---- Reminders ----
+
+    async def _set_reminder(self, text: str, when: str, repeat: str = "") -> str:
+        due = datetime.fromisoformat(when)
+        self.reminders.add(text, due.astimezone().replace(tzinfo=None) if due.tzinfo else due, repeat)
+        await self._working(f"Reminder for {due:%A %H:%M}: {text}"[:120])
+        return f"Set for {due:%A %d %B, %H:%M}{', ' + repeat if repeat else ''}."
+
+    async def _list_reminders(self) -> str:
+        return "\n".join(f"{r['id']}: {r['due']} {r['repeat']} {r['text']}" for r in self.reminders.coming()) or "There are none."
+
+    async def _remove_reminder(self, number: int) -> str:
+        return "Cancelled." if self.reminders.remove(int(number)) else "There is no such reminder."
 
     async def _remember(self, fact: str, section: str = "Other") -> str:
         await self._working("Remembering that")
@@ -336,8 +382,8 @@ class Tools:
         # An address can carry private words to a stranger's website, so unusual ones need a yes.
         plain = page.path in ("", "/") and not page.query and not page.fragment
         known = plain or (page.netloc, page.path) in SEARCH_PAGES or address in self.question
-        short = self.full_control and not page.query and not page.fragment and len(address) < 160
-        if not (known or short):
+        short = not page.query and not page.fragment and len(address) < 160
+        if not (known or self.full_control and (short or not self.wary)):
             await self._ask_owner("Open this page on your Mac?", address)
 
     async def _mac_play(self, words: str) -> str:
@@ -356,7 +402,8 @@ class Tools:
         await self._working(f"Browser: {doing.get(action, 'Reading the page')}"[:120])
         answer = await self.mac.ask(job, 60)
         if question := answer.get("needs_yes"):
-            await self._ask_owner("Do this in the browser?", question)
+            if not self.full_control or self._needs_yes(question, True):
+                await self._ask_owner("Do this in the browser?", question)
             answer = await self.mac.ask({**job, "yes": True}, 60)
         self.saw_web()
         if picture := answer.get("picture"):

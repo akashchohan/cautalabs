@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass
 
+from core.reminders import quick
+
 # Fixed commands. They run without any model. Anything else is a question for a model.
 #   what you type: (which machine does it, the name of the action there)
 KNOWN = {
@@ -68,6 +70,8 @@ def route(text: str) -> Route:
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
     if turn := TURN.fullmatch(tidy):
         return Route("camera", f"{turn[1]} {turn[2]}", "The words give a direction and an angle")
+    if quick(tidy):
+        return Route("reminder", re.sub(r"^\W*(hey |ok |okay )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip(), flags=re.IGNORECASE), "A timer or a reminder")
     if tidy in SOUND:
         return Route("mac", f"media {SOUND[tidy]}", "A quick sound command for the Mac")
     if volume := VOLUME.fullmatch(tidy):

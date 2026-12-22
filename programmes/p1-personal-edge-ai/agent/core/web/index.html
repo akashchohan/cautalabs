@@ -24,6 +24,10 @@
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 18V7M7 11.5L12 6.5l5 5"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M5 6.5A2.5 2.5 0 0 1 7.500 4h9A2.500 2.500 0 0 1 19 6.500v7a2.500 2.500 0 0 1-2.500 2.500H11l-4 4v-4a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.500-7 5 14 2.500-7h4"/></symbol>
+    <symbol id="i-chats" viewBox="0 0 24 24"><path d="M4 6.500h16M4 12h16M4 17.500h10"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M5 19l1-4L16.500 4.500l3 3L9 18z"/></symbol>
+    <symbol id="i-large" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   </svg>
@@ -32,6 +36,7 @@
   <nav class="rail glass" aria-label="Main menu">
     <img src="/web/icon.svg" alt="Cauta" width="44" height="44">
     <button id="new"><svg><use href="#i-new"/></svg><span>New</span></button>
+    <button id="open-chats"><svg><use href="#i-chats"/></svg><span>Chats</span></button>
     <button id="open-memory"><svg><use href="#i-memory"/></svg><span>Memory</span></button>
     <button id="open-camera"><svg><use href="#i-camera"/></svg><span>Camera</span></button>
     <button id="open-live" aria-pressed="false"><svg><use href="#i-pulse"/></svg><span>Live</span></button>
@@ -50,6 +55,7 @@
     <div id="model" class="choices" role="radiogroup" aria-label="Model"></div>
     <h2>How hard it thinks</h2>
     <div id="effort" class="segments" role="radiogroup" aria-label="Effort"></div>
+    <p id="effort-note"></p>
     <h2>Control of your Mac and Pi</h2>
     <div id="control" class="segments" role="radiogroup" aria-label="Control"></div>
     <p id="control-note"></p>
@@ -62,7 +68,15 @@
     <label for="microphone">Microphone</label><select id="microphone"></select>
     <label for="speaker">Speaker</label><select id="speaker"></select>
     <p id="sound-note"></p>
+    <button id="sound-fix" class="wide" hidden></button>
     <button id="try-sound" class="wide">Test the speaker</button>
+    <h2>Listening</h2>
+    <label class="switch"><span>Answer only after “Cauta”</span><input type="checkbox" id="by-name" role="switch"></label>
+    <p>Say “Cauta” once, then talk freely for a minute. It ignores calls and other talk in between.</p>
+    <label class="switch"><span>Keep recordings of my voice</span><input type="checkbox" id="keep-voice" role="switch"></label>
+    <p id="keep-note"></p>
+    <button id="learn-voice" class="wide">Teach it my voice</button>
+    <p id="learn-note"></p>
   </div>
 
   <main>
@@ -73,6 +87,7 @@
       <div class="ideas">
         <button>What do you see?</button>
         <button>Play some calm piano music</button>
+        <button>Remind me in 20 minutes to stretch</button>
         <button>Search the web for today's top science news</button>
         <button>What are we working on?</button>
       </div>
@@ -82,6 +97,7 @@
 
   <aside id="live" class="glass" aria-label="Live">
     <section><h2>Right now</h2><ol id="steps"><li class="quiet">Nothing is running.</li></ol></section>
+    <section id="coming" hidden><h2>Coming up</h2><ul id="reminders"></ul></section>
     <section><h2>Your machines</h2>
       <dl id="machines">
         <div><dt>Raspberry Pi</dt><dd id="pi-state" class="tag">checking</dd><p id="pi-detail"></p></div>
@@ -91,6 +107,7 @@
         <div><dt>Claude</dt><dd id="claude-state" class="tag">checking</dd></div>
         <div><dt>Gemini</dt><dd id="gemini-state" class="tag">checking</dd></div>
       </dl></section>
+    <section><h2>This conversation</h2><div class="meter"><i id="full"></i></div><p id="full-note"></p></section>
     <section><h2>Used today</h2><div id="usage"></div></section>
   </aside>
 
@@ -108,6 +125,7 @@
     <div class="view">
       <img id="view" alt="Live view from Cauta's camera">
       <p id="view-note" role="status"></p>
+      <button id="view-large" class="icon" aria-label="Full screen" title="Full screen"><svg><use href="#i-large"/></svg></button>
       <button class="icon close" aria-label="Close the camera"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="steer">
@@ -127,6 +145,19 @@
     </div>
   </dialog>
 
+  <dialog id="learn" class="glass" aria-label="Teach Cauta your voice">
+    <div class="top"><h2>Teach Cauta your voice</h2><button class="icon close" aria-label="Stop learning"><svg><use href="#i-close"/></svg></button></div>
+    <p>Read each sentence aloud, the way you normally talk. Afterwards Cauta ignores other people, the TV and its own voice.</p>
+    <p id="learn-line" role="status"></p>
+    <ol id="learn-dots" aria-hidden="true"><li></li><li></li><li></li><li></li><li></li></ol>
+  </dialog>
+
+  <dialog id="chats" class="glass" aria-label="Conversations">
+    <div class="top"><h2>Chats</h2><button class="icon close" aria-label="Close the list"><svg><use href="#i-close"/></svg></button></div>
+    <input id="chat-words" type="search" placeholder="Search everything you said" aria-label="Search conversations">
+    <div id="chat-list"></div>
+  </dialog>
+
   <dialog id="memory" class="glass" aria-label="Memory and files">
     <div class="top"><h2>Memory</h2><button class="icon close" aria-label="Close memory"><svg><use href="#i-close"/></svg></button></div>
     <div class="shelf">
@@ -134,9 +165,11 @@
       <section>
         <p id="file-note">Every model reads “About me”. You can change it here at any time.</p>
         <label for="file-text" class="unseen">File</label>
-        <textarea id="file-text" spellcheck="false"></textarea>
+        <div id="file-view" class="prose"></div>
+        <textarea id="file-text" spellcheck="false" hidden></textarea>
         <div class="actions">
-          <button id="file-save" class="main">Save</button>
+          <button id="file-edit" class="main">Edit</button>
+          <button id="file-save" class="main" hidden>Save</button>
           <a id="file-download" download>Download</a>
           <button id="file-remove">Remove</button>
         </div>
