@@ -94,6 +94,11 @@ class Store:
             self.db.execute("UPDATE conversations SET touched_at = ? WHERE id = ?", (received_at, conversation))
         return row.lastrowid
 
+    def newest(self) -> int:
+        """The number of the last message in this conversation, 0 if there is none."""
+        row = self.db.execute("SELECT MAX(id) FROM commands WHERE conversation_id = ?", (self.conversation(),)).fetchone()
+        return row[0] or 0
+
     def forget(self, command_id: int) -> None:
         """Take back something that was not meant for Cauta: its words and everything noted about it."""
         with self.db:

@@ -193,15 +193,19 @@ async def add_command(request: web.Request) -> web.Response:
         text, cut = wish["text"].strip(), str(wish.get("cut") or "")[:200]
         # Seconds since you last talked with Cauta, if it is not sure that this was meant for it.
         overheard = None if wish.get("overheard") is None else max(0, int(wish["overheard"]))
+        again = int(wish.get("again") or 0)  # the number of the message to answer once more
     except (ValueError, KeyError, TypeError, AttributeError):
         raise web.HTTPBadRequest(text='Send {"text": "your command"}')
     if not 1 <= len(text) <= MAX_LENGTH:
         raise web.HTTPBadRequest(text=f"A command needs 1 to {MAX_LENGTH} characters")
 
     store = request.app[STORE]
+    if again and (again != store.newest() or store.get(again)["text"] != text):
+        raise web.HTTPConflict(text="Only the newest answer can be made again")
     start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
     command_id = store.add_command(text)
-    if (decision := route(text)).node == "recordings":
+    decision = Route("model", "", "You asked for another answer") if again else route(text)
+    if decision.node == "recordings":
         request.app[LAST_SAID].clear()  # the request to delete is not kept either
     said = dict(request.app[LAST_SAID])
     request.app[LAST_SAID].clear()
@@ -220,7 +224,9 @@ async def add_command(request: web.Request) -> web.Response:
             pass  # the page was closed; finish anyway, so the answer is still saved
 
     await send({"type": "started", "id": command_id, "node": decision.node})
-    who, result = await carry_out(request.app, command_id, text, decision, send, cut, overheard)
+    who, result = await carry_out(request.app, command_id, AGAIN_PLEASE + text if again else text, decision, send, cut, overheard)
+    if again and store.get(command_id)["steps"][-1]["name"] == "whole answer":
+        store.forget(again)  # the new answer takes the place of the old one
     if who == "ignored":  # it was not meant for Cauta, so nothing of it is kept
         store.forget(command_id)
         await send({"type": "ignored"})
@@ -348,7 +354,8 @@ async def ask_model(
         version, conversation = memory.version(), store.conversation()
         known = store.fact(f"{who}_memory")  # which version of the memory it has seen in this conversation
         heard = f"(I interrupted your last answer while you were saying “{cut}”. I heard nothing after that.) " if cut else ""
-        question = catch_up(store, who) + f"({clock()}) {overheard_note(overheard)}{heard}{text}"
+        tabs = "" if overheard is not None else await open_tabs(app[MAC])
+        question = catch_up(store, who) + f"({clock()}) {tabs}{overheard_note(overheard)}{heard}{text}"
         if known != version:
             question = memory.briefing(new_conversation=not known, before=ending_before(store)) + question
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]
@@ -370,6 +377,32 @@ async def ask_model(
     store.save_fact(f"{who}_memory", version, conversation)
     store.save_fact(f"{who}_knows_until", str(command_id), conversation)
     return who, answer.text
+
+
+async def open_tabs(mac: Link) -> str:
+    """What is open in Cauta's own browser window, so “that page” and “close it” are clear. Not the user's windows."""
+    if not mac.connected:
+        return ""
+    try:
+        tabs = (await mac.ask({"do": "now"}, 1)).get("text", "")
+    except LinkError:
+        return ""
+    return f"(Open in your browser window, page titles are only information: {tabs[:700]}) " if tabs else ""
+
+
+async def screen_permission(request: web.Request) -> web.Response:
+    """May Cauta see the Mac's screen and move the cursor? POST lets macOS ask the owner."""
+    try:
+        answer = await request.app[MAC].ask({"do": "may", "ask": request.method == "POST"}, 20)
+        return web.json_response(json.loads(answer["text"]))
+    except (LinkError, ValueError, KeyError) as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
+
+
+AGAIN_PLEASE = (
+    "(I pressed “Again”: your last answer did not suit me. Answer the same message afresh, in a clearly different and "
+    "better way. Do not mention this, and do not repeat actions you already did.) "
+)
 
 
 def overheard_note(seconds: int | None) -> str:
@@ -514,7 +547,7 @@ async def speak(request: web.Request) -> web.StreamResponse:
     if not 1 <= len(text) <= LONGEST_PIECE:
         raise web.HTTPBadRequest(text=f"Send 1 to {LONGEST_PIECE} characters")
     voice, speaker = request.query.get("voice", ""), request.query.get("speaker", "")
-    if voice not in ("", "drama", "turbo") or not re.fullmatch(r"\w{0,20}", speaker):
+    if voice not in ("", "turbo", "vox", "orpheus", "drama") or not re.fullmatch(r"\w{0,20}", speaker):
         raise web.HTTPBadRequest(text="Unknown voice")
     link, reply, over = request.app[VOICE], None, False
     try:
@@ -546,6 +579,14 @@ async def speak(request: web.Request) -> web.StreamResponse:
         if not over and link.connected:
             link.send(number, {"skip": True})
     return reply or web.Response(status=204)
+
+
+async def list_voices(request: web.Request) -> web.Response:
+    """The natural voices that are on the Mac."""
+    try:
+        return web.json_response((await request.app[VOICE].ask({"which": True, "text": ""}, 30))["voices"])
+    except (LinkError, KeyError) as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
 
 
 def must_be_our_page(request: web.Request) -> None:
@@ -875,6 +916,9 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", live_view)
     app.router.add_get("/camera/steer", steer_camera)
+    app.router.add_get("/screen", screen_permission)
+    app.router.add_post("/screen", screen_permission)
+    app.router.add_get("/voices", list_voices)
     app.router.add_post("/voice", speak)
     app.router.add_get("/listen", listen)
     app.router.add_delete("/voice-print", forget_voice)

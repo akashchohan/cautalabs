@@ -84,8 +84,30 @@ STILL = r"""(() => {
 })()"""
 
 
+# Everything on the whole page that can be pressed and fits these words best: “the news about smartphones”.
+FIND = r"""(words => {
+  const plain = text => (text || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter(w => w && !['the', 'a', 'an', 'of', 'to', 'in', 'on', 'for', 'and', 'that', 'this', 'news', 'link', 'button', 'story', 'article', 'one'].includes(w));
+  const same = (a, b) => a === b || (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a)));
+  const wish = plain(words), found = [];
+  for (const e of document.querySelectorAll('a[href],button,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox]')) {
+    const text = (e.getAttribute('aria-label') || '') + ' ' + (e.innerText || '') + ' ' + (e.title || '');
+    const has = plain(text), r = e.getBoundingClientRect();
+    if (!has.length || r.width < 4 || r.height < 4 || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const hits = wish.filter(w => has.some(h => same(w, h))).length;
+    if (hits) found.push({ e, score: hits / wish.length + 0.15 * Math.min(1, hits / has.length), text: text.replace(/\s+/g, ' ').trim().slice(0, 110) });
+  }
+  found.sort((a, b) => b.score - a.score);
+  window.cautaFound = window.cautaFound || [];
+  return found.slice(0, 6).map(({ e, score, text }) => ({ number: window.cautaFound.push(e) - 1, score, text, link: e.href || '' }));
+})"""
+
+
 class NeedsYes(Exception):
-    """The owner must agree first. The message says what would happen."""
+    """The owner must agree first. The message says what would happen. always: whoever thought of it."""
+
+    def __init__(self, question: str, always: bool = False):
+        super().__init__(question)
+        self.always = always
 
 
 class Browser:
@@ -94,13 +116,15 @@ class Browser:
         self.process = None
         self.session = self.tab = ""
         self.world = None
+        self.order: list[str] = []
+        self.front = None  # brings a program to the front, by its number
 
     # ---- What Cauta can do ----
 
     def do(self, job: dict) -> dict:
         with self.lock:
             action = job.get("action")
-            if action not in ("open", "search", "read", "scroll", "click", "type", "back", "play", "picture"):
+            if action not in ("open", "search", "read", "scroll", "click", "type", "back", "play", "picture", "tabs", "switch", "close"):
                 raise ValueError("Unknown browser action")
             self._start()
             return getattr(self, f"_{action}")(job)
@@ -112,10 +136,14 @@ class Browser:
         page = urlsplit(address)
         if page.scheme not in ("http", "https") or not page.hostname:
             raise ValueError("That is not a web address")
+        self._allowed(address)
+        self._make_room(job)
         self._go(address)
+        self._show()
         return self._read(job)
 
     def _search(self, job: dict) -> dict:
+        self._make_room(job)
         self._go("https://www.google.com/search?q=" + quote_plus(job["words"]))
         return self._read(job)
 
@@ -135,10 +163,32 @@ class Browser:
         start = 9000 * max(0, int(job.get("part") or 1) - 1)
         items = "\n".join(f"[{i}] {item['kind']}: {item['label']}" for i, item in enumerate(page["shown"]))
         more = " There is more text: read the next part." if len(page["text"]) > start + 9000 else ""
-        return {"text": f"PAGE {page['title']} | {page['address']} | seen to {page['at']}%.{more}\n"
+        return {"text": f"PAGE {page['title']} | {page['address']} | seen to {page['at']}%.{more}\n{self._tab_list()}\n"
                         f"TEXT:\n{page['text'][start:start + 9000]}\n\nON SCREEN NOW:\n{items}"}  # fmt: skip
 
+    def _tabs(self, job: dict) -> dict:
+        return {"text": self._tab_list()}
+
+    def _switch(self, job: dict) -> dict:
+        self._attach(self._which(job))
+        self._show()
+        return self._read(job)
+
+    def _close(self, job: dict) -> dict:
+        """Close one tab, by its number or by words from its title."""
+        tab = self._which(job)
+        left = [other for other in self._pages() if other != tab]
+        if not left:
+            left = [self._call("Target.createTarget", session="", url="about:blank")["targetId"]]
+        self._call("Target.closeTarget", session="", targetId=tab)
+        if tab == self.tab:
+            self._attach(left[0])
+        time.sleep(0.15)
+        return {"text": f"Closed it.\n{self._tab_list()}"}
+
     def _click(self, job: dict) -> dict:
+        if job.get("number") is None and job.get("words"):
+            job = {**job, "number": self._by_words(str(job["words"]))}
         thing = self._find(job)
         self._allowed(thing["link"] or "https://ok")
         label = thing["words"]
@@ -176,6 +226,7 @@ class Browser:
 
     def _play(self, job: dict) -> dict:
         """The first YouTube result for these words."""
+        self._make_room(job)
         self._go("https://www.youtube.com/results?search_query=" + quote_plus(job["words"]))
         first = "(document.querySelector('ytd-video-renderer a#video-title') || {}).href || ''"
         for _ in range(40):
@@ -212,7 +263,69 @@ class Browser:
                 return False
             return self._run(f"(v => v ? (v.volume = {percent / 100}, v.muted = false, true) : false)(document.querySelector('video'))")
 
+    def now(self) -> str:
+        """Its tabs in one line, for a model that has to know what “that page” means. Never starts Chrome."""
+        if not self.lock.acquire(timeout=0.3):
+            return ""
+        try:
+            return self._tab_list() if self.process and self.process.poll() is None else ""
+        except ValueError:
+            return ""
+        finally:
+            self.lock.release()
+
     # ---- Inside ----
+
+    def _titles(self) -> list[dict]:
+        """Always in the order they were opened, so a tab keeps its place while others come and go."""
+        tabs = {tab["targetId"]: tab for tab in self._call("Target.getTargets", session="")["targetInfos"] if tab["type"] == "page"}
+        self.order = [name for name in self.order if name in tabs] + [name for name in tabs if name not in self.order]
+        return [tabs[name] for name in self.order]
+
+    def _tab_list(self) -> str:
+        tabs = self._titles()
+        names = [f"{i}{' (in front)' if tab['targetId'] == self.tab else ''}: {tab['title'][:70]} | {tab['url'][:90]}" for i, tab in enumerate(tabs, 1)]
+        return "TABS " + "; ".join(names)
+
+    def _which(self, job: dict) -> str:
+        tabs = self._titles()
+        if job.get("number") is not None:
+            number = int(job["number"])
+            if not 1 <= number <= len(tabs):
+                raise ValueError(f"There is no tab {number}. {self._tab_list()}")
+            return tabs[number - 1]["targetId"]
+        wish = re.findall(r"\w+", str(job.get("words") or "").lower())
+        if not wish:
+            return self.tab
+        scores = [sum(word in f"{tab['title']} {tab['url']}".lower() for word in wish) for tab in tabs]
+        if not max(scores, default=0):
+            raise ValueError(f"No tab fits those words. {self._tab_list()}")
+        return tabs[scores.index(max(scores))]["targetId"]
+
+    def _by_words(self, words: str) -> int:
+        """The thing on the page that fits these words, if one clearly does."""
+        found = self._run(f"{FIND}({json.dumps(words)})") or []
+        if not found or found[0]["score"] < 0.5:
+            nearest = "; ".join(f["text"] for f in found[:4])
+            raise ValueError(f"Nothing on this page fits those words.{' Nearest: ' + nearest if nearest else ''}")
+        rival = next((f for f in found[1:] if f["link"] != found[0]["link"] or not f["link"]), None)
+        if rival and found[0]["score"] - rival["score"] < 0.02 and rival["text"] != found[0]["text"]:
+            choices = "\n".join(f"[{f['number']}] {f['text']}" for f in found)
+            raise ValueError(f"Several things fit. Click the right one by its number:\n{choices}")
+        return found[0]["number"]
+
+    def _make_room(self, job: dict) -> None:
+        """A new tab when asked for, or when this one is playing something. Otherwise this one is used again."""
+        playing = self._run("[...document.querySelectorAll('video,audio')].some(v => !v.paused && !v.muted && v.currentTime > 0)")
+        if job.get("new_tab") or playing:
+            self._attach(self._call("Target.createTarget", session="", url="about:blank")["targetId"])
+
+    def _show(self) -> None:
+        """Bring the window in front of the other apps, so you see what it does."""
+        self._call("Page.bringToFront")
+        if self.front:
+            self.front(self.process.pid)
+
 
     @staticmethod
     def _near(thing: dict) -> str:

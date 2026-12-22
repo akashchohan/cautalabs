@@ -1,7 +1,9 @@
 """Cauta's voices, made on the Mac's graphics chip. English only, nothing sent out.
 
-  drama   Fish Audio Drama 3: the liveliest one, with three speakers. About 25 GB of memory.
-  turbo   Chatterbox Turbo: small and flatter. About 3 GB.
+  turbo    Chatterbox Turbo: quick and natural. The usual one. About 3 GB of memory.
+  vox      VoxCPM2: studio sound at 48 kHz, two speakers.
+  orpheus  Orpheus 3B: made for human speech with laughs and sighs, four speakers.
+  drama    Fish Audio Drama 3: many moods, three speakers. About 25 GB.
 
 It waits for sentences from the Pi and sends the speech back piece by piece, so it plays while the rest
 is still being made. Start it with ./voice.sh.
@@ -56,16 +58,71 @@ def tidy(text: str, sounds: dict[str, str]) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def sentences(text: str, least: int = 60) -> list[str]:
+    """For voices that make a whole sentence at a time: the first one alone, so it is heard soon, then longer pieces."""
+    pieces: list[str] = []
+    for part in re.split(r"(?<=[.!?…])\s+", text):
+        if len(pieces) > 1 and len(pieces[-1]) < least or pieces and len(pieces[-1]) < 12:
+            pieces[-1] += " " + part
+        elif part:
+            pieces.append(part)
+    return pieces
+
+
 class Turbo:
     MODEL = "mlx-community/chatterbox-turbo-fp16"
+    KNOWS = {"sigh", "chuckle", "laugh", "gasp", "clear throat", "sniff", "cough", "groan", "shush"}
 
     def __init__(self):
         self.model = load_model(self.MODEL)
 
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
-        for part in self.model.generate(tidy(text, {name: name for name in SOUNDS}), max_tokens=800):
-            yield self.model.sample_rate, np.array(part.audio)
+        text = re.sub(r"\[pause\]", "...", text, flags=re.IGNORECASE)
+        for sentence in sentences(tidy(text, {name: name for name in self.KNOWS})):
+            for part in self.model.generate(sentence, max_tokens=800):
+                yield self.model.sample_rate, np.array(part.audio)
         mx.clear_cache()
+
+
+class Vox:
+    MODEL = "mlx-community/VoxCPM2-8bit"
+    WHO = {
+        "1": "A young woman, warm and relaxed, chatting with a close friend, natural pauses, slight smile",
+        "2": "A man in his thirties, warm low voice, relaxed and friendly, chatting with a close friend, natural pauses",
+    }
+    CLIP = "Oh, hey! Yeah, I was just thinking about that, actually. Hmm... it's one of those things, you know? Anyway, tell me."
+
+    def __init__(self):
+        self.model = load_model(self.MODEL)
+
+    def clip(self, speaker: str) -> Path:
+        """Its own short recording of each speaker, made once, so the voice stays the same person."""
+        file = SPEAKERS / f"vox-{speaker}.wav"
+        if not file.exists():
+            SPEAKERS.mkdir(parents=True, exist_ok=True)
+            save(file, self.model.sample_rate, as_bytes(np.array(next(self.model.generate(self.CLIP, instruct=self.WHO[speaker])).audio)))
+        return file
+
+    def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
+        clip = str(self.clip(speaker if speaker in self.WHO else "1"))
+        for sentence in sentences(tidy(text, {})):  # it makes its own breaths and pauses
+            yield self.model.sample_rate, np.array(next(self.model.generate(sentence, prompt_audio=clip, prompt_text=self.CLIP, inference_timesteps=6)).audio)
+
+
+class Orpheus:
+    MODEL = "mlx-community/orpheus-3b-0.1-ft-8bit"
+    WHO = {"1": "tara", "2": "leah", "3": "leo", "4": "dan"}
+    KNOWS = {"sigh": "sigh", "chuckle": "chuckle", "laugh": "laugh", "gasp": "gasp", "sniff": "sniffle", "cough": "cough", "groan": "groan"}
+
+    def __init__(self):
+        self.model = load_model(self.MODEL)
+
+    def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
+        text = re.sub(r"\[([a-z ]+)\]", r"<\1>", tidy(text, self.KNOWS))
+        for sentence in sentences(text, 120):
+            for part in self.model.generate(sentence, voice=self.WHO.get(speaker, "tara"), stream=True, streaming_interval=0.4):
+                if part.audio is not None and part.audio.size:
+                    yield self.model.sample_rate, np.array(part.audio)
 
 
 class Drama:
@@ -88,38 +145,56 @@ class Drama:
                 yield self.model.sample_rate, np.array(part.audio)
 
 
+KINDS = {"turbo": Turbo, "vox": Vox, "orpheus": Orpheus, "drama": Drama}
+LEVEL = {"turbo": 3.1, "vox": 2.25, "vox-2": 2.8, "orpheus": 1.5, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
+
+
 class Voices:
-    """Loads a voice when it is needed, and keeps only that one: the big one takes 24 GB of memory."""
+    """Loads a voice when it is needed. The small ones stay together; the big one takes 24 GB, so it stays alone."""
 
     def __init__(self):
         self.loaded = {}
 
     def get(self, name: str):
-        kind = {"drama": Drama, "turbo": Turbo}[name]
+        kind = KINDS[name]
         if name not in self.loaded:
             start = time.perf_counter()
-            self.loaded.clear()
+            if name == "drama" or "drama" in self.loaded:
+                self.loaded.clear()
             gc.collect()
             mx.clear_cache()
             self.loaded[name] = kind()
             for _ in range(2):  # the first ones are slow, so do them now
                 list(self.loaded[name].pieces("I am ready when you are.", "1"))
             logging.info("%s is ready after %.0f s", name, time.perf_counter() - start)
+        self.newest = name
         return self.loaded[name]
 
-
     def stay_awake(self) -> None:
-        for voice in self.loaded.values():
+        if voice := self.loaded.get(getattr(self, "newest", "")):
             next(voice.pieces("Mm.", "1"), None)
 
 
-def has_drama() -> bool:
-    hub = Path.home() / ".cache/huggingface/hub/models--mlx-community--fish-audio-drama-3-4bit"
-    return len(list(hub.glob("snapshots/*/*.safetensors"))) == 7
+def is_here(name: str) -> bool:
+    """Was this voice downloaded, all of it? Nothing is ever downloaded by itself."""
+    hub = Path.home() / f".cache/huggingface/hub/models--{KINDS[name].MODEL.replace('/', '--')}"
+    return any(hub.glob("snapshots/*/*.safetensors")) and not any(hub.glob("blobs/*.incomplete"))
 
 
-def as_bytes(sound: np.ndarray) -> bytes:
-    return (np.clip(sound.reshape(-1), -1, 1) * 32767).astype("<i2").tobytes()
+def as_bytes(sound: np.ndarray, level: float = 1.0) -> bytes:
+    """Louder without harsh edges: what would be too loud is bent, not cut."""
+    wave = sound.reshape(-1).astype(np.float32) * level
+    high = np.abs(wave) > 0.7
+    wave[high] = np.sign(wave[high]) * (0.7 + 0.28 * np.tanh((np.abs(wave[high]) - 0.7) / 0.28))
+    return (np.clip(wave, -1, 1) * 32767).astype("<i2").tobytes()
+
+
+def save(file, rate: int, data: bytes) -> None:
+    with wave.open(str(file), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(data)
 
 
 def serve(voices: Voices, usual: str) -> None:
@@ -156,16 +231,22 @@ def serve(voices: Voices, usual: str) -> None:
                 send(job["id"], end=True)
                 continue
             number, name = job["id"], job.get("voice") or usual
+            if job.get("which"):  # the voices that can be chosen
+                send(number, voices=[kind for kind in KINDS if is_here(kind)], end=True)
+                continue
+            if name not in KINDS or not is_here(name):
+                send(number, error="That voice is not on this Mac")
+                continue
             if number in skipped:
                 continue
             start, first, seconds = time.perf_counter(), 0.0, 0.0
             try:
-                for rate, sound in voices.get(name if name != "drama" or has_drama() else "turbo").pieces(job["text"], job.get("speaker") or "1"):
+                for rate, sound in voices.get(name).pieces(job["text"], job.get("speaker") or "1"):
                     if number in skipped:
                         break  # you interrupted
                     first = first or time.perf_counter() - start
                     seconds += sound.size / rate
-                    send(number, audio=base64.b64encode(as_bytes(sound)).decode(), rate=rate)
+                    send(number, audio=base64.b64encode(as_bytes(sound, level(name, job.get("speaker")))).decode(), rate=rate)
                 send(number, end=True)
             except BrokenPipeError:
                 break
@@ -179,17 +260,17 @@ def serve(voices: Voices, usual: str) -> None:
         time.sleep(3)
 
 
-def try_it(voice, file: str, words: str, speaker: str = "1") -> None:
+def level(voice: str, speaker: str | None) -> float:
+    return LEVEL.get(f"{voice}-{speaker}", LEVEL[voice])
+
+
+def try_it(voice, file: str, words: str, speaker: str = "1", level: float = 1.0) -> None:
     start, first, sounds, rate = time.perf_counter(), 0.0, [], 1
     for rate, sound in voice.pieces(words, speaker):
         first = first or time.perf_counter() - start
-        sounds.append(as_bytes(sound))
+        sounds.append(as_bytes(sound, level))
     took, data = time.perf_counter() - start, b"".join(sounds)
-    with wave.open(file, "wb") as out:
-        out.setnchannels(1)
-        out.setsampwidth(2)
-        out.setframerate(rate)
-        out.writeframes(data)
+    save(file, rate, data)
     length = len(data) / 2 / rate
     print(f"{file}: first sound {first:.2f} s, {length:.1f} s of speech in {took:.1f} s ({length / took:.2f} times real time)", flush=True)
 
@@ -197,10 +278,11 @@ def try_it(voice, file: str, words: str, speaker: str = "1") -> None:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    everyone, best = Voices(), "drama" if has_drama() else "turbo"
+    everyone, best = Voices(), "turbo"  # the author liked it better than drama, and it is quicker (2026-12-22)
     if sys.argv[1:2] == ["--try"]:
         for name, words in zip(sys.argv[3::2], sys.argv[4::2]):
-            try_it(everyone.get(sys.argv[2]), name, words)
+            kind, _, who = sys.argv[2].partition("-")
+            try_it(everyone.get(kind), name, words, who or "1", level(kind, who))
     else:
         everyone.get(best)
         logging.info("The voice is ready")

@@ -21,7 +21,7 @@ SPEAKING = (
     "voice can start quickly. "
 )
 TOOLS_HELP = (
-    "Your cauta tools: see through and turn the user's camera, use their Mac and a real browser on it, run "
+    "Your cauta tools: see through and turn the user's camera, use their Mac, its whole screen and a real browser on it, run "
     "commands on the Pi, and keep their memory. Do the work with them instead of explaining how; take as many "
     "steps as needed, then say briefly what you did. "
     "You know the user from their memory files. When they mention something you do not know, search the "

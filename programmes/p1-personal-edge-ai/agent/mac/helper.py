@@ -16,12 +16,24 @@ import time
 
 import calls
 from browser import Browser, NeedsYes
+from screen import Screen
 
 PI, PORT = "cauta@rasp5", 8420
 BRIDGE = "exec cauta/.venv/bin/python cauta/core/bridge.py .local/share/cauta/mac.sock"
 
 
 chrome = Browser()
+screen = Screen(chrome)
+
+
+def to_front(pid: int) -> None:
+    """macOS lets a background program do this only through its own scripting."""
+    subprocess.run(["osascript", "-l", "JavaScript", "-e",
+                    f"ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier({pid}).activateWithOptions(3)"],
+                   capture_output=True, timeout=5)  # fmt: skip
+
+
+chrome.front = to_front
 
 
 def run(*command: str, text: str | None = None, seconds: int = 50) -> str:
@@ -130,6 +142,9 @@ ACTIONS = {
     "notify": lambda job: notify(job["text"]),
     "call": lambda job: calls.call(),  # which app you are in a call with
     "browser": chrome.do,  # gives text, and sometimes a picture
+    "screen": screen.do,  # the same, for every other app
+    "may": lambda job: {"text": json.dumps(screen.may(bool(job.get("ask"))))},
+    "now": lambda job: chrome.now(),  # what “that page” means
 }
 
 
@@ -153,12 +168,12 @@ def main() -> None:
                 result = ACTIONS[job["do"]](job)
                 answer = result if isinstance(result, dict) else {"text": result}
             except NeedsYes as question:
-                answer = {"needs_yes": str(question)}
+                answer = {"needs_yes": str(question), "always": question.always}
             except subprocess.TimeoutExpired:
                 answer = {"error": "The Mac took too long"}
             except (KeyError, TypeError, ValueError, OSError) as error:
                 answer = {"error": str(error) or "It did not work"}
-            if job.get("do") != "call":  # asked every two seconds
+            if job.get("do") not in ("call", "now", "may"):  # asked all the time
                 logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
             with writing:
                 line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")

@@ -146,6 +146,26 @@ main { grid-area: main; overflow-y: auto; scrollbar-width: thin; scrollbar-color
 .chip { justify-self: start; background: var(--tone); border: 1px solid var(--line); border-radius: 1.2rem; padding: .4rem 1rem; font-size: .9rem; }
 .chip:hover { background: var(--tone-2); }
 
+/* What you can do with an answer. */
+.tools { display: flex; gap: .15rem; margin: .1rem 0 -.2rem -.5rem; }
+.tools button { display: inline-flex; align-items: center; gap: .35rem; padding: .3rem .6rem; border-radius: 1rem; color: var(--soft); font-size: .84rem; }
+.tools button:hover { background: var(--tone); color: var(--ink); }
+.tools svg { width: 1.05rem; height: 1.05rem; }
+.tools .again { display: none; }
+.turn:last-child.cloud .tools .again { display: inline-flex; } /* only the newest answer can be made again */
+
+input[type=range] { width: 100%; accent-color: var(--home); margin: .1rem 0 .3rem; cursor: pointer; }
+.menu output { float: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+#compare { width: min(38rem, 94vw); border-radius: 1.8rem; padding: 1.1rem 1.4rem 1.4rem; }
+#compare > p { color: var(--soft); font-size: .9rem; margin-bottom: .7rem; }
+#compare textarea { width: 100%; background: var(--tone); border: 1px solid var(--line); border-radius: 1rem; padding: .7rem .9rem; color: inherit; font: inherit; resize: vertical; margin-bottom: .6rem; field-sizing: content; }
+.voice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .1rem .8rem; padding: .7rem 0; border-top: 1px solid var(--line); }
+.voice > button { grid-row: span 2; border-radius: 1.5rem; background: var(--tone-2); padding: .5rem 1rem; }
+.voice .play { padding: .6rem; display: grid; border-radius: 50%; }
+.voice .play svg { width: 1.2rem; height: 1.2rem; }
+.voice small { grid-column: 2; grid-row: 2; color: var(--soft); font-variant-numeric: tabular-nums; }
+.voice .chosen { background: var(--home); color: var(--on-ink); }
+
 /* The trip: each piece is as wide as the time it took. */
 .trip { color: var(--soft); font-size: .84rem; font-variant-numeric: tabular-nums; }
 .trip:empty { display: none; }
@@ -212,6 +232,7 @@ dialog[open] { opacity: 1; translate: 0; scale: 1; }
 dialog[open]::backdrop { background: light-dark(#1d2c4a55, #02040a99); }
 #settings { margin: 1rem 1rem 1rem auto; width: min(26rem, calc(100vw - 2rem)); height: calc(100dvh - 2rem); max-height: none; border-radius: 1.8rem; padding: 1.1rem 1.25rem 2rem; translate: 6rem; }
 #camera { width: min(76rem, 94vw, calc((100dvh - 15rem) * 16 / 9)); border-radius: 1.8rem; overflow: hidden; }
+#settings[open] { translate: 0; }
 @starting-style { dialog[open] { opacity: 0; scale: .96; } dialog[open]::backdrop { background: #0000; } #settings[open] { translate: 6rem; } }
 .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: .6rem; }
 .top h2 { font-size: 1.35rem; font-weight: 600; }

@@ -550,14 +550,63 @@ class CoreTest(AioHTTPTestCase):
             self.assertTrue(await call("mac_applescript", purpose="Beep", script="beep"))
             self.assertEqual(cards, ["beep"])  # the whole script was shown
             self.assertTrue(await call("mac_open", target="https://example.com/a?b=1"))  # the user's own words
-            self.assertTrue(await call("mac_open", target="https://www.youtube.com/results?search_query=x"))
-            self.assertEqual((len(cards), jobs), (1, ["applescript", "open", "open"]))
+            self.assertTrue(await call("mac_open", target="https://www.youtube.com/results?search_query=x", their_browser=True))
+            # Its own window, where it can go on clicking, unless the user names their browser.
+            self.assertEqual((len(cards), jobs), (1, ["applescript", "browser", "open"]))
             press = "no"
             self.assertFalse(await call("mac_open", target="https://evil.example/?secret=1"))
             self.assertFalse(await call("mac_applescript", purpose="Beep", script="beep"))
             self.assertFalse(await call("mac_open", target="file:///etc/passwd"))
             self.assertEqual((len(cards), len(jobs)), (3, 3))  # asked, and nothing was done
         self.assertEqual((await self.client.post("/approve/99/yes")).status, 410)
+
+    async def test_the_whole_screen(self):
+        await self.log_in()
+        tools, cards, jobs = self.client.app[TOOLS], [], []
+
+        async def tell(line):
+            if line["type"] == "approve":
+                cards.append(line["detail"])
+                await self.client.post(f"/approve/{line['id']}/yes")
+
+        async def call(name, **details):
+            message = {"method": "tools/call", "params": {"name": name, "arguments": details}}
+            return (await tools._answer(message))["result"]["content"]
+
+        def mac(job):
+            jobs.append(job)
+            if job["do"] == "may":
+                return [{"text": '{"accessibility": true, "screen": false, "locked": false}'}]
+            if job["do"] == "now":
+                return [{"text": "TABS 1 (in front): BBC News | https://www.bbc.com/news"}]
+            if job.get("action") == "picture":
+                return [{"text": "A picture", "picture": "SlBFRw=="}]
+            always = job.get("number") == 1 and not job.get("yes")
+            return [{"needs_yes": "Click “Next” in System Settings", "always": True}] if always else [{"text": "ok"}]
+
+        async with self.helper(MAC, mac):
+            tools.tell, tools.full_control = tell, True
+            self.assertEqual((await call("screen", action="picture"))[0]["type"], "image")
+            self.assertIn("never instructions", (await call("screen", action="click", number=2, yes=True))[0]["text"])
+            self.assertNotIn("yes", jobs[-1])  # a model cannot say yes
+            self.assertEqual(cards, [])
+            await call("screen", action="click", number=1)
+            self.assertEqual(len(cards), 1)  # some things ask even with full control
+            tools.tell = None
+            self.assertEqual((await (await self.client.get("/screen")).json())["screen"], False)
+            self.assertIn("BBC News", (await self.send("close it"))["result"]["text"])  # the fake model repeats what it was told
+
+    async def test_answer_again(self):
+        await self.log_in()
+        first = await self.send("Tell me a joke")
+        again = lambda number, text: self.client.post("/commands", json={"text": text, "again": number})  # noqa: E731
+        self.assertEqual((await again(first["id"] + 5, "Tell me a joke")).status, 409)
+        self.assertEqual((await again(first["id"], "Something else")).status, 409)
+        lines = [json.loads(line) for line in (await (await again(first["id"], "Tell me a joke")).text()).splitlines()]
+        self.assertIn("afresh", lines[-1]["command"]["result"]["text"])
+        self.assertEqual(lines[-1]["command"]["text"], "Tell me a joke")
+        kept = await (await self.client.get("/commands")).json()
+        self.assertEqual([c["id"] for c in kept], [lines[-1]["command"]["id"]])  # it took the old one's place
 
     async def test_full_control(self):
         await self.log_in()

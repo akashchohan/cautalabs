@@ -15,10 +15,12 @@ Last updated: 2026-12-22
 | Camera steering by hand: joystick, arrow keys, click in the picture, hold to zoom | Working on the real camera through the page. 30 pictures a second while it turns |
 | Claude and Gemini turn the camera and see through it | Tested on the Pi with a test picture |
 | Camera follows a person ("track me") | Rule installed; switches on (0.8 s) and off (0.5 s) on the real camera. Following a person not seen yet |
-| Natural voice | Working from the Pi to the Mac and back: Fish Audio Drama 3, three speakers, streamed. It breathes, sighs and chuckles since the speaker clips were replaced on 2026-12-22. Checked by measurement only; the author has not judged it yet. Chatterbox Turbo is still in the voice menu ("Simple"). See "Voice" below |
+| Natural voice | Working from the Pi to the Mac and back. Chatterbox Turbo ("Simple") is the usual one since 2026-12-22, because the author found Drama 3 robotic. VoxCPM2, Orpheus and Drama 3 can be chosen; sound menu, "Compare the voices" plays the same words with each. Loudness (40 to 250%) and pace (0.7 to 1.5, same pitch) are sliders there. See "Voice" below |
+| Under every answer: Speak, Copy, Again (newest only), tokens and tokens a second | Working |
 | Pi desktop: icons for Cauta and Switch user, top bar check at login | Installed. The check has not been through a real login yet |
 | Memory: facts, current work, files, daily conversations, search | Working. Tested with real models: Claude learned a fact, Gemini knew it in a new conversation |
 | Mac control: apps, sound, status, Shortcuts, AppleScript, and a real browser (open, search, read, scroll, click, type, play music) | Working, tested with real models. See "Control" below |
+| The whole Mac screen: see, click, drag, scroll, type, keys, in any app | Working through "Cauta Hands", tested with real windows and a real model. See "Screen" below |
 | Commands on the Pi | Working, in a closed room (`core/shell.py`): it sees only the owner's files |
 | Voice and Mac helper start at Mac login | Working (`com.cauta.voice`, `com.cauta.helper`) |
 | Talking to Cauta | Runs on the Mac first (`com.cauta.ears`), the Jetson is the reserve. Rehearsed with made-up voices: it learns the owner's voice, ignores others, stops when interrupted, needs "Cauta" again after a minute, pauses during a call. Not yet tried with the author's own voice, microphone and speakers |
@@ -102,7 +104,18 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 - `CLAUDE.md` still has the older rule "send, delete, buy and post always need a yes". The author should choose one.
 - Never: typing into password, code or card boxes; claude.ai, the Claude app or Antigravity; Keychain and SSH keys.
 - Volume: some screens do not let the Mac change their volume. Then Cauta changes Spotify, Music or its own browser instead, and says so.
-- The browser is a separate Chrome window. The author signs in there once to the sites Cauta should use.
+- The browser is a separate Chrome window. The author signs in there once to the sites Cauta should use. Web addresses open there, not in Safari, unless the author asks for their own browser. Its open tabs go with every question, so "click that story" and "close the BBC tab" mean the right one.
+
+## Screen
+
+`/Applications/Cauta Hands.app` (source `mac/hands/hands.swift`) reads the screen through macOS Accessibility and moves the real cursor; `mac/screen.py` holds the rules. The author gave it both permissions (Accessibility, Screen & System Audio Recording) on 2026-12-22.
+
+- **Do not rebuild it without need** (`mac/hands/build.sh`): macOS then forgets the permissions and the author must switch them on again. The build skips an unchanged source.
+- It must be built for macOS 15 (`-target`). Without that, macOS marked it as unsupported and hid it in System Settings.
+- It looks only when a task needs it, and stops when the author moves the mouse.
+- Never: password boxes and password apps, macOS permission windows, Claude, Antigravity, and Cauta's own page, so it cannot press its own Yes. Terminal and System Settings always need a Yes; so do buttons that delete, pay or send.
+- Known limit: any program running as the author could start Cauta Hands and use its permissions.
+- A model can press a wrong button. It sees the result after each step; in the Calculator test it noticed and corrected itself.
 
 ## Moving to another Claude account
 
@@ -123,6 +136,15 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Voice
 
+| Voice | Size, licence | First sound | Speed | Notes |
+| --- | --- | --- | --- | --- |
+| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 1.1 s | 3.2 times real time | Performs sighs and chuckles |
+| VoxCPM2, woman and man | 3.2 GB | 1.7 s | 2.1 to 2.3 | Makes its own pauses; it does not perform [sigh] or [chuckle] |
+| Orpheus: Tara, Leah, Leo, Dan | 3.5 GB, Apache 2.0 | not measured yet | not measured yet | Download running on 2026-12-22; it appears in the list once complete. Set its level in `LEVEL` after measuring |
+| Drama 3, three speakers | 24 GB, free for personal use | 0.3 to 0.75 s once loaded | 1.4 | Many moods; needs 16 s to load |
+
+Measured directly on the Mac. The levels in `LEVEL` (`mac/voice.py`) bring every voice to about -16 LUFS; before, speech was about 8 dB too quiet. Try one: `voice.py --try vox-2 out.wav "text"` in `mac/`. Mistral's Voxtral 3.1 (21 December 2026) has a speaking model, but it is offered only through Mistral's servers, for $13 per million characters, so it is not in. An older Voxtral TTS can be downloaded, for non-commercial use only.
+
 Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB on disk, checksums verified) on the Mac, through `mlx-audio`. It has no voice of its own: the three speakers follow short clips in `~/Library/Application Support/Cauta/voices`, which the model made itself, so no real person is copied. Not in git; without them the voice changes from sentence to sentence. Free for personal use, and commercially under $500k revenue.
 
 The voice copies the *manner* of its clip, not only its sound. The first clips were flat readings, so it sounded robotic; the lively ones replaced them on 2026-12-22 and the old ones are in `voices/before/` (copy them back and restart the voice to undo).
@@ -131,7 +153,7 @@ The models write sounds and moods such as [breath], [sigh], [chuckle] or [curiou
 
 macOS puts an unused model to sleep, which once made the first sentence take 8.8 s. `stay_awake` prevents that for an hour after use, and opening the microphone wakes it.
 
-Way back: "Simple, uses less memory" in the voice menu is Chatterbox Turbo (MIT, about 3 GB). Only one voice is loaded at a time, so changing between the two takes a moment (Drama 3 needs 16 s). To make Turbo the usual one, change `best` at the end of `mac/voice.py`.
+The usual voice is `best` at the end of `mac/voice.py`. The small voices stay loaded together; Drama 3 is loaded alone.
 
 Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) writes the words while you speak. On the Mac, Qwen3-ASR 1.7B (Apache 2.0) reads the sentence again during the pause, with a short list of names from the memory; its text counts unless it differs too much, because in silence it recites the names. The Jetson has only the first one. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
 
@@ -182,7 +204,7 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) wri
 
 1. The author teaches Cauta their voice (sound menu, five sentences), then tune the waits and limits in `ears.py`.
 2. Check "follow me" with a person in the picture.
-3. The author listens to the three speakers and picks one.
+3. The author compares the voices (sound menu) and picks one. Then delete the ones not wanted, after asking: Drama 3 alone is 24 GB.
 4. Try it during a real call. A Google Meet call in Chrome cannot be told apart from Cauta in Chrome.
 5. Encrypted nightly backup of the database, memory and voice clips (D-022), then the copy to Google Drive.
 6. Measure, write `docs/L0.md`, tag `L0`. A full teaching recap for the author at the end.

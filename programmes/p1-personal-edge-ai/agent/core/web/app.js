@@ -174,7 +174,53 @@ function finishTurn(turn, command, trip) {
   const when = new Date(command.received_at).toLocaleTimeString([], { timeStyle: "short" });
   const more = pieces.map(piece => piece[2]);
   if (command.usage) more.push(command.usage.model);
-  times.replaceChildren(make("summary", "", `${who} · ${time(total)} · ${when}`), bar, more.join(" · "));
+  const facts = [who, time(total)];
+  if (command.usage?.tokens_out) {
+    const { tokens_in: read, tokens_out: written } = command.usage, whole = took["whole answer"];
+    facts.push(`${written.toLocaleString()} tokens`);
+    if (whole) facts.push(`${Math.round(written / whole * 1000)} tokens/s`);
+    more.push(`${read.toLocaleString()} tokens read, ${written.toLocaleString()} written`);
+  }
+  times.replaceChildren(make("summary", "", [...facts, when].join(" · ")), bar, more.join(" · "));
+  turn.dataset.id = command.id;
+  turn.querySelector(".tools")?.remove();
+  if (command.result) times.before(answerTools(turn, command));
+}
+
+// Under every answer: hear it, copy it, or get another one.
+function tool(icon, words, act, className = "") {
+  const button = make("button", className);
+  button.innerHTML = `<svg><use href="#${icon}"/></svg><span></span>`;
+  button.lastChild.textContent = words;
+  button.addEventListener("click", act);
+  return button;
+}
+function answerTools(turn, command) {
+  const row = make("div", "tools"), { words } = split(command.result.text);
+  const speak = tool("i-sound", "Speak", async () => {
+    const stopping = speak.dataset.on;
+    hush();
+    if (stopping) return;
+    show(true);
+    sayAlso(words);
+    const mine = talk;
+    await mine;
+    talking = isSpeaking() || !!listening;
+    show(false);
+  });
+  const show = on => {
+    if (on) speak.dataset.on = "yes"; else delete speak.dataset.on;
+    speak.querySelector("use").setAttribute("href", on ? "#i-stop" : "#i-sound");
+    speak.lastChild.textContent = on ? "Stop" : "Speak";
+  };
+  const copy = tool("i-copy", "Copy", async () => {
+    await navigator.clipboard?.writeText(unspoken(command.result.text)).then(() => (copy.lastChild.textContent = "Copied"), () => {});
+    setTimeout(() => (copy.lastChild.textContent = "Copy"), 1500);
+  });
+  row.append(speak);
+  if (navigator.clipboard) row.append(copy); // browsers offer it only at safe addresses
+  row.append(tool("i-again", "Again", () => busy || sendNext(command.text, false, null, turn), "again"));
+  return row;
 }
 
 const toBottom = () => document.querySelector("main").scrollTo({ top: 1e9, behavior: "smooth" });
@@ -182,14 +228,14 @@ const toBottom = () => document.querySelector("main").scrollTo({ top: 1e9, behav
 /* ---- Sending ---- */
 
 // A new message while Cauta is still busy takes its place.
-async function sendNext(text, spoken = false, overheard = null) {
+async function sendNext(text, spoken = false, overheard = null, instead = null) { // instead: the answer it replaces
   await stopAnswer();
   if (busy) return;
-  finished = send(text, spoken, overheard);
+  finished = send(text, spoken, overheard, instead);
   await finished;
 }
 // overheard: seconds since you last talked with Cauta, when it is not sure that this was meant for it.
-async function send(text, spoken = false, overheard = null) {
+async function send(text, spoken = false, overheard = null, instead = null) {
   const start = performance.now();
   const turn = addTurn(text, overheard !== null);
   turn.classList.add("fresh");
@@ -208,14 +254,14 @@ async function send(text, spoken = false, overheard = null) {
   byId("tell").textContent = "";
   hush();
   talking = spoken || isSpeaking();
-  let soFar = "", over = false, picture = null, ignored = false;
+  let soFar = "", over = false, picture = null, ignored = false, firstWords = 0;
   // A person hums while thinking. So does Cauta, when the first words take longer than a moment.
   const thinking = setTimeout(() => !soFar && !turn.hidden && hum(), 1000);
   try {
     const reply = await ask("/commands", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, cut: cutAt, ...(overheard === null ? {} : { overheard }) }),
+      body: JSON.stringify({ text, cut: cutAt, ...(overheard === null ? {} : { overheard }), ...(instead ? { again: Number(instead.dataset.id) } : {}) }),
     });
     const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
     let half = "";
@@ -257,6 +303,8 @@ async function send(text, spoken = false, overheard = null) {
           answer.replaceChildren(picture, waiting);
         } else if (line.type === "words") {
           soFar += line.text;
+          firstWords ||= performance.now();
+          showSpeed(turn, soFar, firstWords);
           write(answer, split(soFar).words);
           if (picture) answer.prepend(picture);
           sayNewSentences(split(soFar).words);
@@ -265,6 +313,7 @@ async function send(text, spoken = false, overheard = null) {
           over = true;
           addStep("Done");
           finishTurn(turn, line.command, performance.now() - start);
+          if (instead && "whole answer" in Object.fromEntries(line.command.steps.map(step => [step.name, 1]))) instead.remove();
           const { words, sources } = split(soFar || line.command.result.text);
           sayNewSentences(words, true);
           if (sources.length && talking) say("I've put the results on your screen.");
@@ -287,6 +336,13 @@ async function send(text, spoken = false, overheard = null) {
   toBottom();
   showStatus();
   showReminders().catch(() => {});
+}
+
+// While it writes: about how many tokens, and how fast. The exact numbers come at the end.
+function showSpeed(turn, text, since) {
+  const tokens = Math.round(text.length / 4), seconds = (performance.now() - since) / 1000;
+  const speed = seconds > 0.3 ? ` · about ${Math.round(tokens / seconds)} tokens/s` : "";
+  turn.children[2].replaceChildren(make("summary", "", `Writing · about ${tokens} tokens${speed}`));
 }
 
 // A Yes/No card, beside the answer and in the voice window. Nothing happens until Yes is pressed, or said by
@@ -357,7 +413,69 @@ document.querySelectorAll(".ideas button").forEach(idea =>
 const canSpeak = "speechSynthesis" in window;
 const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
-const HUMAN = [["Natural, bright", NATURAL], ["Natural, warm", "natural-drama-2"], ["Natural, deep", "natural-drama-3"], ["Simple, uses less memory", "natural-turbo"]];
+const HUMAN = [ // name, choice, what to expect
+  ["Simple", NATURAL, "Chatterbox Turbo. The quickest. 3 GB"],
+  ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. Slower to start. 3 GB"],
+  ["VoxCPM2, man", "natural-vox-2", "Studio sound, natural pauses. Slower to start. 3 GB"],
+  ["Orpheus, Tara", "natural-orpheus-1", "Made for human speech, laughs and sighs. 4 GB"],
+  ["Orpheus, Leah", "natural-orpheus-2", "Made for human speech, laughs and sighs. 4 GB"],
+  ["Orpheus, Leo", "natural-orpheus-3", "Made for human speech, laughs and sighs. 4 GB"],
+  ["Orpheus, Dan", "natural-orpheus-4", "Made for human speech, laughs and sighs. 4 GB"],
+  ["Drama, bright", "natural-drama-1", "Many moods. Heavy: 24 GB"],
+  ["Drama, warm", "natural-drama-2", "Many moods. Heavy: 24 GB"],
+  ["Drama, deep", "natural-drama-3", "Many moods. Heavy: 24 GB"],
+];
+let onMac = null; // the voices that are really on the Mac
+const offered = () => HUMAN.filter(([, choice]) => !onMac || onMac.includes(choice.split("-")[1] ?? "turbo"));
+if (localStorage.getItem("voice") === "natural-turbo") localStorage.setItem("voice", NATURAL);
+
+// How loud and how fast you want it. Both work at once, also in the middle of an answer.
+const loudness = () => Number(localStorage.getItem("loud") ?? 1), pace = () => Number(localStorage.getItem("pace") ?? 1);
+for (const [name, show] of [["loud", n => `${Math.round(n * 100)}%`], ["pace", n => n === 1 ? "normal" : `${n.toFixed(2)}×`]]) {
+  const slider = byId(name), write = () => (byId(`${name}-now`).textContent = show(Number(slider.value)));
+  slider.value = localStorage.getItem(name) ?? 1;
+  write();
+  slider.addEventListener("input", () => { localStorage.setItem(name, slider.value); write(); if (name === "loud") turnTo(1); });
+  slider.addEventListener("change", () => playing || busy || sayAlso("This is how I sound now."));
+}
+let quiet = 0;
+function turnTo(part, soon = 0.03) { // 1 is as loud as you chose, less while you talk over it
+  clearTimeout(quiet);
+  output?.volume.gain.setTargetAtTime(part * loudness(), output.audio.currentTime, soon);
+}
+
+// Speaks faster or slower without changing how high the voice is: it lays short slices of the wave closer
+// together or further apart, each one where it fits the slice before it best.
+function stretcher(rate) {
+  const half = Math.round(rate * .02), reach = Math.round(rate * .008), fade = Float32Array.from({ length: half }, (_, i) => i / half);
+  let wave = new Float32Array(0), at = 0, end = null, next = 0; // end: how the last slice would have gone on, up to next
+  return (more, last = false) => {
+    if (more) { const all = new Float32Array(wave.length + more.length); all.set(wave); all.set(more, wave.length); wave = all; }
+    const out = [];
+    while (Math.round(at) + reach + 2 * half < wave.length) {
+      let from = Math.round(at);
+      if (end) {
+        let best = -Infinity;
+        for (let shift = -Math.min(reach, from), middle = from; shift <= reach; shift += 4) {
+          let fits = 0;
+          for (let i = 0; i < half; i += 4) fits += end[i] * wave[middle + shift + i];
+          if (fits > best) { best = fits; from = middle + shift; }
+        }
+      }
+      const slice = wave.slice(from, from + half);
+      if (end) for (let i = 0; i < half; i++) slice[i] = end[i] * (1 - fade[i]) + slice[i] * fade[i];
+      out.push(slice);
+      next = from + 2 * half;
+      end = wave.slice(from + half, next);
+      at += half * pace();
+    }
+    if (last) out.push(...(end ? [end] : []), wave.slice(next));
+    else { const cut = Math.max(0, Math.min(Math.round(at) - reach, next)); wave = wave.slice(cut); at -= cut; next -= cut; }
+    const all = new Float32Array(out.reduce((sum, slice) => sum + slice.length, 0));
+    out.reduce((place, slice) => { all.set(slice, place); return place + slice.length; }, 0);
+    return all;
+  };
+}
 const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|cheerful|amused|curious|gentle|serious|excited)\]/gi;
 // Sounds and moods are for the voice, not for reading. The last one may still be half written.
 const unspoken = text => text.replace(SOUNDS, "").replace(/\s*\[[a-z ]{0,12}$/i, "").trimStart();
@@ -372,7 +490,7 @@ function hush() {
   talk = Promise.resolve();
   playing = 0;
   mood();
-  output?.volume.gain.setTargetAtTime(1, output.audio.currentTime + 0.05, 0.01);
+  setTimeout(() => turnTo(1), 50);
   if (canSpeak) speechSynthesis.cancel();
 }
 
@@ -424,9 +542,9 @@ function sayNaturally(words) {
 }
 
 // Speech arrives in pieces, and plays while the rest is still being made on the Mac.
-function makeSpeech(words, signal, later = "") { // later: anything you wait for goes first
-  const speech = { pieces: [], over: false, error: null, wake() {} };
-  const [voice, speaker = ""] = byId("voice").value.split("-").slice(1);
+function makeSpeech(words, signal, later = "", choice = byId("voice").value) { // later: anything you wait for goes first
+  const speech = { pieces: [], over: false, error: null, wake() {}, asked: performance.now(), first: 0, took: 0, seconds: 0 };
+  const [voice, speaker = ""] = choice.split("-").slice(1);
   (async () => {
     const reply = await fetch(`/voice?voice=${voice ?? ""}&speaker=${speaker}${later}`, { method: "POST", body: words, signal });
     if (!reply.ok) throw new Error(await reply.text());
@@ -443,10 +561,12 @@ function makeSpeech(words, signal, later = "") { // later: anything you wait for
       if (!wave.length) continue;
       const sound = speakers().audio.createBuffer(1, wave.length, rate);
       sound.copyToChannel(wave, 0);
+      speech.first ||= performance.now() - speech.asked;
+      speech.seconds += sound.duration;
       speech.pieces.push(sound);
       speech.wake();
     }
-  })().catch(error => (speech.error = error)).finally(() => { speech.over = true; speech.wake(); });
+  })().catch(error => (speech.error = error)).finally(() => { speech.over = true; speech.took = performance.now() - speech.asked; speech.wake(); });
   return speech;
 }
 async function playSpeech(speech, signal) {
@@ -454,12 +574,18 @@ async function playSpeech(speech, signal) {
   signal.addEventListener("abort", () => { sources.forEach(source => source.stop()); speech.wake(); });
   await audio.resume();
   await output.player?.play().catch(() => {});
-  let at = 0, last = Promise.resolve();
+  let at = 0, last = Promise.resolve(), stretch = null, rate = 0;
   for (let i = 0; !signal.aborted; i++) {
     while (!speech.pieces[i] && !speech.over && !signal.aborted) await new Promise(next => (speech.wake = next));
-    if (signal.aborted || !speech.pieces[i]) break;
+    if (signal.aborted || i > speech.pieces.length || !speech.pieces.length) break;
+    const piece = speech.pieces[i]; // after the last one, the stretcher still holds a little
+    if (piece) rate = piece.sampleRate;
+    stretch ??= stretcher(rate);
+    const wave = stretch(piece?.getChannelData(0), !piece);
+    if (!wave.length) continue;
     const source = audio.createBufferSource();
-    source.buffer = speech.pieces[i];
+    source.buffer = audio.createBuffer(1, wave.length, rate);
+    source.buffer.copyToChannel(wave, 0);
     source.connect(volume);
     at = Math.max(at, audio.currentTime + (i ? 0.05 : 0.12)); // a little in reserve, so it does not stutter
     source.start(at);
@@ -480,7 +606,11 @@ function speakers() {
     meter.fftSize = 512;
     output = { audio, meter, player: null };
     const volume = output.volume = audio.createGain();
-    volume.connect(meter);
+    volume.gain.value = loudness();
+    const limit = audio.createDynamicsCompressor(); // so “louder” never crackles
+    Object.assign(limit.threshold, { value: -4 }); Object.assign(limit.ratio, { value: 16 });
+    Object.assign(limit.attack, { value: .002 }); Object.assign(limit.release, { value: .12 }); Object.assign(limit.knee, { value: 3 });
+    volume.connect(limit).connect(meter);
     if (audio.setSinkId) meter.connect(audio.destination);
     else { // Safari and Firefox choose the speaker on a player instead
       const way = audio.createMediaStreamDestination();
@@ -547,7 +677,7 @@ function listVoices() {
   voices.sort((a, b) => a.name.localeCompare(b.name));
   const favourite = localStorage.getItem("voice") ?? NATURAL;
   byId("voice").replaceChildren(
-    ...HUMAN.map(([name, value]) => Object.assign(new Option(naturalReady ? name : `${name} (Mac not connected)`, value, value === NATURAL, value === favourite), { disabled: !naturalReady })),
+    ...offered().map(([name, value]) => Object.assign(new Option(naturalReady ? name : `${name} (Mac not connected)`, value, value === NATURAL, value === favourite), { disabled: !naturalReady })),
     ...voices.map(voice => new Option(`${voice.name} (${voice.lang})`, voice.voiceURI, false, voice.voiceURI === favourite)));
   byId("speak").disabled = !naturalReady && !voices.length;
   byId("voice-note").textContent = naturalReady
@@ -753,7 +883,8 @@ function heard(partial, final) {
   }
   // You talk while it speaks: it gets quieter at once, and stops after a second word.
   if (talkingNow) {
-    output?.volume.gain.setTargetAtTime(0.25, output.audio.currentTime, 0.03);
+    turnTo(0.25);
+    quiet = setTimeout(() => turnTo(1), 1200); // it was only a noise or a single word
     if (words.length > 1 || halt || final) {
       cutAt = nowSaying;
       hush();
@@ -889,6 +1020,79 @@ function listenForNews() {
     if (isSpeaking() || listening) { talking = true; say(`${text}.`.replace(/\.\.$/, ".")); }
   });
 }
+
+/* ---- Comparing the voices ---- */
+
+async function findVoices() {
+  onMac = await ask("/voices").then(reply => reply.json()).catch(() => null);
+  listVoices();
+}
+byId("compare-open").addEventListener("click", async () => {
+  byId("sound-menu").hidePopover();
+  byId("compare").showModal();
+  await findVoices();
+  byId("compare-list").replaceChildren(...offered().map(([name, choice, about]) => {
+    const row = make("div", "voice"), play = make("button", "play"), use = make("button", "use", "Use"), facts = make("small", "", about);
+    play.setAttribute("aria-label", `Play ${name}`);
+    const icon = on => (play.innerHTML = `<svg><use href="#${on ? "i-stop" : "i-sound"}"/></svg>`);
+    icon(false);
+    play.addEventListener("click", async () => {
+      const stopping = play.dataset.on;
+      hush();
+      if (stopping) return;
+      const { signal } = stopTalking;
+      play.dataset.on = "yes";
+      icon(true);
+      facts.textContent = "Making it…";
+      const speech = makeSpeech(byId("compare-words").value, signal, "", choice);
+      playing += 1;
+      try {
+        await playSpeech(speech, signal);
+        if (speech.first) facts.textContent = `First sound after ${time(speech.first)} · made ${(speech.seconds * 1000 / speech.took).toFixed(1)} times as fast as it speaks`;
+      } catch (error) {
+        facts.textContent = error.message;
+      }
+      if (signal.aborted) facts.textContent = about; else { playing -= 1; mood(); }
+      delete play.dataset.on;
+      icon(false);
+    });
+    use.addEventListener("click", () => {
+      localStorage.setItem("voice", choice);
+      phrases.clear();
+      byId("voice").value = choice;
+      mark();
+    });
+    row.dataset.choice = choice;
+    row.append(play, make("strong", "", name), use, facts);
+    return row;
+  }));
+  mark();
+});
+function mark() {
+  const now = localStorage.getItem("voice") ?? NATURAL;
+  for (const row of byId("compare-list").children) {
+    const chosen = row.dataset.choice === now, use = row.querySelector(".use");
+    use.textContent = chosen ? "In use" : "Use";
+    use.classList.toggle("chosen", chosen);
+  }
+}
+byId("compare").addEventListener("close", () => hush());
+
+/* ---- May it see the Mac's screen? Only you can allow that, in macOS itself. ---- */
+
+async function showScreen(method = "GET") {
+  const note = byId("screen-detail");
+  try {
+    const may = await (await ask("/screen", { method })).json(), all = may.accessibility && may.screen;
+    note.textContent = all
+      ? "Allowed. Cauta looks only when a task needs it, and stops when you move the mouse. It never touches passwords, Claude or its own Yes button."
+      : `Not allowed yet: ${[may.accessibility || "Accessibility", may.screen || "Screen & System Audio Recording"].filter(n => n !== true).join(" and ")}. Switch on “Cauta Hands” in System Settings, Privacy & Security.`;
+    byId("screen-ask").hidden = all;
+  } catch (error) {
+    note.textContent = error.message;
+  }
+}
+byId("screen-ask").addEventListener("click", () => showScreen("POST"));
 
 /* ---- Your own voice ---- */
 
@@ -1051,6 +1255,7 @@ async function showStatus() {
     tag("pi-state", "online");
     showCamera(status.camera);
     naturalReady = status.voice;
+    if (naturalReady && !onMac) findVoices();
     listVoices();
     if (isSpeaking() || listening) preparePhrases();
     tag("mac-state", status.mac ? status.control === "full" ? "full control" : "asks first" : "not connected", status.mac ? "" : "off");
@@ -1285,7 +1490,7 @@ async function listChats() {
 byId("open-chats").addEventListener("click", () => { byId("chat-words").value = ""; byId("chats").showModal(); listChats(); });
 byId("chat-words").addEventListener("input", listChats);
 
-byId("open-settings").addEventListener("click", () => { byId("settings").showModal(); showStatus(); });
+byId("open-settings").addEventListener("click", () => { byId("settings").showModal(); showStatus(); showScreen(); });
 document.querySelectorAll("dialog").forEach(dialog => {
   dialog.querySelector(".close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", event => event.target === dialog && dialog.close()); // the dark area around it
