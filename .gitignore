@@ -39,3 +39,6 @@ wandb/
 *.onnx
 *.engine
 *.trt
+
+# Firmware secrets
+secrets.h
