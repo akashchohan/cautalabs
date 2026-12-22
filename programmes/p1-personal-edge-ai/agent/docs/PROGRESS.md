@@ -111,7 +111,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
-**Install first (2026-12-22, 23:40):** `dist/Cauta.dmg` 202612222340 makes the window easy to drag (top edge, header and menu). Measured in hidden test windows; not dragged by hand yet.
+**Installed 2026-12-22, 23:41:** `Cauta.app` 202612222340 makes the window easy to drag (top edge, header and menu). Measured in hidden test windows; not dragged by hand yet.
 
 **First (2026-12-22, 22:40):** the new `Cauta.app` is installed and takes new programs by itself. The author teaches their voice through the webcam (sound menu), tries it from across the room, and tests a call in Zoom, or WhatsApp Web in Chrome (BlackHole 16ch + OBS Virtual Camera).
 
