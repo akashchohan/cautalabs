@@ -36,7 +36,7 @@ Last updated: 2026-12-22
 | The app and every browser show the same: look, voice, loudness, pace, listening choices, and new messages | Working between two pages (`/page`, `/news`). Microphone and speaker stay per device |
 | The webcam's microphone (it is plugged into the Pi): choose "Webcam (on the Pi)" as microphone, or say so. Sound goes from the Pi straight to the ears (`core/room.py`) | Working in tests, and the real microphone delivers steady sound. Not yet tried with the author's voice from across the room |
 | The webcam's picture for Zoom and other Mac apps: OBS 33.0.3 (installed 2026-12-22 with Homebrew) shows `/camera/picture` and passes it on as "OBS Virtual Camera" | Working on 2026-12-22: approved, signed in, the real picture is in OBS and the virtual camera runs; macOS lists it for apps. Not yet seen in Zoom itself |
-| The webcam lent to other Mac apps by itself: an app records from "BlackHole 16ch" and the Pi sends the microphone; an app opens "OBS Virtual Camera" and OBS starts hidden, closes 90 s after the call (`mac/webcam.py`, `lend_webcam` in `core/app.py`, switch in the sound menu, setting `lend`) | Written and unit-tested on 2026-12-22; the sound path into BlackHole works on the Mac. **Not deployed:** the Pi stopped opening files at about 22:18. Not seen with a real app |
+| The webcam lent to other Mac apps by itself: an app records from "BlackHole 16ch" and the Pi sends the microphone; an app opens "OBS Virtual Camera" and OBS starts hidden, closes 90 s after the call (`mac/webcam.py`, `lend_webcam` in `core/app.py`, switch in the sound menu, setting `lend`) | Written and unit-tested on 2026-12-22; the sound path into BlackHole works on the Mac. Deployed at 22:25. The real microphone reaches BlackHole (40 of 40 pieces). Not seen with a real app: the Mac needs the new `dist/Cauta.dmg` first |
 | Two displays: move, resize and zoom windows, drop files across displays | Working, checked on the author's real displays on 2026-12-22 |
 | Answers as cards, numbered sources, tables, Copy on code, jump to the newest | Working, light, dark and phone size |
 | Pages reload themselves after an update | Working |
@@ -111,7 +111,9 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
-**First (2026-12-22, 22:20):** the Pi answered ping, but SSH was reset and `/login` gave 500, as if its disk (a USB drive) had dropped out. After a restart: look at `journalctl -b -1` and `dmesg` for USB, disk and power errors; set `lend` to `yes` in the settings table; `./deploy.sh`; the author installs the new `dist/Cauta.dmg` and quits OBS once; then test with Zoom.
+**First (2026-12-22, 22:25):** the author installs `dist/Cauta.dmg` (the installed app of 17:46 does not take newer programs) and quits OBS once; then test with Zoom.
+
+**Watch:** at about 22:18 the Pi still answered ping, but SSH was reset and `/login` gave 500, until a restart. Cause unknown: Raspberry Pi OS keeps its log only in memory (`40-rpi-volatile-storage.conf`), so it was lost. After the restart: 5 A supply, not throttled, 48 C, no disk errors, database intact. If it comes back, keep the log on disk first (`Storage=persistent`, needs sudo and the author's yes).
 
 0. The author quits Cauta, installs the new `dist/Cauta.dmg` into Applications and opens that one. Until then the open app runs older Mac programs (the Pi copes with both). Then, with their yes: a signing certificate made on this Mac (without it macOS asks for the microphone and automation again after every new build), Codex, and an app for the Pi. The real pinch waits for a new build of Cauta Hands.
 1. The author teaches Cauta their voice (sound menu, five sentences), then tune the waits and limits in `ears.py`.
