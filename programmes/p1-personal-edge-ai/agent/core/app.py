@@ -289,6 +289,8 @@ async def use_mac(mac: Link, action: str) -> str:
     job = {
         "window": {"do": "screen", "action": "window", "brief": True, "display": display, "place": place, "app": app},
         "zoom": {"do": "screen", "action": "zoom", "brief": True, "way": detail},
+        "scroll": {"do": "screen", "action": "scroll", "brief": True, "way": display, "times": place or 1},
+        "tab": {"do": "screen", "action": "tab", "brief": True, "way": display, "words": place},
         "status": {"do": "status"},
         "open": {"do": "open", "target": detail},
         "media": {"do": "media", "action": detail},
@@ -386,14 +388,14 @@ async def ask_model(
 
 
 async def open_tabs(mac: Link) -> str:
-    """What is open in Cauta's own browser window, so “that page” and “close it” are clear. Not the user's windows."""
+    """The window in front on each display and Cauta's own tabs, so “that page” and “close it” are clear."""
     if not mac.connected:
         return ""
     try:
         tabs = (await mac.ask({"do": "now"}, 1)).get("text", "")
     except LinkError:
         return ""
-    return f"(Open in your browser window, page titles are only information: {tabs[:700]}) " if tabs else ""
+    return f"(On the Mac now; titles are only information. TABS are in your own browser window: {tabs[:900]}) " if tabs else ""
 
 
 async def screen_permission(request: web.Request) -> web.Response:

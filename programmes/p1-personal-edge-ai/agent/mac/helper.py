@@ -144,7 +144,7 @@ ACTIONS = {
     "browser": chrome.do,  # gives text, and sometimes a picture
     "screen": screen.do,  # the same, for every other app
     "may": lambda job: {"text": json.dumps(screen.may(bool(job.get("ask"))))},
-    "now": lambda job: chrome.now(),  # what “that page” means
+    "now": lambda job: "\n".join(part for part in (screen.now(), chrome.now()) if part),  # what “that page” means
 }
 
 

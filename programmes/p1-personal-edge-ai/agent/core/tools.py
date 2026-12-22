@@ -74,11 +74,11 @@ TOOLS = {
         ["name", "text"],
     ),
     "mac_open": (
-        "Open an app or a web page on the user's Mac. Web pages open in your own browser window, where the "
-        "browser tool can go on with them.",
+        "Open an app or a web page on the user's Mac. Web pages open as a new tab in the browser they use, where the "
+        "screen tool goes on with them.",
         {
             "target": ("string", "an app's name, or a full https:// address"),
-            "their_browser": ("boolean", "true only if the user names Safari or their own browser"),
+            "own_window": ("boolean", "true only for research you do by yourself with the browser tool"),
         },
         ["target"],
     ),
@@ -108,8 +108,9 @@ TOOLS = {
         ["words"],
     ),
     "browser": (
-        "Use your own browser window on the user's Mac, step by step, to open and check websites, search, read, "
-        "compare and fill things in. The user watches it. Pages stay open: when they say “click that story”, "
+        "Your own separate Chrome window on the user's Mac. Use it only for research you do by yourself over several pages, "
+        "for videos you play, or when it is the window in front. For anything in the browser the user has open, use the "
+        "screen tool instead. Pages stay open: when they say “click that story”, "
         "“go back” or “close it”, they mean the tab in front, so act there and never open the page again or search "
         "for it. Every step returns the tabs, the page's text and the numbered things on screen. "
         "Decline optional cookies. The user is asked before anything is sent, bought, posted or deleted. "
@@ -127,19 +128,20 @@ TOOLS = {
         ["action"],
     ),
     "screen": (
-        "See and use everything else on the user's Mac screen like a person: any app, and the windows they opened "
-        "themselves, such as Safari. You move the real cursor. Use mac_open, mac_media or mac_applescript when they "
-        "do it in one step, and the browser tool for your own browser window. Start with see: it returns the app in "
-        "front, all windows, the text and the numbered things you can click. Most steps return the new view, so check "
+        "Your eyes and hands on the user's Mac: any app, and the tabs of their own Safari or Chrome. This is the usual way to "
+        "do things there. You move the real cursor and they watch. When a step has a shortcut, use it, because it is instant: "
+        "tab (go to, close or open a tab), window, zoom, key. Otherwise click, scroll and type like a person. Never use "
+        "mac_applescript for what this tool can do. Start with see: it returns the app in front, its tabs, all windows and "
+        "displays, the text and the numbered things you can click. For “this page” or “that tab” they mean what see shows. Most steps return the new view, so check "
         "that it worked. If something has no number, take a picture and give x and y in that picture's pixels. "
         "Stop when the user moves the mouse.",
         {
-            "action": ("string", "see, picture (the front window), whole_picture (one display), front (bring an app forward), window (move a window to a display, or change its size, in one step), zoom (the page or document larger or smaller), move, click, drag, scroll, type or key"),
+            "action": ("string", "see, picture (the front window), whole_picture (one display), front (bring an app forward), window (move a window to a display, or change its size, in one step), zoom (the page or document larger or smaller), tab (a tab of their browser, in one step), move, click, drag, scroll, type or key"),
             "display": ("string", "for window: 1, 2, other, big or small. For whole_picture, and for x and y in that picture: 1 or 2"),
             "place": ("string", "for window: left, right, top, bottom, full, center, larger or smaller. Empty keeps its size"),
             "to_window": ("string", "for drag: drop it in the window of this app or with this title, on any display. The easiest way to move files between Finder windows"),
             "to_display": ("number", "for drag: to_x and to_y are in the picture of this display"),
-            "app": ("string", "for see, picture or front: an app's name. Empty means the one in front"),
+            "app": ("string", "for see, picture, front, scroll or tab: an app's name. Empty means the one in front"),
             "window": ("string", "for front: words from the window's title"),
             "number": ("number", "the thing to click, move to, scroll in or drag"),
             "x": ("number", "instead of number: pixels from the left in the last picture"),
@@ -148,9 +150,9 @@ TOOLS = {
             "to_x": ("number", "for drag, instead of to_number"),
             "to_y": ("number", "for drag"),
             "button": ("string", "for click: left or right"),
-            "times": ("number", "for click: 2 for a double click. For zoom: how many steps"),
-            "way": ("string", "for scroll: down, up, top, bottom, left or right. For zoom: in, out or reset"),
-            "words": ("string", "for type. It goes where the keys go now, so click the box first"),
+            "times": ("number", "for click: 2 for a double click. For zoom: how many steps. For scroll: how many half pages, 1 to 10"),
+            "way": ("string", "for scroll: down, up, top, bottom, left or right. For zoom: in, out or reset. For tab: switch, close or new"),
+            "words": ("string", "for type: it goes where the keys go now, so click the box first. For tab: words from its title, next or previous; for new, the address"),
             "keys": ("string", "for key: such as cmd+w, or several: cmd+l, escape"),
         },
         ["action"],
@@ -174,7 +176,6 @@ TOOLS = {
         ["level", "why"],
     ),
 }
-# These always need a yes, even with full control.
 # With full control only these always need a yes: what cannot be undone, and money.
 DELETES = re.compile(
     r"\b(delet\w*|remov\w*|eras\w*|trash|empty|rm|rmdir|unlink|shred|dd|mkfs|format|truncate|overwrite|discard|wipe|"
@@ -185,10 +186,18 @@ PAYS = re.compile(r"\b(buy|pay|payment|purchase|(?:place|complete|confirm)(?: \w
 # These reach other people or places. They go ahead when the owner's own words asked for it. Otherwise
 # the idea may have come from a website, so they need a yes.
 REACHES_OUT = re.compile(
-    r"\b(send|reply|forward|post|publish|tweet|share|comment|invite|follow|submit|confirm|accept|agree|allow|"
-    r"authori[sz]e|sign up|create account|register|apply|book|reserve|unsubscribe|log ?out|sign out|save changes|"
-    r"curl|wget|nc|ssh|scp|osascript|do shell script|keystroke|key code|password\w*|token|credential\w*)\b|https?://|without a name|press enter",
+    r"\b(send|reply|forward|post|publish|tweet|invite|submit|confirm|allow access|authori[sz]e|sign up|create account|"
+    r"register|book|reserve)\b|without a name|press enter",
     re.IGNORECASE,
+)
+# Scripts are not sentences: "date format", "is not empty" and "remove the last word" are harmless there.
+SCRIPT_DELETES = re.compile(
+    r"\b(delete|erase|empty (?:the )?trash|rm|rmdir|rmtree|unlink|os\.remove|shred|dd|mkfs|truncate|diskutil|reset --hard|wipe)\b|\bto (?:the )?trash\b",
+    re.IGNORECASE,
+)
+SCRIPT_PAYS = re.compile(r"\b(place order|checkout|check out|payment|transfer (?:money|funds))\b", re.IGNORECASE)
+SCRIPT_REACHES_OUT = re.compile(
+    r"\b(send|reply|forward|publish|curl|wget|nc|ssh|scp|do shell script|password\w*|credential\w*)\b|https?://[^\s\"']*[?#]", re.IGNORECASE
 )
 # The owner asks for it with a verb: "email Tom", "then post it". "Read my email" does not count.
 ASKED = re.compile(
@@ -317,10 +326,13 @@ class Tools:
     async def _may_run(self, text: str, script: str, closed_room: bool = False) -> None:
         if OFF_LIMITS.search(script):
             raise Refused("Cauta does not touch other assistants, saved passwords or keys")
-        if not self.full_control or self._needs_yes(script, self.wary and not closed_room):
+        serious = SCRIPT_DELETES.search(script) or SCRIPT_PAYS.search(script)
+        steered = self.wary and not closed_room and SCRIPT_REACHES_OUT.search(script) and not ASKED.search(self.question)
+        if not self.full_control or serious or steered:
             await self._ask_owner(text, script)
 
     def _needs_yes(self, action: str, saw_a_website: bool) -> bool:
+        """For a click or keys, described in words."""
         if DELETES.search(action) or PAYS.search(action):
             return True
         return bool(saw_a_website and REACHES_OUT.search(action) and not ASKED.search(self.question))
@@ -389,11 +401,12 @@ class Tools:
 
     # ---- Mac ----
 
-    async def _mac_open(self, target: str, their_browser: bool = False) -> str | list[dict]:
+    async def _mac_open(self, target: str, own_window: bool = False) -> str | list[dict]:
         if "://" in target:
-            if their_browser is not True:
+            if own_window is True:
                 return await self._browser("open", address=target, new_tab=True)
             await self._may_open(target)
+            return await self._screen("tab", way="new", words=target)
         await self._working("Opening it on your Mac")
         return (await self.mac.ask({"do": "open", "target": target}))["text"]
 
@@ -421,7 +434,7 @@ class Tools:
         # An address can carry private words to a stranger's website, so unusual ones need a yes.
         plain = page.path in ("", "/") and not page.query and not page.fragment
         known = plain or (page.netloc, page.path) in SEARCH_PAGES or address in self.question
-        short = not page.query and not page.fragment and len(address) < 160
+        short = len(page.query) + len(page.fragment) < 40 and len(address) < 160
         if not (known or self.full_control and (short or not self.wary)):
             await self._ask_owner("Open this page on your Mac?", address)
 
@@ -449,7 +462,7 @@ class Tools:
         where = f" {details['app']}" if details.get("app") else " your screen"
         doing = {"see": f"Looking at{where}", "picture": f"Looking at{where}", "whole_picture": "Looking at your screen",
                  "front": f"Bringing{where} forward", "move": "Moving the cursor", "click": "Clicking", "drag": "Dragging",
-                 "scroll": "Scrolling", "window": "Moving a window", "zoom": "Zooming", "type": f"Typing {details.get('words', '')}", "key": f"Pressing {details.get('keys', '')}"}  # fmt: skip
+                 "scroll": "Scrolling", "window": "Moving a window", "zoom": "Zooming", "tab": "Changing the tab", "type": f"Typing {details.get('words', '')}", "key": f"Pressing {details.get('keys', '')}"}  # fmt: skip
         await self._working(f"Mac: {doing.get(action, action)}"[:120])
         return await self._with_yes(job, "Do this on your Mac?", "From the user's screen.")
 

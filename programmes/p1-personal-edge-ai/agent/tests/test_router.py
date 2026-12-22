@@ -34,6 +34,17 @@ class RouterTest(unittest.TestCase):
     def test_spoken_numbers_turn_the_camera(self):
         self.assertEqual(route("Cauta, turn the camera left by twenty degrees.").action, "left 20")
 
+    def test_scrolling_and_tabs(self):
+        for said, wanted in {
+            "Scroll down": "scroll down|1", "scroll down a lot": "scroll down|3", "Cauta, scroll to the top": "scroll top|1",
+            "scroll to the bottom of the page": "scroll bottom|1", "Next tab": "tab switch|next", "go to the previous tab": "tab switch|previous",
+            "go to the BBC News tab": "tab switch|bbc news", "close this tab": "tab close|", "close the BBC tab": "tab close|bbc",
+            "open a new tab": "tab new|",
+        }.items():  # fmt: skip
+            self.assertEqual((route(said).node, route(said).action), ("mac", wanted), said)
+        for said in ("scroll down until you find the prices", "what is on this tab", "close it", "find the tab with the prices and read it"):
+            self.assertEqual(route(said).node, "model", said)
+
     def test_windows_and_displays(self):
         for said, action in {
             "Cauta, move the Finder to the other screen": "window other||finder",

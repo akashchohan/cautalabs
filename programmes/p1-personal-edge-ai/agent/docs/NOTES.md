@@ -10,6 +10,10 @@ Open the voice window with ⌘J (Ctrl+J), or press the ring. It can stay on top 
 
 **Talking over Cauta.** It stops in about 0.2 to 0.6 s and answers what you said instead. While it speaks, the last second of sound is compared with the owner's voice every 0.2 s, and "stop", "wait" and similar words count from any voice at the microphone. Weak spot: a lone "Stop" under a loud speaker is sometimes missed (3 of 8 in rehearsal with Turbo, 6 of 8 with VoxCPM2); "Cauta, stop" or a few words work better. Rehearsed with computer voices only.
 
+**The quick voice plays while it is being made** (`Turbo._speak`). The first piece is 18 steps (0.7 s of sound), then up to 46, 120 and 300, because each piece costs the work of all the steps before it. Fixed small pieces fell to 1.4 times real time. First sound 0.37 s for any length; 24 sentences checked, no wrong words that can be heard. A saved big Drama voice was moved once to the same speaker in the quick voice.
+
+**Hearing** ends 0.43 s after the last word (before: 0.49 s, slowest 0.81, now 0.50): a sure judge waits no longer, and nobody waits more than 0.45 s for the careful reader.
+
 **Only the start of a sentence.** After you cut in, words such as "No, wait" are not sent. Cauta stays silent up to 3 s for the rest (`STARTING` in `app.js`). Escape also stops it.
 
 | Mode | What it does |
@@ -38,6 +42,12 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 - **Do not rebuild it without need** (`mac/hands/build.sh`): macOS then forgets the permissions and the author must switch them on again. The build skips an unchanged source.
 - It must be built for macOS 15 (`-target`). Without that, macOS marked it as unsupported and hid it in System Settings.
 - **Displays and windows** (`_window` in `mac/screen.py`): every look lists the displays and says which window is on which. One step moves a window to a display or to a half, or makes it larger or smaller, by dragging its title bar and corner. Files can be dropped into a named window on any display (`to_window`). Zoom uses ⌘+ and ⌘−; a real pinch would need a rebuild of Cauta Hands. Common sentences ("move the Finder to the other screen") run without a model (`on_screen` in `core/router.py`). Checked on the author's two displays on 2026-12-22: a move takes 1.6 to 4.5 s, dropping a file on the other display 1.8 s. The displays have different heights, so a straight line between them can hit a gap where the cursor gets stuck; `_way` goes around it. With the next rebuild of Cauta Hands, set position and size directly, which would be instant.
+- **The owner's browser is the usual one.** Pages open as a new tab there, and the `screen` tool works in it. Cauta's own Chrome is for research and videos. `mac/tabs.py` lists and changes tabs through macOS; the owner's Chrome is addressed by its process number, so it is never mixed up with Cauta's. A tab on claude.ai is left alone, but the other tabs are listed so that a model can go on.
+- **Scrolling without a place** used to scroll whatever was under the cursor. Now the window that is meant comes to the front and the cursor goes to its middle (`_middle`).
+- **Order of what a model sees:** things to click first, long text after, menus in one line. At the end of the text the quick model overlooked a button.
+- **Before each question** the model gets the title of the window in front on each display (`screen.now`), so these titles go to the cloud with every question. Tab titles go only when it looks at a browser.
+- **What still asks with full control:** deleting, paying, sending when the owner did not ask for it, Terminal, and the privacy, password and reset parts of System Settings. A button is judged by its own words; the text beside it counts only for "OK", "Continue" and buttons without a name. Links never ask in `screen`.
+- **The ring beside the cursor** (`mac/hands/pointer.swift`) shows while Cauta moves the cursor. It is a program of its own without permissions, so it can change without a rebuild of Cauta Hands.
 - It looks only when a task needs it, and stops when the author moves the mouse.
 - Never: password boxes and password apps, macOS permission windows, Claude, Antigravity, and Cauta's own page, so it cannot press its own Yes. Terminal and System Settings always need a Yes; so do buttons that delete, pay or send.
 - While a password box is selected it sends no keys at all, also not ⌘W.
@@ -59,7 +69,7 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 | Voice | Size, licence | First sound | Speed | Notes |
 | --- | --- | --- | --- | --- |
-| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 0.5 s (it starts with the first few words) | 3.4 times real time | Performs sighs and chuckles |
+| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 0.37 s | 2.5 times real time while streaming | Performs sighs and chuckles |
 | Quick Drama: bright, warm, deep | 3 GB, runs in Turbo | 0.5 s | 3.6 | Drama's three speakers inside Turbo, from clips `quick-1` to `quick-3` that Drama recorded. Turbo repeats words of its clip when a sentence is similar, so these clips tell a story about a walrus in a bakery. 24 test sentences without a wrong word |
 | VoxCPM2, woman and man | 3.2 GB | 1.7 s | 2.1 to 2.3 | Makes its own pauses; it does not perform [sigh] or [chuckle] |
 | Orpheus: Tara, Leah, Leo, Dan | 2.2 GB, Apache 2.0 | 0.35 to 0.9 s | 1.05 to 1.25, slower while other programs use the graphics chip | Performs sighs and chuckles; Tara speaks slowly |

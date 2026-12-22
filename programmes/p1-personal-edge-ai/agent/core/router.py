@@ -67,6 +67,12 @@ SIZE = re.compile(rf"(?:please )?(?:make|resize) {THIS} (?P<size>bigger|larger|s
 TEXT = re.compile(rf"(?:please )?(?:make (?:the |this )?(?:text|page|writing|letters) (?P<way>bigger|larger|smaller)|zoom (?P<zoom>in|out) (?:on |of )?(?:the |this |my )?(?:page|text|window|{SHOW}|mac))(?: please)?")
 
 
+# The page in front: "scroll down", "scroll down a lot", "next tab", "go to the BBC tab", "close this tab", "open a new tab".
+SCROLL = re.compile(r"(?:please )?(?:keep )?scroll(?:ing)?(?: (?:it|the page|this page|this))?(?: (?:to|all the way)(?: to)?)?(?: the)? (?P<way>up|down|top|bottom)(?: (?:of the page|the page|this page|a bit))?(?P<more> (?:a lot|more|further))?(?: please)?")
+TAB = re.compile(r"(?:please )?(?:(?P<new>(?:open )?(?:a )?new tab)|(?:go to |switch to |show )?(?:the )?(?P<step>next|previous) tab|"
+                 r"(?P<close>close) (?:this|the|that|my) (?:(?P<shut>[\w .&-]{2,40}?) )?tab|(?:go to|switch to|show me|show|open) (?:the |my )?(?P<go>(?!new\b)[\w .&-]{2,40}?) tab)(?: please)?")
+
+
 APPS = re.compile(r"\b(finder|safari|chrome|notes|mail|messages|calendar|music|spotify|preview|photos|maps|word|excel|powerpoint|pages|numbers|keynote|slack|teams|zoom|whatsapp|code|xcode|figma)\b")
 
 
@@ -74,6 +80,11 @@ def on_screen(tidy: str) -> str:
     """What to do with a window, as "display|place|app" after the word window, or "zoom in". Empty if it is something else."""
     if found := TEXT.fullmatch(tidy):
         return f"zoom {found['zoom'] or ('out' if found['way'] == 'smaller' else 'in')}"
+    if found := SCROLL.fullmatch(tidy):
+        return f"scroll {found['way']}|{3 if found['more'] else 1}"
+    if found := TAB.fullmatch(tidy):
+        way = "new" if found["new"] else "close" if found["close"] else "switch"
+        return f"tab {way}|{found['step'] or found['shut'] or found['go'] or ''}"
     own = lambda app: "" if app in (None, "it", "this", "that") else app
     if not re.search(rf"\b(window|it|this|half|{SHOW})\b", tidy) and not APPS.search(tidy):
         return ""  # "move the meeting to the right" is about something else

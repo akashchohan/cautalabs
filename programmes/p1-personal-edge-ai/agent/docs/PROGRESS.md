@@ -26,7 +26,8 @@ Last updated: 2026-12-22
 | Talking to Cauta | Runs on the Mac first (`com.cauta.ears`), the Jetson is the reserve. Rehearsed with made-up voices: it learns the owner's voice, ignores others, stops when interrupted, pauses during a call. The author is trying it since 2026-12-22 |
 | Voice window: always listening, ignores what is not meant for it | Working in rehearsal with computer voices, and 34 of 36 test sentences judged correctly by the real Haiku. Not yet tried with the author's voice. See `NOTES.md` |
 | Wake on "Cauta" without a click; stop when talked over | Working in rehearsal with computer voices. Limits in `NOTES.md` |
-| Look: black, white and greys. Filled dot = stays home, open ring = cloud, amber only when a yes is needed | Working, light and dark |
+| Look: black and white with the logo's colours for what is chosen or alive. Green glow = on and at home, blue = cloud, amber = needs a yes. Your words: white on dark, black on light. The cursor is a small logo | Working, light and dark |
+| The owner's own Safari and Chrome: knows the tabs, scrolls, clicks, switches, closes. "Scroll down" and "next tab" need no model | Working, checked in the author's Chrome on 2026-12-22 |
 | Two displays: move, resize and zoom windows, drop files across displays | Working, checked on the author's real displays on 2026-12-22 |
 | Answers as cards, numbered sources, tables, Copy on code, jump to the newest | Working, light, dark and phone size |
 | Pages reload themselves after an update | Working |

@@ -31,7 +31,8 @@ WINDOW = 512  # the speech detector looks at 32 ms at a time
 PAUSE_SECONDS = 0.2  # a pause this long is judged: have you finished?
 # How sure the judge is (0 to 1), and how much longer to wait then. If you go on after all, the page
 # joins the two parts, so a wrong guess costs little.
-WAITS = ((0.5, 0.1), (0.15, 0.45), (0, 1.0))
+WAITS = ((0.85, 0), (0.5, 0.1), (0.15, 0.45), (0, 1.0))
+READER_SECONDS = 0.45  # longer than this nobody waits for the careful reader; the quick text is good too
 UNFINISHED = re.compile(r"(\b(and|or|but|so|because|the|a|an|to|of|for|with|my|at|if|um|uh|hmm|some|open|play|call|tell|ask|send|find|about|from|then|when|i|was|like|very|please can you|can you|could you)|,)$", re.IGNORECASE)
 BEFORE_SECONDS = 1.0  # sound kept from just before speech was noticed, so no first word is cut
 LEAD = np.zeros(int(RATE * 0.5), dtype=np.float32)  # the model misses a word that starts at once
@@ -330,7 +331,9 @@ class Listener:
             if not self.reading:
                 self.reading = self.models.reader.start(sound, self.names)
             try:
-                text = with_name(better(self.reading.result(timeout=2), text))
+                text = with_name(better(self.reading.result(timeout=READER_SECONDS), text))
+            except TimeoutError:
+                logging.info("The careful reader was too slow, so the quick text is used")
             except Exception:
                 logging.exception("The careful reader failed, so the quick text is used")
             self.reading = None

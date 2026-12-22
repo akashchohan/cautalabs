@@ -2,10 +2,10 @@
   <title>Cauta</title>
   <!-- Three waves woven into one ring: you, your memory and your machines. The page draws the same ring, moving. -->
   <defs>
-    <radialGradient id="bg" cx=".3" cy=".2" r="1.1"><stop offset="0" stop-color="#2b2b2e"/><stop offset=".6" stop-color="#151517"/><stop offset="1" stop-color="#0b0b0c"/></radialGradient>
-    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#8e8e93"/><stop offset="1" stop-color="#3f3f44"/></linearGradient>
-    <linearGradient id="b" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#55555b"/><stop offset=".55" stop-color="#c9c9ce"/><stop offset="1" stop-color="#77777d"/></linearGradient>
-    <radialGradient id="glow"><stop offset=".45" stop-color="#8e8e93" stop-opacity="0"/><stop offset=".68" stop-color="#ffffff" stop-opacity=".16"/><stop offset="1" stop-color="#8e8e93" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bg" cx=".3" cy=".2" r="1.1"><stop offset="0" stop-color="#17263f"/><stop offset=".6" stop-color="#0a0f1c"/><stop offset="1" stop-color="#05070d"/></radialGradient>
+    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8ff7e1"/><stop offset=".5" stop-color="#46b7ff"/><stop offset="1" stop-color="#5a6bff"/></linearGradient>
+    <linearGradient id="b" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc09a"/><stop offset=".55" stop-color="#ff6f91"/><stop offset="1" stop-color="#8a6cff"/></linearGradient>
+    <radialGradient id="glow"><stop offset=".45" stop-color="#46b7ff" stop-opacity="0"/><stop offset=".68" stop-color="#4fc0ff" stop-opacity=".42"/><stop offset="1" stop-color="#46b7ff" stop-opacity="0"/></radialGradient>
   </defs>
   <rect width="256" height="256" rx="60" fill="url(#bg)"/>
   <circle cx="128" cy="128" r="116" fill="url(#glow)"/>

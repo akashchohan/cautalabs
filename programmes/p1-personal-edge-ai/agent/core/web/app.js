@@ -449,22 +449,28 @@ const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
 const HUMAN = [ // name, choice, what to expect
   ["Simple", NATURAL, "Chatterbox Turbo. The quickest. 3 GB"],
-  ["Quick Drama, bright", "natural-turbo-2", "Drama's speaker in the quick voice. 3 GB"],
-  ["Quick Drama, warm", "natural-turbo-3", "Drama's speaker in the quick voice. 3 GB"],
-  ["Quick Drama, deep", "natural-turbo-4", "Drama's speaker in the quick voice. 3 GB"],
+  ["Quick Drama, bright", "natural-turbo-2", "Drama's speaker, and it starts in 0.4 s. 3 GB"],
+  ["Quick Drama, warm", "natural-turbo-3", "Drama's speaker, and it starts in 0.4 s. 3 GB"],
+  ["Quick Drama, deep", "natural-turbo-4", "Drama's speaker, and it starts in 0.4 s. 3 GB"],
   ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. Slower to start. 3 GB"],
   ["VoxCPM2, man", "natural-vox-2", "Studio sound, natural pauses. Slower to start. 3 GB"],
   ["Orpheus, Tara", "natural-orpheus-1", "Made for human speech, laughs and sighs. 3 GB"],
   ["Orpheus, Leah", "natural-orpheus-2", "Made for human speech, laughs and sighs. 3 GB"],
   ["Orpheus, Leo", "natural-orpheus-3", "Made for human speech, laughs and sighs. 3 GB"],
   ["Orpheus, Dan", "natural-orpheus-4", "Made for human speech, laughs and sighs. 3 GB"],
-  ["Drama, bright", "natural-drama-1", "Many moods. Heavy: 24 GB"],
-  ["Drama, warm", "natural-drama-2", "Many moods. Heavy: 24 GB"],
-  ["Drama, deep", "natural-drama-3", "Many moods. Heavy: 24 GB"],
+  ["Drama, bright", "natural-drama-1", "Many moods, but it lags behind the text. 24 GB"],
+  ["Drama, warm", "natural-drama-2", "Many moods, but it lags behind the text. 24 GB"],
+  ["Drama, deep", "natural-drama-3", "Many moods, but it lags behind the text. 24 GB"],
 ];
 let onMac = null; // the voices that are really on the Mac
 const offered = () => HUMAN.filter(([, choice]) => !onMac || onMac.includes(choice.split("-")[1] ?? "turbo"));
 if (localStorage.getItem("voice") === "natural-turbo") localStorage.setItem("voice", NATURAL);
+// Once: from the big Drama, which is barely quicker than speech, to the same speaker in the quick voice. It can be chosen again.
+if (!localStorage.getItem("quick-drama")) {
+  const big = /^natural-drama-(\d)$/.exec(localStorage.getItem("voice"));
+  if (big) localStorage.setItem("voice", `natural-turbo-${Number(big[1]) + 1}`);
+  localStorage.setItem("quick-drama", "yes");
+}
 
 // How loud and how fast you want it. Both work at once, also in the middle of an answer.
 const loudness = () => Number(localStorage.getItem("loud") ?? 1), pace = () => Number(localStorage.getItem("pace") ?? 1);
@@ -1430,7 +1436,7 @@ function showTheme(theme = localStorage.getItem("theme") ?? "auto") {
   const light = theme === "light" || (theme === "auto" && systemLight.matches);
   for (const page of [document, apart?.document]) if (page) page.documentElement.dataset.theme = theme;
   ring.light = light;
-  document.querySelector('meta[name="theme-color"]').content = light ? "#f4f4f3" : "#0b0b0c";
+  document.querySelector('meta[name="theme-color"]').content = light ? "#f5f6f8" : "#000000";
   byId("theme-button").querySelector("use").setAttribute("href", light ? "#i-moon" : "#i-sun");
   byId("theme-button").title = light ? "Switch to dark" : "Switch to light";
   byId("theme-button").onclick = () => showTheme(light ? "dark" : "light");

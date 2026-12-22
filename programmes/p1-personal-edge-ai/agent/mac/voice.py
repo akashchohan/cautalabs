@@ -11,7 +11,9 @@ Try it alone:  .venv/bin/python voice.py --try drama out.wav "Hello. [sigh] What
 """
 
 import base64
+import contextlib
 import gc
+import io
 import json
 import logging
 import os
@@ -30,6 +32,7 @@ import mlx.nn as nn
 import numpy as np
 from mlx.utils import tree_map_with_path
 from mlx_audio.lm.models.cache import KVCache
+from mlx_audio.tts.models.chatterbox_turbo.chatterbox_turbo import S3GEN_SIL, punc_norm
 from mlx_audio.tts.utils import load_model
 
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
@@ -62,7 +65,7 @@ def tidy(text: str, sounds: dict[str, str]) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def sentences(text: str, least: int = 60) -> list[str]:
+def sentences(text: str, least: int = 60, cut: bool = True) -> list[str]:
     """For voices that make a whole sentence at a time: the first one alone, so it is heard soon, then longer pieces."""
     pieces: list[str] = []
     for part in re.split(r"(?<=[.!?…])\s+", text):
@@ -70,8 +73,8 @@ def sentences(text: str, least: int = 60) -> list[str]:
             pieces[-1] += " " + part
         elif part:
             pieces.append(part)
-    if pieces and len(pieces[0]) > 45 and (cut := re.match(r".{7,70}?[,;:]\s", pieces[0])):
-        pieces[:1] = [cut[0].strip(), pieces[0][cut.end() :]]  # begin with the first few words, so it is heard sooner
+    if cut and pieces and len(pieces[0]) > 45 and (few := re.match(r".{7,70}?[,;:]\s", pieces[0])):
+        pieces[:1] = [few[0].strip(), pieces[0][few.end() :]]  # begin with the first few words, so it is heard sooner
     return pieces
 
 
@@ -94,10 +97,45 @@ class Turbo:
             self.who[speaker] = self.model._conds
         self.model._conds = self.who.get(speaker, self.who["1"])
         text = re.sub(r"\[pause\]", "...", text, flags=re.IGNORECASE)
-        for sentence in sentences(tidy(text, {name: name for name in self.KNOWS})):
-            for part in self.model.generate(sentence, max_tokens=800):
-                yield self.model.sample_rate, np.array(part.audio)
+        for sentence in sentences(tidy(text, {name: name for name in self.KNOWS}), cut=False):
+            for sound in self._speak(sentence):
+                yield self.model.sample_rate, sound
         mx.clear_cache()
+
+    # Speech is made in small steps, 25 a second. The first sound is made from the first few, the next ones from more
+    # and more: small pieces are heard sooner, but each one costs the work of all the steps before it again.
+    STEPS = (18, 46, 120, 300)
+    JOIN = 480  # 20 ms where one piece fades into the next, so no join can be heard
+
+    def _speak(self, sentence: str) -> Iterator[np.ndarray]:
+        who = self.model._conds
+        words = mx.array(self.model.tokenizer(punc_norm(sentence), return_tensors="np").input_ids)
+        steps: list[int] = []
+        goals, goal, given, tail = iter(self.STEPS), 0, 0, None
+        goal = next(goals)
+        for some, last in self.model.t3.inference_turbo_stream(t3_cond=who.t3, text_tokens=words, chunk_size=2, max_gen_len=800):
+            steps += [n for n in np.array(some)[0].tolist() if n < 6561]  # the numbers above are marks, not sounds
+            if not steps or not last and len(steps) < goal:
+                continue
+            goal = next(goals, 10_000)
+            wave = self._sound(steps + [S3GEN_SIL] * 5 if last else steps, last)
+            piece = wave[given:].copy()
+            if tail is not None and len(piece) >= self.JOIN:
+                fade = np.linspace(0, 1, self.JOIN, dtype=np.float32)
+                piece[: self.JOIN] = piece[: self.JOIN] * fade + tail * (1 - fade)
+            if not last:
+                if len(piece) <= self.JOIN:
+                    continue
+                piece, tail = piece[: -self.JOIN], piece[-self.JOIN :]
+                given = len(wave) - self.JOIN
+            yield piece
+
+    def _sound(self, steps: list[int], last: bool) -> np.ndarray:
+        with contextlib.redirect_stdout(io.StringIO()):  # it prints a line for every piece
+            wave, _ = self.model.s3gen.inference_stream(
+                speech_tokens=mx.array([steps], dtype=mx.int32), ref_dict=self.model._conds.gen, n_cfm_timesteps=2, is_final=last
+            )
+        return np.array(wave).reshape(-1)
 
 
 class Vox:

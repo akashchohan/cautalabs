@@ -12,12 +12,16 @@ import re
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import tabs
 from browser import RISKY, NeedsYes
 
 APP = Path("/Applications") / "Cauta Hands.app/Contents/MacOS/CautaHands"
+RING = Path.home() / "Library/Application Support/Cauta/pointer"
+RING_SECONDS = 3
 # Other assistants, passwords, and macOS's own permission questions.
 NEVER = re.compile(r"anthropic|claude|antigravity|keychain|password|bitwarden|securityagent|usernotificationcenter|tccd|loginwindow", re.IGNORECASE)
 NEVER_SITES = ("claude.ai", "antigravity.google")
@@ -29,6 +33,12 @@ CLOSES = re.compile(r"(cmd|command)\+(shift\+|alt\+|option\+)*(delete|backspace)
 DISPLAYS = """ObjC.import("AppKit"); const all = $.NSScreen.screens, high = all.objectAtIndex(0).frame.size.height, out = [];
 for (let i = 0; i < all.count; i++) { const s = all.objectAtIndex(i), box = r => [r.origin.x, high - r.origin.y - r.size.height, r.size.width, r.size.height];
   out.push({ name: ObjC.unwrap(s.localizedName), box: box(s.frame), free: box(s.visibleFrame) }); } JSON.stringify(out)"""
+# In System Settings only these ask: they decide who may use this Mac, and what is erased.
+SERIOUS = re.compile(r"privacy|security|passw|touch id|users|login|allow|firewall|filevault|sharing|remote|reset|erase|delete|transfer|accessibility|recording|full disk", re.IGNORECASE)
+# These words say nothing by themselves, so what is written next to the button counts too.
+VAGUE = re.compile(r"\W*(ok|okay|yes|confirm|continue|next|done|proceed|submit|got it)?\W*", re.IGNORECASE)
+# Enter sends something here. In Notes or Finder it does not.
+TALKS = re.compile(r"messages|mobilesms|whatsapp|slack|teams|discord|telegram|signal|mail|outlook|zoom|safari|chrome|firefox|edge|brave|arc", re.IGNORECASE)
 SENDS = re.compile(r"(^|[+, ])(return|enter)$")
 MISSING = (
     "Cauta may not use the screen yet. Tell the user: open System Settings, Privacy & Security, and switch on "
@@ -60,12 +70,15 @@ class Screen:
         self.last = {}  # where the last picture was taken, to turn its pixels into places
         self.pictures = {}  # the same for each display, so a drag can go from one to the other
         self.marks = {}
+        self.ring, self.hiding = None, None  # Cauta's sign beside the cursor, and the clock that takes it away
         self.known, self.known_at = [], 0.0  # the displays, looked up again after a few seconds
 
     def do(self, job: dict) -> dict:
         with self.lock:
+            if job.get("action") not in ("see", "picture"):
+                self._ring()
             action = job.get("action")
-            if action not in ("see", "picture", "whole_picture", "front", "window", "zoom", "move", "click", "drag", "scroll", "type", "key"):
+            if action not in ("see", "picture", "whole_picture", "front", "window", "zoom", "tab", "move", "click", "drag", "scroll", "type", "key"):
                 raise ValueError("Unknown screen action")
             if action == "see":
                 return {"text": self._see(job.get("app"))}
@@ -74,6 +87,15 @@ class Screen:
             if action == "window":
                 done = self._window(job)
                 return {"text": done if job.get("brief") else f"{done}\n{self._see()}"}
+            if action == "tab":
+                done = self._tab(job)
+                if job.get("brief"):
+                    return {"text": done}
+                time.sleep(0.6 if job.get("way") != "new" else 1.5)  # a page needs a moment
+                try:
+                    return {"text": f"{done}\n{self._see(str(self._their_browser(job)[1]))}"}
+                except ValueError as problem:
+                    return {"text": f"{done} {problem}"}
             if action == "zoom":
                 way = {"in": "cmd+=", "out": "cmd+-", "reset": "cmd+0"}[job.get("way") or "in"]
                 self._keys("key", {**job, "keys": ", ".join([way] * max(1, min(8, int(job.get("times") or 2))))})
@@ -83,11 +105,27 @@ class Screen:
                 self._hands("front", app=str(job.get("app") or ""), window=str(job.get("window") or ""))
             else:
                 self._act(action, job)
-            time.sleep(0.45)  # let the app show the result
+                if job.get("brief"):
+                    return {"text": "Done."}
+            time.sleep(0.3)  # let the app show the result
             try:
                 return {"text": f"Sent. Check below that it had the effect you wanted; if not, look again or try another way.\n{self._see()}"}
             except ValueError as problem:  # it was done, even if what is in front now may not be looked at
                 return {"text": f"Sent, do not repeat it. But the new view cannot be shown: {problem}"}
+
+    def now(self) -> str:
+        """The window in front on each display, in one line. Only titles, and never those of apps Cauta leaves alone."""
+        if not self.lock.acquire(timeout=0.2):
+            return ""
+        try:
+            windows, displays, front = self._find("")[1], self._displays(), {}
+            for window in windows:
+                front.setdefault(self._on(window, displays), f"{window['app']}: {window['title'][:80] or 'no title'}")
+            return "ON THEIR SCREEN " + "; ".join(f"display {number}: {what}" for number, what in sorted(front.items()))
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            return ""
+        finally:
+            self.lock.release()
 
     def may(self, ask: bool = False) -> dict:
         """Which permissions the owner has given. With ask, macOS shows its own questions."""
@@ -101,21 +139,31 @@ class Screen:
 
     def _see(self, app: str | None = None) -> str:
         seen = self._hands("see", app=self._pid(app))
-        self._allowed(seen)
+        try:
+            self._allowed(seen)
+        except ValueError as problem:  # the page may not be read, but what else is open there is useful
+            raise ValueError(f"{problem}\n{self._tabs(seen['app'], seen['pid'])}".strip()) from None
+        named = [(i, t) for i, t in enumerate(seen["things"]) if t and (t["label"] or t["value"] or t["kind"] in ("box", "password box"))]
         lines = [f"[{i}] {t['kind']}: {t['label']}" + (f" = {t['value']}" if t["value"] else "")
                  + (" (chosen)" if t.get("chosen") else "") + (" (off)" if t.get("off") else "")
-                 for i, t in enumerate(seen["things"]) if t and (t["label"] or t["value"] or t["kind"] in ("box", "password box"))]  # fmt: skip
+                 for i, t in named if t["kind"] != "menu"]  # fmt: skip
+        menus = [f"[{i}] {t['label']}" for i, t in named if t["kind"] == "menu"]
         own = self._own_pid()
-        displays = self._displays()
+        with ThreadPoolExecutor(1) as aside:  # macOS answers both at the same time
+            open_tabs = aside.submit(self._tabs, seen["app"], seen["pid"])
+            displays = self._displays()
+            open_tabs = open_tabs.result()
         others = [f"{w['app']}{f' (display {self._on(w, displays)})' if len(displays) > 1 else ''}{' (your own browser window: use the browser tool for it)' if w['pid'] == own else ''}: {w['title'] or 'no title'}"
                   for w in seen["windows"] if not NEVER.search(w["app"])]  # fmt: skip
-        return (
+        return (  # what can be clicked comes before the long text, because a quick model overlooks it at the end
             f"IN FRONT: {seen['app']} | {seen['title']}{' | ' + seen['address'] if seen['address'] else ''}\n"
             f"DISPLAYS: {self._describe(displays)}\n"
-            f"WINDOWS, front to back: {'; '.join(others[:14])}\n"
-            f"TEXT:\n{chr(10).join(seen['text'])[:5000]}\n\nON SCREEN NOW:\n" + "\n".join(lines)
+            f"WINDOWS, front to back: {'; '.join(others[:14])}\n" + open_tabs
+            + "YOU CAN CLICK:\n" + "\n".join(lines)
             + ("\nThere is more than this. Scroll, or take a picture." if seen["full"] else "")
-            + ("" if len(lines) > 3 else "\nThis app describes itself badly, so take a picture and click by x and y.")
+            + ("" if len(lines) + len(menus) > 3 else "\nThis app describes itself badly, so take a picture and click by x and y.")
+            + (f"\nMENUS: {'; '.join(menus)}" if menus else "")
+            + f"\n\nOTHER TEXT:\n{chr(10).join(seen['text'])[:5000]}"
         )  # fmt: skip
 
     def _picture(self, job: dict, whole: bool) -> dict:
@@ -139,6 +187,8 @@ class Screen:
         if action in ("type", "key"):
             return self._keys(action, job)
         place = self._place(job)
+        if action == "scroll" and not place:
+            place = self._middle(job)
         spot = self._hands("what", **place) if place else {}
         if place:
             self._allowed(spot)
@@ -160,7 +210,8 @@ class Screen:
             self._approach(spot)
         if action == "scroll":
             way = job.get("way") or "down"
-            far = {"down": 600, "up": -600, "top": -30000, "bottom": 30000, "right": 600, "left": -600}[way]
+            step = 600 * max(1, min(10, int(job.get("times") or 1)))
+            far = {"down": step, "up": -step, "top": -60000, "bottom": 60000, "right": step, "left": -step}[way]
             return self._hands("scroll", **place, far=far, across=way in ("left", "right"))
         if not place:
             raise ValueError("Say where: a number from the list, or x and y in the last picture")
@@ -168,8 +219,9 @@ class Screen:
             label = spot["label"]
             if self._careful(spot):
                 raise NeedsYes(f"Click “{label or 'something without a name'}” in {spot['app']}, which can change this Mac", True)
-            if spot["kind"] != "link" and RISKY.search(label) or spot["near"] and spot["kind"] == "button":
-                raise NeedsYes(f"Click “{label}” in {spot['app']}{chr(10) + 'Next to it: ' + spot['near'] if spot['near'] else ''}")
+            near = f"\nNext to it: {spot['near']}" if spot["near"] and VAGUE.fullmatch(label) else ""
+            if spot["kind"] != "link" and RISKY.search(label) or near and spot["kind"] == "button":
+                raise NeedsYes(f"Click “{label or 'a button without a name'}” in {spot['app']}{near}")
         # A number is looked up again by the app, so the thing may have moved a little meanwhile.
         self._hands(action, **place, button=str(job.get("button") or "left"), times=int(job.get("times") or 1))
 
@@ -187,7 +239,7 @@ class Screen:
                 raise NeedsYes(f"{does} in {here['app']}, which can change this Mac", True)
             if action == "key" and CLOSES.search(words.lower()):
                 raise NeedsYes(f"{does} in {here['app']}, delete what is selected")
-            if "\n" in words or action == "key" and SENDS.search(words.lower()) and here["kind"] == "box" and "search" not in here["label"].lower():
+            if TALKS.search(here.get("bundle") or "") and ("\n" in words or action == "key" and SENDS.search(words.lower()) and here["kind"] == "box" and "search" not in here["label"].lower()):
                 raise NeedsYes(f"{does} and press Enter in {here['app']} ({here['title']})")
         self._hands(action, **{"words" if action == "type" else "keys": words})
 
@@ -269,6 +321,70 @@ class Screen:
             if found := [w for w in windows if fits(w)] if wanted else windows:
                 return found[0], windows
         raise ValueError(f"No open window fits “{wish}”. If the app has none, open it first" if wish else "No window is open")
+
+    def _middle(self, job: dict) -> dict:
+        """Where to scroll when no place is given: the middle of the window that is meant, brought to the front."""
+        window, windows = self._find(str(job.get("window") or job.get("app") or ""))
+        if window["id"] != windows[0]["id"]:
+            self._hands("front", app=str(window["pid"]), window=window["title"])
+            time.sleep(0.25)
+        x, y, wide, high = window["box"]
+        for across, down in ((.5, .55), (.5, .75), (.35, .5), (.65, .5), (.5, .3)):
+            spot = {"x": x + wide * across, "y": y + high * down}
+            if self._hands("what", **spot)["pid"] == window["pid"]:
+                return spot
+        raise ValueError(f"{window['app']} is covered by another window")
+
+    # ---- Tabs of the owner's browser ----
+
+    def _their_browser(self, job: dict) -> tuple[str, int]:
+        """The owner's Safari or Chrome and its process: the one named, else the one whose window is furthest in front."""
+        named, own = str(job.get("app") or "").lower(), self._own_pid()
+        for window in self._hands("see", app="Dock")["windows"]:
+            if window["app"] in tabs.BROWSERS and window["pid"] != own and named in window["app"].lower():
+                return window["app"], window["pid"]
+        return next((name for name in tabs.BROWSERS if named and named in name.lower()), "Safari"), 0
+
+    def _tabs(self, app: str, pid: int) -> str:
+        if app not in tabs.BROWSERS or pid == self._own_pid():
+            return ""
+        try:
+            return f"TABS of {app}: {self._tab_list(tabs.ask(app, pid))}\n"
+        except (ValueError, subprocess.TimeoutExpired):
+            return ""
+
+    @staticmethod
+    def _tab_list(all_tabs: list[dict]) -> str:
+        def words(tab: dict) -> str:
+            host = urlsplit(tab["address"]).hostname or ""
+            private = any(host == s or host.endswith("." + s) for s in NEVER_SITES)
+            return f"{tab['number']}{' (in front)' if tab['front'] else ''} {host if private else tab['title'][:60] or host or 'empty'}"
+        return "; ".join(words(tab) for tab in all_tabs[:40])
+
+    def _tab(self, job: dict) -> str:
+        (browser, pid), way = self._their_browser(job), job.get("way") or "switch"
+        if way not in ("switch", "close", "new"):
+            raise ValueError("way must be switch, close or new")
+        if way == "new":
+            address = str(job.get("words") or "").strip()
+            if address and "://" not in address:
+                address = f"https://{address}"
+            if address and urlsplit(address).scheme not in ("http", "https"):
+                raise ValueError("Only web addresses can be opened")
+            if not pid:
+                subprocess.run(["open", "-a", browser, *([address] if address else [])], check=True, timeout=8)
+                return f"Opened {browser}."
+            tabs.ask(browser, pid, "new", "", address)
+            self._hands("front", app=str(pid), window="")
+            return "Opened a new tab."
+        all_tabs = tabs.ask(browser, pid) if pid else []
+        if OWN.search(tabs.pick(all_tabs, "")["address"]) and not job.get("words") and job.get("number") is None and way == "close":
+            raise ValueError("The tab in front is Cauta itself. Say which tab to close")
+        tab = tabs.pick(all_tabs, str(int(job["number"])) if job.get("number") is not None else str(job.get("words") or ("" if way == "close" else "next")))
+        tabs.ask(browser, pid, way, str(tab["number"]))
+        if way == "switch":
+            self._hands("front", app=str(pid), window="")
+        return f"{'Closed' if way == 'close' else 'In front now'}: {tab['title'][:80] or 'the tab'}."
 
     def _inside(self, wish: str, start: dict) -> dict:
         """A free spot in another window, to drop something there."""
@@ -364,16 +480,45 @@ class Screen:
 
     @staticmethod
     def _careful(spot: dict) -> bool:
-        return bool(CAREFUL.search(spot.get("bundle") or ""))
+        bundle = spot.get("bundle") or ""
+        if re.search(r"systempreferences|systemsettings", bundle, re.IGNORECASE):
+            return bool(SERIOUS.search(f"{spot.get('label')} {spot.get('title')}"))
+        return bool(CAREFUL.search(bundle))
 
     @staticmethod
     def _allowed(spot: dict) -> None:
         address = spot.get("address") or ""
         host = urlsplit(address).hostname or ""
         if NEVER.search(spot.get("bundle") or "") or any(host == s or host.endswith("." + s) for s in NEVER_SITES):
-            raise ValueError(f"Cauta does not look into or touch {spot.get('app') or 'that app'}. The user does that themself")
+            what = f"The page in front in {spot.get('app')} is {host}, which" if host else spot.get("app") or "That app"
+            raise ValueError(f"{what} Cauta leaves alone; the user does that themself." + (" Everything else in this browser is fine: go to another tab with action tab" if host else ""))
         if OWN.search(address) or (spot.get("title") or "") == "Cauta":
-            raise ValueError("That is Cauta's own page. Cauta never presses its own buttons. Bring the app you need to the front first")
+            raise ValueError("That is Cauta's own page. Cauta never presses its own buttons. Go to another tab with action tab, or bring the app you need to the front")
+
+    # ---- The ring beside the cursor ----
+
+    def _ring(self) -> None:
+        """Show Cauta's ring beside the cursor until 3 quiet seconds have passed."""
+        if not RING.exists():
+            return
+        try:
+            if self.ring is None or self.ring.poll() is not None:
+                self.ring = subprocess.Popen([str(RING)], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+            self.ring.stdin.write("show\n")
+            if self.hiding:
+                self.hiding.cancel()
+            self.hiding = threading.Timer(RING_SECONDS, self._no_ring, [self.ring])
+            self.hiding.daemon = True
+            self.hiding.start()
+        except OSError:
+            self.ring = None  # only decoration, so never a reason to fail
+
+    @staticmethod
+    def _no_ring(ring: subprocess.Popen) -> None:
+        try:
+            ring.stdin.write("hide\n")
+        except (OSError, ValueError):
+            pass
 
     # ---- The small app ----
 

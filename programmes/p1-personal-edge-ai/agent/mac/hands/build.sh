@@ -4,6 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 app="/Applications/Cauta Hands.app"
+# The ring beside the cursor is a program of its own: it needs no permission, so it may change at any time.
+ring="$HOME/Library/Application Support/Cauta/pointer"
+if [ ! -x "$ring" ] || [ pointer.swift -nt "$ring" ]; then
+  mkdir -p "$(dirname "$ring")"
+  swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx15.0" -o "$ring" pointer.swift
+  echo "Built the ring beside the cursor."
+fi
 now=$(shasum < hands.swift | cut -d' ' -f1)
 if [ "$(cat "$app/Contents/Resources/source" 2>/dev/null)" = "$now" ]; then echo "Cauta Hands is up to date."; exit; fi
 new=$(mktemp -d)

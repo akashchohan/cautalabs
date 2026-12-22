@@ -6,12 +6,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "mac"))
+import tabs  # noqa: E402
+from browser import NeedsYes  # noqa: E402
 from screen import Screen  # noqa: E402
 
 DISPLAYS = [
     {"name": "Wide", "box": [0, 0, 5120, 1440], "free": [0, 30, 5120, 1328]},
     {"name": "Small", "box": [-1920, 360, 1920, 1080], "free": [-1920, 390, 1920, 1050]},
 ]
+
+
+patch("screen.RING", Path("/nowhere")).start()  # no ring beside the cursor while testing
 
 
 class Pretend(Screen):
@@ -25,7 +30,7 @@ class Pretend(Screen):
             {"app": "Finder", "pid": 2, "id": 3, "title": "Photos", "box": [-1800, 500, 800, 600]},
             {"app": "Passwords", "pid": 3, "id": 4, "title": "Passwords", "box": [0, 40, 500, 500]},
         ]
-        self.asked = []
+        self.asked, self.spot, self.scrolled = [], {}, None
         cursor = patch("screen.cursor", lambda: tuple(self.cursor))
         cursor.start()
         self.dropped, self.cursor, self.drags = None, [2500, 50], 0
@@ -53,10 +58,12 @@ class Pretend(Screen):
                     raise ValueError("The user moved the mouse")
                 self.cursor = list(goal)
         if action == "see":
-            return {"cursor": self.cursor, "windows": [dict(w) for w in self.windows], "title": "", "app": "", "things": [], "text": [], "full": False, "address": ""}
+            return {"pid": 0, "cursor": self.cursor, "windows": [dict(w) for w in self.windows], "title": "", "app": "", "things": [], "text": [], "full": False, "address": ""}
+        if action == "scroll":
+            self.scrolled = self._at(job["x"], job["y"])["title"]
         if action == "what":
             w = self._at(job["x"], job["y"])
-            return {"x": job["x"], "y": job["y"], "pid": w.get("pid", 0), "kind": "", "app": w.get("app", ""), "title": w.get("title", ""), "label": "file", "near": ""}
+            return {"x": job["x"], "y": job["y"], "pid": w.get("pid", 0), "kind": "", "app": w.get("app", ""), "title": w.get("title", ""), "label": "file", "near": ""} | self.spot
         if action == "front":
             self.windows.sort(key=lambda w: (str(w["pid"]), w["title"]) != (job["app"], job["window"]))
         if action == "drag":
@@ -78,10 +85,18 @@ class Pretend(Screen):
         return [round(n) for n in next(w["box"] for w in self.windows if w["title"] == title)]
 
 
+TABS = [
+    {"number": 1, "title": "BBC News", "address": "https://www.bbc.com/news", "front": False, "window": 1},
+    {"number": 2, "title": "My chat", "address": "https://claude.ai/chat/1", "front": True, "window": 1},
+    {"number": 3, "title": "Flights", "address": "https://example.com/flights", "front": False, "window": 1},
+]
+
+
 @patch("screen.time.sleep", lambda seconds: None)
 class ScreenTest(unittest.TestCase):
     def tearDown(self):
         patch.stopall()
+        patch("screen.RING", Path("/nowhere")).start()
 
     def test_a_window_goes_to_the_other_display_and_fits(self):
         screen = Pretend()
@@ -127,6 +142,42 @@ class ScreenTest(unittest.TestCase):
     def test_it_says_which_window_is_where(self):
         self.assertIn("Finder (display 2): Photos", Pretend()._see())
         self.assertIn("2 = Small, 1920 by 1080, to the left of 1", Pretend()._see())
+
+
+    def test_it_scrolls_the_window_that_is_meant(self):
+        screen = Pretend()
+        for app, title in {"": "Downloads", "Photos": "Photos"}.items():  # never Cauta's own page, which is in front
+            screen.do({"action": "scroll", "way": "down", "app": app, "brief": True})
+            self.assertEqual(screen.scrolled, title)
+
+    def test_what_asks_and_what_does_not(self):
+        def asks(**spot):
+            screen = Pretend()
+            screen.spot = {"kind": "button", **spot}
+            try:
+                screen.do({"action": "click", "x": 0, "y": 0, "number": 1, "brief": True})
+            except NeedsYes as question:
+                return str(question)
+            return ""
+        self.assertEqual(asks(label="Play", near="Share this. Delete your account"), "")
+        self.assertEqual(asks(label=""), "")
+        self.assertEqual(asks(label="Wi-Fi", bundle="com.apple.systempreferences"), "")
+        self.assertIn("Privacy", asks(label="Privacy & Security", bundle="com.apple.systempreferences"))
+        self.assertIn("Delete 3 files?", asks(label="OK", near="Delete 3 files?"))
+        self.assertIn("Send", asks(label="Send"))
+        self.assertTrue(asks(label="x", bundle="com.apple.Terminal"))
+
+    def test_tabs(self):
+        screen = Pretend()
+        listed = screen._tab_list(TABS)
+        self.assertIn("1 BBC News", listed)
+        self.assertNotIn("My chat", listed)  # only that it is claude.ai
+        for wish, number in {"next": 3, "previous": 1, "bbc": 1, "flights": 3, "": 2, "3": 3}.items():
+            self.assertEqual(tabs.pick(TABS, wish)["number"], number, wish)
+        with self.assertRaises(ValueError):
+            tabs.pick(TABS, "weather")
+        with self.assertRaisesRegex(ValueError, "claude.ai.*another tab"):
+            screen._allowed({"app": "Safari", "address": "https://claude.ai/chat/1"})
 
 
 if __name__ == "__main__":

@@ -6,10 +6,10 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
 {
   const canvas = document.getElementById("ring"), pen = canvas.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const WAVES = [ // on dark, then on light
-    { phase: 0, width: .085, colours: ["#ffffff", "#8e8e93", "#3f3f44"], onLight: ["#111111", "#6f6f73", "#b9b9bd"] },
-    { phase: 1.9, width: .068, colours: ["#55555b", "#c9c9ce", "#77777d"], onLight: ["#c4c4c8", "#4a4a4e", "#8d8d92"] },
-    { phase: 3.9, width: .036, colours: ["#ffffff", "#ececee", "#ffffff"], onLight: ["#000000", "#222224", "#000000"] },
+  const WAVES = [
+    { phase: 0, width: .085, colours: ["#8ff7e1", "#46b7ff", "#5a6bff"] },
+    { phase: 1.9, width: .068, colours: ["#ffc09a", "#ff6f91", "#8a6cff"] },
+    { phase: 3.9, width: .036, colours: ["#ffffff", "#dff3ff", "#ffffff"], onLight: ["#1d3f8f", "#27519e", "#1d3f8f"] },
   ];
   const MOODS = { // how far it waves, how fast it moves and turns
     idle: [.09, .5, .05], listening: [.1, .9, .1], home: [.15, 2.2, .5], cloud: [.16, 2.6, .8], speaking: [.1, 1.6, .12],
@@ -37,8 +37,7 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
     const middle = size / 2, radius = size * (.28 + loud * .03);
     pen.clearRect(0, 0, size, size);
     const glow = pen.createRadialGradient(middle, middle, radius * .45, middle, middle, size * .5);
-    const shine = ring.light ? "0 0 0" : "255 255 255", much = ring.light ? .07 : .12;
-    glow.addColorStop(0, `rgb(${shine} / 0)`); glow.addColorStop(.42, `rgb(${shine} / ${much + loud * .3})`); glow.addColorStop(1, `rgb(${shine} / 0)`);
+    glow.addColorStop(0, "#46b7ff00"); glow.addColorStop(.42, `rgb(79 192 255 / ${.24 + loud * .4})`); glow.addColorStop(1, "#46b7ff00");
     pen.fillStyle = glow;
     pen.fillRect(0, 0, size, size);
     pen.lineJoin = "round";

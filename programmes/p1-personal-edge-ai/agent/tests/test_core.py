@@ -553,9 +553,8 @@ class CoreTest(AioHTTPTestCase):
             self.assertTrue(await call("mac_applescript", purpose="Beep", script="beep"))
             self.assertEqual(cards, ["beep"])  # the whole script was shown
             self.assertTrue(await call("mac_open", target="https://example.com/a?b=1"))  # the user's own words
-            self.assertTrue(await call("mac_open", target="https://www.youtube.com/results?search_query=x", their_browser=True))
-            # Its own window, where it can go on clicking, unless the user names their browser.
-            self.assertEqual((len(cards), jobs), (1, ["applescript", "browser", "open"]))
+            self.assertTrue(await call("mac_open", target="https://www.youtube.com/results?search_query=x"))
+            self.assertEqual((len(cards), jobs), (1, ["applescript", "screen", "screen"]))  # new tabs in the user's own browser
             press = "no"
             self.assertFalse(await call("mac_open", target="https://evil.example/?secret=1"))
             self.assertFalse(await call("mac_applescript", purpose="Beep", script="beep"))

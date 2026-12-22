@@ -196,7 +196,7 @@ class Browser:
             raise ValueError("Passwords, codes and card numbers are typed by the owner, never by Cauta")
         # A plain link only moves to another page. A button may act, so its words decide.
         acts = not thing["link"] or thing["link"].startswith("javascript:")
-        if not job.get("yes") and (RISKY.search(label) or (acts and (thing["sends"] or not label))):
+        if not job.get("yes") and (RISKY.search(label) and (acts or len(label.split()) < 4) or acts and thing["sends"]):
             raise NeedsYes(f"Press “{label or 'a button without a name'}” on {self._where()}{self._near(thing)}")
         before = self._pages()
         self._press(thing)
