@@ -42,3 +42,12 @@ wandb/
 
 # Firmware secrets
 secrets.h
+
+# Cauta's private data: conversations, memory, logs
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.log
+logs/
