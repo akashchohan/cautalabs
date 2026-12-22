@@ -4,13 +4,14 @@ import asyncio
 import json
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import CAMERA, CLAUDE, GUARD, make_app
+from core.app import CAMERA, CLAUDE, GUARD, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -180,8 +181,9 @@ class CoreTest(AioHTTPTestCase):
             await self.log_in()
             self.assertIn("heard", (await self.send("ask gemini hello"))["result"]["text"])
 
-    async def test_camera(self):
-        await self.log_in()
+    @contextmanager
+    def fake_camera(self):
+        """A stand-in camera. Yields the list of commands it was given."""
         moves = []
 
         async def fake_start(*command):
@@ -189,21 +191,104 @@ class CoreTest(AioHTTPTestCase):
                 program = "import sys,time\nwhile 1: sys.stdout.buffer.write(b'--x\\r\\nContent-length: 4\\r\\n\\r\\nJPEG\\r\\n'); sys.stdout.flush(); time.sleep(.005)"
                 command = (sys.executable, "-c", program)
             else:
-                moves.append(command[-1])
+                moves.append(command[-1].removeprefix("--set-ctrl="))
                 command = ("true",)
             return await asyncio.create_subprocess_exec(*command, stdin=-3, stdout=-1, stderr=-1)
 
-        with patch("core.camera._start", fake_start), patch("core.camera.TURN_SECONDS", 0.01):
-            self.client.app[CAMERA].position["pan_absolute"] = 530000
+        def fake_tracking(on):
+            moves.append(f"tracking {on}")
+            return on
+
+        with (
+            patch("core.camera._start", fake_start),
+            patch("core.camera.turn_seconds", lambda degrees: 0.01),
+            patch("core.camera.tracking.set_tracking", fake_tracking),
+        ):
+            yield moves
+
+    async def test_camera(self):
+        await self.log_in()
+        with self.fake_camera() as moves:
+            self.client.app[CAMERA].position["right"] = 145
             await self.send("look right")
-            self.assertEqual(moves[-1], "--set-ctrl=pan_absolute=540000")  # stops at its limit
+            self.assertEqual(moves[-1], "pan_absolute=-540000")  # 150 degrees, its limit
             self.assertEqual(self.lines[1], {"type": "photo", "data": "SlBFRw=="})
+            await self.send("Tilt the camera down by 37 degrees")
+            self.assertEqual(moves[-1], "tilt_absolute=-133200")
             self.assertEqual((await self.send("What do you see?"))["result"]["text"], "got image+text")
             self.assertEqual((await self.client.post("/camera/up")).status, 200)
+            reply = await self.client.post("/camera/aim", json={"right": -13, "up": 7})
+            self.assertEqual(await reply.json(), {"right": 137, "up": -20, "zoom": 100, "tracking": False})
+            self.assertEqual((await self.client.post("/camera/aim", json={"up": "x"})).status, 400)
             self.assertEqual((await self.client.post("/camera/away")).status, 400)
             live = await self.client.get("/camera/live")
             self.assertIn(b"JPEG", await live.content.read(100))
             live.close()
+
+    async def test_following_a_person(self):
+        await self.log_in()
+        camera = self.client.app[CAMERA]
+        with self.fake_camera() as moves, patch("core.camera.STAY_ON_SECONDS", 0):
+            await self.send("Track me")
+            self.assertTrue(self.lines[-1]["camera"]["tracking"])
+            await asyncio.sleep(0.05)
+            self.assertIsNone(camera.process.returncode)  # it stays on while following
+            await self.send("look up")  # moving by hand stops the following first
+            self.assertEqual(moves, ["tracking True", "tracking False", "tilt_absolute=36000"])
+            await asyncio.sleep(0.1)
+            self.assertIsNotNone(camera.process.returncode)
+
+    async def test_models_can_use_the_camera(self):
+        """Talk to the tools the way Claude and Gemini do: through the bridge program."""
+        tools, shown = self.client.app[TOOLS], []
+
+        async def tell(line):
+            shown.append(line["type"])
+
+        async def call(name, **wanted):
+            message = {"id": 1, "method": "tools/call", "params": {"name": name, "arguments": wanted}}
+            bridge.stdin.write(json.dumps(message).encode() + b"\n")
+            return json.loads(await bridge.stdout.readline())["result"]
+
+        bridge = await asyncio.create_subprocess_exec(*tools.command, stdin=-1, stdout=-1)
+        with self.fake_camera() as moves:
+            self.assertTrue((await call("look"))["isError"])  # nobody asked anything
+            tools.tell = tell
+            seen = await call("look", right=33, up=12.4)
+            self.assertEqual(moves[-1], "pan_absolute=-118800,tilt_absolute=43200")
+            self.assertEqual([part["type"] for part in seen["content"]], ["image", "text"])
+            self.assertIn("photo", shown)  # the user sees it too
+            await call("move_camera", right=-90, relative=False)
+            self.assertEqual(moves[-1], "pan_absolute=324000")
+            await call("track_person", on=True)
+            self.assertTrue(self.client.app[CAMERA].tracking)
+            self.assertTrue((await call("format_disk"))["isError"])
+        bridge.stdin.close()
+        await bridge.wait()
+
+    async def test_the_natural_voice(self):
+        await self.log_in()
+        self.assertEqual((await self.client.post("/voice", data="Hello.")).status, 503)  # no Mac yet
+        voice = self.client.app[VOICE]
+        reader, writer = await asyncio.open_unix_connection(voice.socket)  # plays the Mac
+
+        async def mac():
+            async for line in reader:
+                job = json.loads(line)
+                answer = {"error": True} if job["text"] == "bad" else {"audio": "UklGRg=="}
+                writer.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")
+
+        work = asyncio.create_task(mac())
+        await asyncio.sleep(0.05)
+        self.assertTrue((await (await self.client.get("/status")).json())["voice"])
+        reply = await self.client.post("/voice", data="Hello. [sigh]")
+        self.assertEqual((await reply.read(), reply.content_type), (b"RIFF", "audio/wav"))
+        self.assertEqual((await self.client.post("/voice", data="bad")).status, 503)
+        self.assertEqual((await self.client.post("/voice", data="x" * 601)).status, 400)
+        writer.close()
+        await work
+        await asyncio.sleep(0.05)
+        self.assertFalse((await (await self.client.get("/status")).json())["voice"])
 
     async def test_a_missing_camera_is_explained(self):
         await self.log_in()

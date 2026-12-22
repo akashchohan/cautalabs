@@ -1,0 +1,2 @@
+# Lets the "video" group, and so Cauta, use the EMEET Pixy's tracking channel. Nothing else.
+KERNEL=="hidraw*", ATTRS{idVendor}=="328f", ATTRS{idProduct}=="00c0", GROUP="video", MODE="0660"

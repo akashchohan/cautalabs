@@ -1,0 +1,9 @@
+[project]
+name = "cauta-mac"
+version = "0.1.0"
+description = "Cauta's voice, made on the Mac"
+requires-python = ">=3.12,<3.13"
+dependencies = ["mlx-audio==0.6.13"]
+
+[tool.uv]
+package = false

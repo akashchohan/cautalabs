@@ -1,5 +1,6 @@
 """Decide where a command goes. In L4 this grows into the real router."""
 
+import re
 from dataclasses import dataclass
 
 # Fixed commands. They run without any model. Anything else is a question for a model.
@@ -15,10 +16,22 @@ KNOWN = {
     "zoom in": ("camera", "in"),
     "zoom out": ("camera", "out"),
     "take a photo": ("camera", "photo"),
+    "track me": ("camera", "track"),
+    "follow me": ("camera", "track"),
+    "stop tracking": ("camera", "untrack"),
+    "stop tracking me": ("camera", "untrack"),
+    "stop following me": ("camera", "untrack"),
 }
 
-# These send one photo to Claude, so it must be clear from the words that a photo is wanted.
+# These send one photo to the model, so it must be clear from the words that a photo is wanted.
 SEE = ("what do you see", "what can you see", "look at this", "what am i holding")
+
+
+# "tilt up 35 degrees", "turn the camera left by 12"
+TURN = re.compile(
+    r"(?:look|turn|tilt|pan|move|rotate)(?: the)?(?: camera)?(?: to the)? (left|right|up|down)"
+    r"(?: by)? (\d{1,3})(?: ?(?:degrees?|°))?"
+)
 
 
 @dataclass(frozen=True)
@@ -34,8 +47,10 @@ def route(text: str) -> Route:
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
+    if turn := TURN.fullmatch(tidy):
+        return Route("camera", f"{turn[1]} {turn[2]}", "The words give a direction and an angle")
     if not tidy:
         return Route("none", "", "Nothing was typed")
     if tidy.startswith(SEE):
-        return Route("model", "see", "You asked Claude to look through the camera")
+        return Route("model", "see", "You asked it to look through the camera")
     return Route("model", "", "Not a fixed command, so a model answers")

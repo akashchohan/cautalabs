@@ -7,6 +7,8 @@ import sys
 
 if "CAUTA_TOKEN" in os.environ:
     sys.exit("Cauta's token must never reach another program")
+if sys.argv[1] == "mcp":
+    sys.exit(0)
 if sys.argv[1:] == ["login", "--status"]:
     sys.exit(0)
 said = sys.argv[-1].removeprefix("--print=")

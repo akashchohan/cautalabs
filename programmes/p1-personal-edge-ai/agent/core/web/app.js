@@ -41,6 +41,7 @@ function split(text) {
 // Shows **bold**, `code`, links and code blocks. Everything else stays as it was typed.
 function write(element, text) {
   element.replaceChildren();
+  text = text.replace(SOUNDS, ""); // sounds are for the voice, not for reading
   text.split(/```[^\n]*\n([\s\S]*?)(?:```|$)/).forEach((part, i) => {
     if (i % 2) return element.append(make("pre", "", part.trimEnd()));
     for (const piece of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/)) {
@@ -152,11 +153,12 @@ async function send(text) {
           if (picture) answer.prepend(picture);
           sayNewSentences(split(soFar).words);
         } else if (line.type === "done") {
+          showCamera(line.camera);
           finished = true;
           finishTurn(turn, line.command, performance.now() - start);
           const { words, sources } = split(line.command.result.text);
           sayNewSentences(words, true);
-          if (sources.length) sayAlso("I've put the results on your screen.");
+          if (sources.length && isSpeaking()) say("I've put the results on your screen.");
         }
       }
       toBottom();
@@ -195,29 +197,66 @@ byId("form").addEventListener("submit", event => {
 document.querySelectorAll(".ideas button").forEach(idea =>
   idea.addEventListener("click", () => busy || send(idea.textContent)));
 
-/* ---- Reading aloud. Only voices stored on this device are offered, so no text leaves it. ---- */
+/* ---- Reading aloud. The natural voice is made on the Mac; the others are stored on this device. ---- */
 
 const canSpeak = "speechSynthesis" in window;
 const isSpeaking = () => byId("speak").getAttribute("aria-pressed") === "true";
-let said = 0;
+const NATURAL = "natural";
+const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh)\]/gi;
+let said = 0, naturalReady = false, stopTalking = new AbortController(), talk = Promise.resolve();
 
 function hush() {
   said = 0;
+  stopTalking.abort();
+  stopTalking = new AbortController();
+  talk = Promise.resolve();
   if (canSpeak) speechSynthesis.cancel();
 }
 
+// Speak the first sentence as soon as it is written, then longer pieces, which sound more natural.
 function sayNewSentences(text, isLast = false) {
-  if (!canSpeak || !isSpeaking()) return;
-  const fresh = text.slice(said);
-  const end = isLast ? fresh.length : Math.max(...[...fresh.matchAll(/[.!?](?=\s)/g)].map(m => m.index + 1), 0);
-  if (!end) return;
-  said += end;
-  const speech = new SpeechSynthesisUtterance(fresh.slice(0, end).replace(/[`*#]/g, ""));
-  const voice = speechSynthesis.getVoices().find(voice => voice.voiceURI === byId("voice").value);
+  if (!isSpeaking()) return;
+  for (;;) {
+    const fresh = text.slice(said);
+    const ends = [...fresh.matchAll(/[.!?]["')\]]*(?=\s)|\n+/g)].map(m => m.index + m[0].length);
+    if (isLast) ends.push(fresh.length);
+    const usable = ends.filter(end => fresh.slice(0, end).trim().length > 1);
+    if (!usable.length) return;
+    let end = said ? usable.filter(end => end <= 300).pop() ?? usable[0] : usable[0];
+    if (said && !isLast && end < 120) return; // wait for a little more
+    if (end > 580) end = fresh.lastIndexOf(" ", 580) + 1 || 580;
+    said += end;
+    say(fresh.slice(0, end).trim());
+  }
+}
+
+function say(words) {
+  if (naturalReady && byId("voice").value === NATURAL) return sayNaturally(words);
+  const voice = canSpeak && speechSynthesis.getVoices().find(voice => voice.voiceURI === byId("voice").value);
   if (!voice) return;
+  const speech = new SpeechSynthesisUtterance(words.replace(SOUNDS, "").replace(/[`*#]/g, ""));
   speech.voice = voice;
   speech.lang = voice.lang;
   speechSynthesis.speak(speech);
+}
+
+// Ask for every piece at once, but play them in order.
+function sayNaturally(words) {
+  const { signal } = stopTalking;
+  const sound = fetch("/voice", { method: "POST", body: words, signal })
+    .then(async reply => reply.ok ? URL.createObjectURL(await reply.blob()) : Promise.reject(await reply.text()));
+  sound.catch(() => {}); // it is handled below, when its turn comes
+  talk = talk.then(async () => {
+    if (signal.aborted) return;
+    const address = await sound;
+    const player = new Audio(address);
+    signal.addEventListener("abort", () => player.pause());
+    await player.play();
+    await new Promise(done => ["ended", "pause", "error"].forEach(name => player.addEventListener(name, done)));
+    URL.revokeObjectURL(address);
+  }).catch(error => {
+    if (!signal.aborted) byId("voice-note").textContent = `The natural voice stopped: ${error.message ?? error}`;
+  });
 }
 
 function sayAlso(words) {
@@ -226,16 +265,17 @@ function sayAlso(words) {
 }
 
 function listVoices() {
-  const voices = canSpeak ? speechSynthesis.getVoices().filter(voice => voice.localService) : [];
-  const mine = navigator.language.slice(0, 2);
-  voices.sort((a, b) => b.lang.startsWith(mine) - a.lang.startsWith(mine) || a.name.localeCompare(b.name));
-  const favourite = localStorage.getItem("voice") ?? voices.find(voice => voice.default)?.voiceURI;
-  byId("voice").replaceChildren(...voices.map(voice =>
-    new Option(`${voice.name} (${voice.lang})`, voice.voiceURI, false, voice.voiceURI === favourite)));
-  byId("voice").disabled = byId("speak").disabled = !voices.length;
-  byId("voice-note").textContent = voices.length
-    ? "Speech is made on this device, not in the cloud."
-    : "This browser has no voices of its own.";
+  if (document.activeElement === byId("voice")) return;
+  const voices = canSpeak ? speechSynthesis.getVoices().filter(voice => voice.localService && voice.lang.startsWith("en")) : [];
+  voices.sort((a, b) => a.name.localeCompare(b.name));
+  const favourite = localStorage.getItem("voice") ?? NATURAL;
+  byId("voice").replaceChildren(
+    Object.assign(new Option(naturalReady ? "Natural voice" : "Natural voice (Mac not connected)", NATURAL, true, favourite === NATURAL), { disabled: !naturalReady }),
+    ...voices.map(voice => new Option(`${voice.name} (${voice.lang})`, voice.voiceURI, false, voice.voiceURI === favourite)));
+  byId("speak").disabled = !naturalReady && !voices.length;
+  byId("voice-note").textContent = naturalReady
+    ? "The natural voice is made on your Mac. Nothing you hear is sent to the cloud."
+    : "To use the natural voice, run mac/voice.sh on your Mac.";
 }
 function setSpeaking(on) {
   byId("speak").setAttribute("aria-pressed", on);
@@ -288,6 +328,9 @@ async function showStatus() {
     byId("gemini-detail").textContent = gemini === "signed in" ? "Signed in. Choose Helium or Hydrogen, or say \"ask Gemini\"."
       : gemini === "signed out" ? "Sign in to use it." : "Google's Antigravity program isn't answering.";
     tag("pi-state", "online");
+    showCamera(status.camera);
+    naturalReady = status.voice;
+    listVoices();
     byId("pi-detail").textContent = status.pi_heat ? `Running Cauta at ${status.pi_heat} °C.` : "Running Cauta.";
     byId("usage").replaceChildren(...(status.used_today.length
       ? status.used_today.map(use => make("p", "", `${use.backend[0].toUpperCase() + use.backend.slice(1)}: ${use.questions} ${use.questions === 1 ? "question" : "questions"}, ${use.tokens_in.toLocaleString()} tokens read, ${use.tokens_out.toLocaleString()} written`))
@@ -317,8 +360,10 @@ const view = byId("view");
 view.addEventListener("load", () => (byId("view-note").textContent = "Live"));
 view.addEventListener("error", async () => {
   if (!byId("camera").open) return;
-  const reply = await fetch("/camera/centre", { method: "POST" }).catch(() => null);
+  const stop = new AbortController(); // ask again, only to read the reason
+  const reply = await fetch("/camera/live", { signal: stop.signal }).catch(() => null);
   byId("view-note").textContent = reply && !reply.ok ? await reply.text() : "The live view stopped. Close and open it again.";
+  if (reply?.ok) stop.abort();
 });
 byId("open-camera").addEventListener("click", () => {
   byId("view-note").textContent = "Waking the camera…";
@@ -327,18 +372,31 @@ byId("open-camera").addEventListener("click", () => {
 });
 byId("camera").addEventListener("close", () => (view.src = "data:,")); // this switches it off
 
+function showCamera(state) {
+  byId("track").setAttribute("aria-pressed", state.tracking);
+  byId("track").textContent = state.tracking ? "Stop following" : "Follow me";
+  byId("track").dataset.move = state.tracking ? "untrack" : "track";
+  byId("following").hidden = !state.tracking;
+}
+byId("following").addEventListener("click", () => steer("untrack"));
+
 let moving = false;
-async function steer(direction) {
+async function steer(direction, angles) {
   if (moving) return;
   moving = true;
   try {
-    await ask(`/camera/${direction}`, { method: "POST" });
+    showCamera(await (await ask(`/camera/${direction}`, { method: "POST", body: angles && JSON.stringify(angles) })).json());
   } catch (error) {
     byId("view-note").textContent = error.message;
   }
   moving = false;
 }
 document.querySelectorAll("[data-move]").forEach(button => button.addEventListener("click", () => steer(button.dataset.move)));
+// The picture is about 57 degrees wide and 34 high, so a click says how far to turn.
+view.addEventListener("click", event => {
+  const x = event.offsetX / view.clientWidth - 0.5, y = event.offsetY / view.clientHeight - 0.5;
+  steer("aim", { right: Math.round(x * 57), up: Math.round(-y * 34) });
+});
 byId("camera").addEventListener("keydown", event => {
   const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[event.key];
   if (direction) { event.preventDefault(); steer(direction); }

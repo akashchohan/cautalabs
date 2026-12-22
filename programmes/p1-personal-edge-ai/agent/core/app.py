@@ -16,11 +16,14 @@ from core.backends import BackendError
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
 from core.camera import DIRECTIONS, Camera, CameraError
-from core.chooser import EFFORTS, MODELS, Choice, choose
+from core.chooser import EFFORTS, MODELS, choose
 from core.password import SHORTEST, Guard, is_right_password, save_password
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
+from core.tools import Tools
+from core.voice import MAX_LENGTH as LONGEST_PIECE
+from core.voice import Voice, VoiceError
 
 WEB = Path(__file__).parent / "web"
 COOKIE = "cauta_token"
@@ -31,6 +34,8 @@ STORE = web.AppKey("store", Store)
 CLAUDE = web.AppKey("claude", Claude)
 GEMINI = web.AppKey("gemini", Gemini)
 CAMERA = web.AppKey("camera", Camera)
+TOOLS = web.AppKey("tools", Tools)
+VOICE = web.AppKey("voice", Voice)
 GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
 LIVE_SECONDS = 0.08  # about 12 pictures a second
@@ -175,7 +180,8 @@ async def add_command(request: web.Request) -> web.Response:
     await send({"type": "started", "id": command_id, "node": decision.node})
     who, result = await carry_out(request.app, command_id, text, decision, send)
     store.add_result(command_id, who, decision.reason, result)
-    await send({"type": "done", "command": store.get(command_id)})
+    camera = request.app[CAMERA].state()
+    await send({"type": "done", "command": store.get(command_id), "camera": camera})
     return reply
 
 
@@ -204,7 +210,16 @@ async def use_camera(camera: Camera, action: str, send: Send) -> str:
     if action == "photo":
         await send_photo(await camera.photo(), send)
         return "Here is the photo. It is not saved."
-    await send_photo(await camera.look(action), send)
+    if action in ("track", "untrack"):
+        await camera.move(action)
+        return "I'm following you now. The camera stays on." if action == "track" else "I stopped following you."
+    direction, _, degrees = action.partition(" ")
+    if degrees:  # "up 35"
+        name, amount = {"left": ("right", -1), "right": ("right", 1), "up": ("up", 1), "down": ("up", -1)}[direction]
+        await camera.aim(**{name: amount * int(degrees)})
+    else:
+        await camera.move(direction)
+    await send_photo(await camera.photo(), send)
     return "Done. This is the view now."
 
 
@@ -222,12 +237,10 @@ async def ask_model(
         store.setting("effort", "auto"),
         store.setting("last_model"),
     )
-    if with_photo and choice.backend != "claude":
-        choice = Choice("sonnet", "medium", "Gemini cannot get photos from Cauta yet")
     who = choice.backend
     try:
         extra = {}
-        if with_photo:
+        if with_photo and who == "claude":  # quicker than letting it use its tool; Gemini uses the tool
             start = time.perf_counter()
             extra["photo"] = await app[CAMERA].photo()
             store.add_step(command_id, "pi", "photo", (time.perf_counter() - start) * 1000)
@@ -235,9 +248,12 @@ async def ask_model(
         await send({"type": "choice", "backend": who, "model": choice.model, "reason": choice.reason})
         question = catch_up(store, who) + text
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]
+        app[TOOLS].tell = send  # its tools work only during this question
         answer = await backend.ask(question, choice.model, choice.effort, send, **extra)
     except (BackendError, CameraError) as error:
         return who, str(error)
+    finally:
+        app[TOOLS].tell = None
     if answer.first_words_ms is not None:
         store.add_step(command_id, who, "first words", answer.first_words_ms)
     store.add_step(command_id, who, "whole answer", answer.total_ms)
@@ -277,6 +293,8 @@ async def show_status(request: web.Request) -> web.Response:
             "conversation_after": int(store.setting("conversation_after", "0")),
             "used_today": store.used_today(),
             "pi_heat": pi_heat(),
+            "camera": request.app[CAMERA].state(),
+            "voice": request.app[VOICE].mac is not None,
         }
     )
 
@@ -298,7 +316,20 @@ async def move_camera(request: web.Request) -> web.Response:
         await request.app[CAMERA].move(direction)
     except CameraError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
-    return web.json_response({"moved": direction})
+    return web.json_response(request.app[CAMERA].state())
+
+
+async def aim_camera(request: web.Request) -> web.Response:
+    """Turn by any angle, for a click on the live view: {"right": 12, "up": -5}."""
+    try:
+        wanted = await request.json()
+        angles = {name: float(wanted[name]) for name in ("right", "up") if name in wanted}
+        await request.app[CAMERA].aim(**angles)
+    except (ValueError, TypeError, OverflowError):
+        raise web.HTTPBadRequest(text='Send {"right": degrees, "up": degrees}')
+    except CameraError as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
+    return web.json_response(request.app[CAMERA].state())
 
 
 async def live_view(request: web.Request) -> web.StreamResponse:
@@ -324,6 +355,18 @@ async def live_view(request: web.Request) -> web.StreamResponse:
     return reply
 
 
+async def speak(request: web.Request) -> web.Response:
+    """Turn one piece of an answer into speech, for the page to play."""
+    text = (await request.text()).strip()
+    if not 1 <= len(text) <= LONGEST_PIECE:
+        raise web.HTTPBadRequest(text=f"Send 1 to {LONGEST_PIECE} characters")
+    try:
+        sound = await request.app[VOICE].say(text)
+    except VoiceError as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
+    return web.Response(body=sound, content_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
 async def new_conversation(request: web.Request) -> web.Response:
     """The models forget; the saved messages stay."""
     store = request.app[STORE]
@@ -338,6 +381,9 @@ async def new_conversation(request: web.Request) -> web.Response:
 
 async def warm_up(app: web.Application) -> None:
     """Open Claude Code now, so the first question does not wait for it to start."""
+    await app[TOOLS].start()
+    await app[VOICE].start()
+    await app[GEMINI].connect_tools(app[TOOLS].command)
     try:
         await app[CLAUDE].start()
     except BackendError as error:
@@ -346,6 +392,8 @@ async def warm_up(app: web.Application) -> None:
 
 async def close_all(app: web.Application) -> None:
     await app[CLAUDE].stop()
+    await app[TOOLS].stop()
+    await app[VOICE].stop()
     await app[CAMERA].close()
     app[STORE].close()
 
@@ -355,6 +403,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[TOKEN] = token
     app[STORE] = Store(database)
     app[CAMERA] = Camera()
+    app[TOOLS] = Tools(app[CAMERA], database.parent / "tools.sock")
+    app[VOICE] = Voice(database.parent / "voice.sock")
     app[GUARD] = Guard()
     app[PASSWORD] = database.parent / "password"
     app[GEMINI] = Gemini(
@@ -368,6 +418,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
         folder=database.parent / "claude",
         session=app[STORE].setting("session"),
         save_session=lambda session: app[STORE].save_setting("session", session),
+        tools=app[TOOLS].command,
     )
     app.on_startup.append(warm_up)
     app.on_cleanup.append(close_all)
@@ -380,8 +431,10 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/commands", add_command)
     app.router.add_get("/status", show_status)
     app.router.add_put("/choice/{name}/{value}", save_choice)
+    app.router.add_post("/camera/aim", aim_camera)
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", live_view)
+    app.router.add_post("/voice", speak)
     app.router.add_post("/new-conversation", new_conversation)
     app.router.add_static("/web", WEB)
     return app

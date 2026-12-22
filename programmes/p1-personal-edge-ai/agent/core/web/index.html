@@ -23,6 +23,7 @@
   <header>
     <div class="orb" aria-hidden="true"></div>
     <div class="who"><h1>Cauta</h1><p id="state" role="status">Ready</p></div>
+    <button id="following" class="chip" hidden title="Stop following">Camera is following you</button>
     <button id="new" class="icon" title="New conversation" aria-label="New conversation"><svg><use href="#i-new"/></svg></button>
     <button id="speak" class="icon" title="Read answers aloud" aria-label="Read answers aloud" aria-pressed="false"><svg><use href="#i-sound"/></svg></button>
     <button id="open-settings" class="icon" title="Settings" aria-label="Settings"><svg><use href="#i-tune"/></svg></button>
@@ -73,8 +74,9 @@
       </div>
       <div class="actions">
         <button data-move="in">Zoom in</button><button data-move="out">Zoom out</button>
-        <button id="ask-view" class="main">Ask Claude what it sees</button>
-        <p>Arrow keys work too. The live view goes only from your Pi to this screen.</p>
+        <button data-move="track" id="track" aria-pressed="false">Follow me</button>
+        <button id="ask-view" class="main">Ask what it sees</button>
+        <p>Click anywhere in the picture to turn there. Arrow keys work too. The live view goes only from your Pi to this screen.</p>
       </div>
     </div>
   </dialog>

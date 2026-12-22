@@ -10,15 +10,15 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from core.backends import LONGEST_SECONDS, Answer, BackendError, Tell, clean_environment
+from core.backends import LONGEST_SECONDS, SPEAKING, Answer, BackendError, Tell, clean_environment
 
 INSTRUCTIONS = (
     "You are answering through Cauta, a personal assistant. "
-    "Reply in plain, short sentences, with the answer first: it may be read aloud. "
+    "Use plain words, with the answer first. " + SPEAKING +
     "You can search the web, and do so for anything recent. After a search, end with a line "
     "'Sources:' and a list of markdown links to the pages you used. "
-    "Cauta moves its camera itself when the user types look left, right, up, down or ahead, "
-    "and sends you a photo when they ask what you see. "
+    "You can see through the user's camera and turn it with your camera tools, and make it follow "
+    "them. Use them only when the user's request needs it. "
     "You cannot run commands or open files yet; if asked to, say so."
 )
 OPTIONS = [
@@ -28,9 +28,9 @@ OPTIONS = [
     "--verbose",
     "--include-partial-messages",
     "--append-system-prompt", INSTRUCTIONS,
-    # Web search is the only tool. No outside servers, no settings from files.
+    # Web search and Cauta's own camera tools. No outside servers, no settings from files.
     "--tools", "WebSearch",
-    "--allowedTools", "WebSearch",
+    "--allowedTools", "WebSearch,mcp__cauta",
     "--strict-mcp-config",
     "--setting-sources", "",
     "--disable-slash-commands",
@@ -50,7 +50,10 @@ class Claude:
         folder: Path,
         session: str,
         save_session: Callable[[str], None],
+        tools: list[str],
     ):
+        servers = {"cauta": {"command": tools[0], "args": tools[1:]}}
+        self.tools = ["--mcp-config", json.dumps({"mcpServers": servers})]
         self.model = "haiku"
         self.effort = "low"
         self.session = session
@@ -69,7 +72,7 @@ class Claude:
             choices += ["--resume", self.session]
         try:
             self.process = await asyncio.create_subprocess_exec(
-                self.program, *OPTIONS, *choices,
+                self.program, *OPTIONS, *self.tools, *choices,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
@@ -145,7 +148,7 @@ class Claude:
                     await tell({"type": "words", "text": delta["text"]})
             elif kind == "assistant":
                 for part in event["message"]["content"]:
-                    if part["type"] == "tool_use":
+                    if part["type"] == "tool_use" and part["name"] == "WebSearch":
                         query = part["input"].get("query", "")
                         await tell({"type": "working", "text": f"Searching the web for: {query}"})
             elif kind == "result":

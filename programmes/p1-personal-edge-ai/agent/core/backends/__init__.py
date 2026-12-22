@@ -5,6 +5,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 LONGEST_SECONDS = 120
+SPEAKING = (
+    "Use only English words, even in greetings and whatever language the user writes in. Never "
+    "mention the user's email address or account. Your answer may be read aloud by a natural voice, so write the way a "
+    "thoughtful person speaks: contractions, varied sentence length, full answers when the question "
+    "needs one. Where a person truly would, you may add one of these sounds, exactly as written: "
+    "[sigh] [gasp] [chuckle] [laugh] [clear throat] [sniff] [cough] [groan] [shush]. Use at most two "
+    "in an answer, and usually none. Never use other sounds in brackets. "
+)
 Tell = Callable[[dict], Awaitable[None]]  # sends news to the page while a model works
 
 

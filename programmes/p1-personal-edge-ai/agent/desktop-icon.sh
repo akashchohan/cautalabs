@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Put a Cauta icon on the Pi's own desktop and in its menu. Run once, from the Mac. No sudo.
+# Set up the Pi's own desktop: a Cauta icon, a "Switch user" icon, and a check at login that the
+# top bar and wallpaper are there. Run once, from the Mac. No sudo.
 set -euo pipefail
 cd "$(dirname "$0")"
 DESKTOP_USER="${CAUTA_DESKTOP:-rasp5@rasp5}"
@@ -27,5 +28,25 @@ Name=Cauta
 Icon=$HOME/.local/share/icons/cauta.svg
 URL=$HOME/.local/share/applications/cauta.desktop
 ICON
+# The Pi's own Logout window. Log out there to pick another user.
+cat > ~/Desktop/switch-user.desktop <<ICON
+[Desktop Entry]
+Type=Link
+Name=Switch user
+Icon=system-users
+URL=/usr/share/applications/pishutdown.desktop
+ICON
+# The Pi starts its top bar and wallpaper at login, but after a user switch one of them may be
+# missing. This looks 8 seconds after login and starts whichever is not there.
+mkdir -p ~/.config/labwc
+touch ~/.config/labwc/autostart
+if ! grep -q "Added by Cauta" ~/.config/labwc/autostart; then
+  cat >> ~/.config/labwc/autostart <<'CHECK'
+# Added by Cauta: bring back the top bar and wallpaper if they are missing.
+(sleep 8
+pgrep -u "$USER" -x wf-panel-pi >/dev/null || setsid -f /usr/bin/wf-panel-pi >/dev/null 2>&1
+pgrep -u "$USER" -f "pcmanfm --desktop" >/dev/null || setsid -f /usr/bin/pcmanfm-pi >/dev/null 2>&1) &
+CHECK
+fi
 echo "Cauta is on the desktop."
 REMOTE

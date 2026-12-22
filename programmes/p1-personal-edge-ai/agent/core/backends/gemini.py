@@ -9,15 +9,28 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from core.backends import LONGEST_SECONDS, Answer, BackendError, Tell, clean_environment
+from core.backends import LONGEST_SECONDS, SPEAKING, Answer, BackendError, Tell, clean_environment
 
-# Web search stays allowed. Everything that touches files, programs or other servers is refused.
-DENIED = ["command(*)", "write_file(*)", "read_file(*)", "execute_url(*)", "download_url(*)", "mcp(*)"]
-SETTINGS = json.dumps({"permissions": {"deny": DENIED}})
+# Web search and Cauta's own camera tools are allowed. Files and programs are refused. Anything
+# not named here needs a yes, and without a person to ask, Antigravity refuses it.
+HOME = Path.home()
+OWN = HOME / ".gemini/antigravity-cli"  # it saves each camera photo under brain/ and opens it there
+PRIVATE = [
+    "/etc", "/proc", "/run", "/var", HOME / "cauta", HOME / ".local", HOME / ".claude", HOME / ".claude.json",
+    HOME / ".ssh", HOME / ".gemini/config", OWN / "antigravity-oauth-token-unified",
+    OWN / "antigravity-oauth-token-unified-session", OWN / "conversations",
+]  # fmt: skip
+DENIED = ["command(*)", "write_file(*)", "execute_url(*)", "download_url(*)"]
+DENIED += [f"read_file({place})" for place in PRIVATE]
+SETTINGS = json.dumps(
+    {"permissions": {"deny": DENIED, "allow": ["mcp(cauta/*)", f"read_file({OWN / 'brain'})"]}}
+)
 NAMES = {"helium": "gemini-helium", "hydrogen": "gemini-4-hydrogen"}  # from `agy models`, 2026-12-22
 STYLE = (
-    "(You are answering through Cauta, a personal assistant. Reply in plain, short sentences, "
-    "answer first. If you searched the web, end with a line 'Sources:' and markdown links.)\n\n"
+    "(You are answering through Cauta, a personal assistant. Use plain words, with the answer "
+    "first. " + SPEAKING + "If you searched the web, end with a line 'Sources:' and markdown links. "
+    "The cauta tools let you see through the user's camera, turn it, and make it follow them. "
+    "Use them only when the user's request needs it.)\n\n"
 )
 
 
@@ -28,6 +41,20 @@ class Gemini:
         self.session = session
         self.save_session = save_session
         self.one_at_a_time = asyncio.Lock()
+
+    async def connect_tools(self, command: list[str]) -> None:
+        """Tell Antigravity about Cauta's tools. Saying it again changes nothing."""
+        try:
+            process = await asyncio.create_subprocess_exec(
+                self.program, "mcp", "add", "cauta", "--", *command,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=clean_environment(),
+            )  # fmt: skip
+            await asyncio.wait_for(process.wait(), 20)
+        except (OSError, TimeoutError):
+            pass  # Gemini still answers, only without the camera
 
     async def new_conversation(self) -> None:
         async with self.one_at_a_time:

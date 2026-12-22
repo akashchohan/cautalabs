@@ -122,6 +122,8 @@ summary { cursor: pointer; }
 
 .view { position: relative; aspect-ratio: 16 / 9; background: #000; }
 .view img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.view img { cursor: crosshair; }
+.actions [aria-pressed="true"], #following { background: var(--home); color: var(--page); }
 .view .close { position: absolute; top: .7rem; right: .7rem; background: #0008; color: #fff; }
 .view .close:hover { background: #000b; }
 #view-note { position: absolute; left: 1rem; bottom: .9rem; background: #000a; color: #fff; border-radius: 1rem; padding: .2rem .9rem; font-size: .88rem; }
