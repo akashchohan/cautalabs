@@ -290,7 +290,7 @@ class CoreTest(AioHTTPTestCase):
                 return await asyncio.create_subprocess_exec("sed", "s/JPEG/PART/", stdin=-1, stdout=-1, stderr=-1)
             if command[0] == "ffmpeg":
                 self.sizes.append(command[command.index("-video_size") + 1])
-                program = "import sys,time\nwhile 1: sys.stdout.buffer.write(b'--x\\r\\nContent-length: 4\\r\\n\\r\\nJPEG\\r\\n'); sys.stdout.flush(); time.sleep(.005)"
+                program = "import sys,time\nsys.stdout.buffer.write(b'--x\\r\\nContent-length: 0\\r\\n\\r\\n\\r\\n' * 4)\nwhile 1: sys.stdout.buffer.write(b'--x\\r\\nContent-length: 4\\r\\n\\r\\nJPEG\\r\\n'); sys.stdout.flush(); time.sleep(.005)"
                 command = (sys.executable, "-c", program)
             else:
                 controls = command[-1].removeprefix("--set-ctrl=")

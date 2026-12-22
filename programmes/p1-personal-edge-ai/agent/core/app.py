@@ -20,7 +20,7 @@ from core.actions import run_on_pi
 from core.backends import MANNER, BackendError
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
-from core.camera import CLEAN_AFTER, DIRECTIONS, Camera, CameraError
+from core.camera import DIRECTIONS, Camera, CameraError
 from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
 from core.gimbal import HEARING, GimbalError
 from core.keeper import Keeper
@@ -602,7 +602,7 @@ async def live_view(request: web.Request) -> web.StreamResponse:
     )
     try:
         async with camera.on():
-            frame = await camera.next_frame(CLEAN_AFTER)
+            frame = await camera.next_frame()
             await reply.prepare(request)
             while True:
                 heading = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n"

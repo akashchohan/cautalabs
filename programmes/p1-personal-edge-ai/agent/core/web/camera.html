@@ -19,7 +19,7 @@
     const there = await fetch("/ping", { cache: "no-store", signal: AbortSignal.timeout(2500) }).then(reply => reply.status, () => 0);
     if (there === 401) location.reload(); // sign in again
     else if (there !== 200) lost = true;
-    else if (lost) { lost = false; start(); }
+    else if (lost || (view.complete && !view.naturalWidth)) { lost = false; start(); }
   }, 3000);
   start();
 </script>

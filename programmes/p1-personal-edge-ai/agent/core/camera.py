@@ -18,7 +18,6 @@ PARTS = {
     for high, y in (("top", 0), ("", 0.25), ("bottom", 0.5))
     for wide, x in (("left", 0), ("", 0.25), ("right", 0.5))
 }
-CLEAN_AFTER = 6  # in 4K the first four arrive damaged
 WARM_UP_FRAMES = 10  # the first frames are dark while it adjusts to the light
 STAY_ON_SECONDS = 4
 # Directions are as seen in the picture: "right" brings what is at the right edge to the middle.
@@ -319,7 +318,10 @@ class Camera:
             while True:
                 heading = await process.stdout.readuntil(b"\r\n\r\n")
                 size = re.search(rb"Content-length: (\d+)", heading, re.IGNORECASE)
-                self.frame = await process.stdout.readexactly(int(size[1]))
+                frame = await process.stdout.readexactly(int(size[1]))
+                if not frame:  # in 4K the first four are empty. A page that gets one stays black and fills the memory
+                    continue
+                self.frame = frame
                 self.count += 1
                 async with self.news:
                     self.news.notify_all()
