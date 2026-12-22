@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Cauta</title>
+<style>
+  body { font: 1.1rem/1.5 system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem; }
+</style>
+<h1>Cauta is running</h1>
+<p>Browser to core and back: <strong id="trip">measuring…</strong></p>
+<script>
+  // Time 11 trips, drop the first (it may include opening the connection),
+  // and show the middle one, so a single slow trip does not mislead us.
+  async function measure() {
+    const times = [];
+    for (let i = 0; i < 11; i++) {
+      const start = performance.now();
+      const reply = await fetch("/ping", { cache: "no-store" });
+      if (!reply.ok) throw new Error(reply.status);
+      await reply.text();
+      times.push(performance.now() - start);
+    }
+    const middle = times.slice(1).sort((a, b) => a - b)[5];
+    return `${middle.toFixed(1)} ms`;
+  }
+  const trip = document.getElementById("trip");
+  measure().then(t => trip.textContent = t, () => trip.textContent = "no answer from the core");
+</script>
+</html>
