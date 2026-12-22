@@ -27,14 +27,19 @@ def read(thing: int, what: str, side: str = "glob") -> bytes:
     return b"" if core.AudioObjectGetPropertyData(thing, ctypes.byref(at), 0, None, ctypes.byref(size), data) else data.raw[: size.value]
 
 
-def name(device: int) -> str:
-    text = ctypes.c_void_p.from_buffer_copy(read(device, "lnam") or bytes(8))
-    if not text.value:
+def text(data: bytes) -> str:
+    """macOS gives a name as a pointer to its own kind of text."""
+    pointer = ctypes.c_void_p.from_buffer_copy(data or bytes(8))
+    if not pointer.value:
         return ""
     out = ctypes.create_string_buffer(256)
-    words.CFStringGetCString(text, out, 256, 0x08000100)
-    words.CFRelease(text)
+    words.CFStringGetCString(pointer, out, 256, 0x08000100)
+    words.CFRelease(pointer)
     return out.value.decode()
+
+
+def name(device: int) -> str:
+    return text(read(device, "lnam"))
 
 
 def devices(kind: str) -> dict[str, int]:

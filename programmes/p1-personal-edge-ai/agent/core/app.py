@@ -57,6 +57,7 @@ PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, waits or talks
 MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
 ROOM = web.AppKey("room", RoomMicrophone)
+LENDING = web.AppKey("lending", dict)  # the task that lends the webcam to the Mac
 CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
 # Tokens. A longer conversation is summarised in a quiet moment: every step of an answer reads all of it again, and most
 # of it is old web pages and screens. Gemini reports all steps of an answer together, so its limit is higher.
@@ -186,11 +187,15 @@ async def log_in(request: web.Request):
 def logged_in(app: web.Application, to: str = "/") -> web.HTTPSeeOther:
     """Go to the main page, or to the picture. aiohttp sends redirects by raising them."""
     response = web.HTTPSeeOther(to)
+    stay_logged_in(app, response)
+    return response
+
+
+def stay_logged_in(app: web.Application, response: web.StreamResponse) -> None:
     # The browser keeps the long random token, never the password.
     # httponly: scripts on the page cannot read it.
     # samesite=Strict: other websites cannot make the browser send it.
     response.set_cookie(COOKIE, app[TOKEN], max_age=THIRTY_DAYS, httponly=True, samesite="Strict")
-    return response
 
 
 async def show_page(request: web.Request) -> web.FileResponse:
@@ -198,7 +203,9 @@ async def show_page(request: web.Request) -> web.FileResponse:
 
 
 async def show_picture(request: web.Request) -> web.FileResponse:
-    return web.FileResponse(WEB / "camera.html")
+    page = web.FileResponse(WEB / "camera.html")
+    stay_logged_in(request.app, page)  # each use counts, so a call never shows the login page after 30 days
+    return page
 
 
 async def ping(request: web.Request) -> web.Response:
@@ -512,6 +519,7 @@ async def show_status(request: web.Request) -> web.Response:
             "ears": "Mac" if request.app[MAC_EARS].connected else "Jetson" if request.app[EARS].connected else "",
             "knows_voice": request.app[RECORDINGS].owner() is not None,
             "keep_voice": store.setting("keep_voice", "yes"),
+            "lend": store.setting("lend", "no"),
             "recordings": request.app[RECORDINGS].count(),
             "mac": request.app[MAC].connected,
         }
@@ -523,10 +531,14 @@ async def save_choice(request: web.Request) -> web.Response:
     name, value = request.match_info["name"], request.match_info["value"]
     model = request.app[STORE].setting("model", "auto")
     efforts = OFFERED.get(model, EFFORTS)
-    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no")}.get(name, ()):
+    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no"), "lend": ("yes", "no")}.get(name, ()):
         raise web.HTTPBadRequest(text="Unknown choice")
     # Each model remembers its own effort.
     request.app[STORE].save_setting(f"effort_{model}" if name == "effort" else name, value)
+    if name == "lend":  # at once, not after the running question to the Mac
+        if old := request.app[LENDING].get("task"):
+            old.cancel()
+        request.app[LENDING]["task"] = asyncio.create_task(lend_webcam(request.app))
     return web.json_response({name: value})
 
 
@@ -598,30 +610,41 @@ async def live_view(request: web.Request) -> web.StreamResponse:
     return reply
 
 
-async def room_sound(request: web.Request) -> web.WebSocketResponse:
-    """The webcam's microphone for this page, which can pass it on to other apps on the Mac."""
-    must_be_our_page(request)
-    line = web.WebSocketResponse(heartbeat=20)
-    await line.prepare(request)
-
-    async def send() -> None:
+async def lend_webcam(app: web.Application) -> None:
+    """Other apps on the Mac may use the webcam too, if the owner wants that. The Mac says when one of them records from
+    BlackHole; only then its microphone is opened and the sound goes there. The Mac handles the picture itself, with OBS."""
+    mac, wanted, feeding = app[MAC], False, None
+    if app[STORE].setting("lend", "no") != "yes":
         try:
-            async with aclosing(request.app[ROOM].listen()) as pieces:
-                async for piece in pieces:
-                    await line.send_bytes(piece)
-        except RoomError as error:
-            await line.send_json({"error": str(error)})
-            await line.close()
-        except ConnectionError:
+            await mac.ask({"do": "wants", "lend": False}, 10)  # it lets go of both at once
+        except LinkError:
             pass
+        return
 
-    sending = asyncio.create_task(send())
+    async def feed() -> None:
+        try:
+            async with aclosing(app[ROOM].listen()) as pieces:
+                async for piece in pieces:
+                    mac.send(0, {"room": base64.b64encode(piece).decode()})
+        except (RoomError, LinkError, ConnectionError) as error:
+            logging.info("The webcam's microphone for the Mac stopped: %s", error)
+
     try:
-        async for _ in line:
-            pass
+        while True:
+            try:
+                wanted = (await mac.ask({"do": "wants", "known": wanted, "lend": True}, 40)).get("microphone") is True
+                pause = 0.0
+            except LinkError:  # not connected, or an older app on the Mac
+                wanted, pause = False, 5.0
+            if wanted and (feeding is None or feeding.done()):
+                feeding = asyncio.create_task(feed())
+            elif not wanted and feeding:
+                feeding.cancel()
+                feeding = None
+            await asyncio.sleep(pause)
     finally:
-        sending.cancel()
-    return line
+        if feeding:
+            feeding.cancel()
 
 
 async def speak(request: web.Request) -> web.StreamResponse:
@@ -1026,6 +1049,8 @@ async def warm_up(app: web.Application) -> None:
         logging.warning("%s. Fixed commands still work.", error)
     app[REMINDERS].task = asyncio.create_task(app[REMINDERS].run())
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
+    if app[STORE].setting("lend", "no") == "yes":
+        app[LENDING]["task"] = asyncio.create_task(lend_webcam(app))
 
 
 async def close_all(app: web.Application) -> None:
@@ -1033,6 +1058,8 @@ async def close_all(app: web.Application) -> None:
     await app[TOOLS].stop()
     app[KEEPER].stop()
     app[REMINDERS].task.cancel()
+    if lending := app[LENDING].get("task"):
+        lending.cancel()
     for link in (VOICE, EARS, MAC_EARS, MAC):
         await app[link].stop()
     await app[CAMERA].close()
@@ -1058,6 +1085,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[LAST_SAID] = {}
     app[LINES] = {}
     app[MAC_VIEW] = {}
+    app[LENDING] = {}
     app[ROOM] = RoomMicrophone()
     app[MAC] = Link(home / "mac.sock", "Your Mac")
     app[MAC].always = {"profile": app[STORE].setting("chrome")}
@@ -1099,7 +1127,6 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/camera/live", live_view)
     app.router.add_get(PICTURE, show_picture)
     app.router.add_get("/camera/steer", steer_camera)
-    app.router.add_get("/camera/sound", room_sound)
     app.router.add_get("/screen", screen_permission)
     app.router.add_post("/screen", screen_permission)
     app.router.add_get("/voices", list_voices)

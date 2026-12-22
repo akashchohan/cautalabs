@@ -17,33 +17,3 @@ class Mic extends AudioWorkletProcessor {
   }
 }
 registerProcessor("mic", Mic);
-
-// The other way round: plays pieces that come from the webcam's microphone, a fifth of a second late so that it runs smoothly.
-class Far extends AudioWorkletProcessor {
-  pieces = [];
-  at = 0;
-  left = 0;
-  runs = false;
-
-  constructor() {
-    super();
-    this.port.onmessage = ({ data }) => {
-      const piece = new Int16Array(data);
-      this.pieces.push(piece);
-      this.left += piece.length;
-      while (this.left > 9600) { this.left -= this.pieces.shift().length - this.at; this.at = 0; } // too late: skip ahead
-      if (this.left >= 3200) this.runs = true;
-    };
-  }
-
-  process(_, [[out]]) {
-    for (let i = 0; this.runs && i < out.length; i++) {
-      if (!this.pieces.length) { this.runs = false; break; }
-      out[i] = this.pieces[0][this.at++] / 32768;
-      this.left--;
-      if (this.at === this.pieces[0].length) { this.pieces.shift(); this.at = 0; }
-    }
-    return true;
-  }
-}
-registerProcessor("far", Far);

@@ -810,6 +810,16 @@ listVoices();
 const PRETEND = /\((virtual|aggregate)\)|virtual|blackhole|loopback|soundflower|zoomaudio|teams audio|webexmedia/i;
 const isReal = device => device.deviceId && !["default", "communications"].includes(device.deviceId) && device.label && !PRETEND.test(device.label);
 const WEBCAM = "pi"; // its microphone is plugged into the Pi, so the sound does not pass through this page
+// “EMEET Virtual Audio” on the Mac belongs to the camera's own app. It is silent, because the camera is on the Pi.
+const EMPTY = /emeet.*virtual/i;
+async function chosenMicrophone() {
+  const chosen = localStorage.getItem("microphone");
+  if (!chosen || chosen === WEBCAM) return chosen;
+  const device = (await navigator.mediaDevices?.enumerateDevices() ?? []).find(device => device.kind === "audioinput" && device.deviceId === chosen);
+  if (!EMPTY.test(device?.label ?? "")) return chosen;
+  localStorage.setItem("microphone", WEBCAM);
+  return WEBCAM;
+}
 async function openMicrophone() {
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
   const chosen = localStorage.getItem("microphone");
@@ -851,9 +861,9 @@ async function listDevices(askFirst = false) {
     }
   }
   for (const [id, kind] of [["microphone", "audioinput"], ["speaker", "audiooutput"]]) {
-    const chosen = localStorage.getItem(id) ?? "", all = devices.filter(device => device.kind === kind);
+    const chosen = (id === "microphone" ? await chosenMicrophone() : localStorage.getItem(id)) ?? "", all = devices.filter(device => device.kind === kind);
     const short = label => label.replace(/^Default - /, "").replace(/ \((built-in|displayport|bluetooth|usb|hdmi|airplay|virtual|aggregate|[0-9a-f]{4}:[0-9a-f]{4})\)$/i, "");
-    const found = all.filter(device => device.deviceId && !["default", "communications"].includes(device.deviceId));
+    const found = all.filter(device => device.deviceId && !["default", "communications"].includes(device.deviceId) && !EMPTY.test(device.label));
     const real = found.filter(device => !PRETEND.test(device.label)), pretend = found.filter(device => PRETEND.test(device.label));
     let usual = all.find(device => device.deviceId === "default")?.label ?? "";
     if (id === "microphone" && PRETEND.test(usual) && real.length) usual = real[0].label;
@@ -893,39 +903,7 @@ byId("speaker").addEventListener("change", event => {
 });
 byId("try-sound").addEventListener("click", () => chime());
 
-// The webcam's microphone for Zoom and other Mac apps: its sound goes into BlackHole, a free program that shows up in
-// those apps as a microphone. It lasts as long as this page is open and the switch is on.
-let sharedMic = null;
-async function shareMicrophone(on) {
-  const note = byId("share-note"), say = words => Object.assign(note, { hidden: !words, textContent: words });
-  sharedMic?.line.close();
-  sharedMic?.audio.close();
-  sharedMic = null;
-  byId("share-mic").checked = on;
-  if (!on) return say("");
-  const off = words => { shareMicrophone(false); say(words); };
-  const way = (await navigator.mediaDevices?.enumerateDevices() ?? []).find(device => device.kind === "audiooutput" && /blackhole/i.test(device.label));
-  if (!way) return off("This page can't see BlackHole on this computer. Allow the microphone first, then try again.");
-  try {
-    const audio = new AudioContext({ sampleRate: 16000 });
-    await audio.audioWorklet.addModule("/web/mic.js");
-    const far = new AudioWorkletNode(audio, "far", { numberOfInputs: 0, outputChannelCount: [1] }), out = audio.createMediaStreamDestination();
-    far.connect(out);
-    const player = Object.assign(new Audio(), { srcObject: out.stream });
-    await player.setSinkId(way.deviceId);
-    const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/camera/sound`);
-    line.binaryType = "arraybuffer";
-    const mine = sharedMic = { audio, far, out, player, line };
-    line.addEventListener("message", ({ data }) => typeof data === "string" ? off(JSON.parse(data).error) : far.port.postMessage(data, [data]));
-    line.addEventListener("close", () => sharedMic === mine && off("The line to the Pi was lost. Switch it on again."));
-    await audio.resume();
-    await player.play();
-    say(`On. In Zoom or another app, choose “${way.label.replace(/ \(.*/, "")}” as the microphone. Everything the webcam hears goes there until you switch this off.`);
-  } catch (error) {
-    off(`It did not start: ${error.message}`);
-  }
-}
-byId("share-mic").addEventListener("change", event => shareMicrophone(event.target.checked));
+byId("lend").addEventListener("change", event => ask(`/choice/lend/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
 async function chime() { // two soft notes
   const { audio } = speakers(), sound = audio.createBuffer(1, audio.sampleRate * 0.9, audio.sampleRate), wave = sound.getChannelData(0);
   for (let i = 0; i < wave.length; i++) {
@@ -936,7 +914,7 @@ async function chime() { // two soft notes
 }
 
 async function startListening(quietly = false) { // quietly: only wait for the name "Cauta"
-  const webcam = localStorage.getItem("microphone") === WEBCAM;
+  const webcam = await chosenMicrophone() === WEBCAM;
   if (!webcam && !navigator.mediaDevices) {
     return setState("idle", "This browser allows the microphone only at http://localhost:8420 or on the Pi");
   }
@@ -1394,12 +1372,13 @@ function learned({ learned, enough }) {
 byId("learn").addEventListener("close", () => listening?.line.readyState === WebSocket.OPEN && listening.line.send("done"));
 byId("keep-voice").addEventListener("change", event => ask(`/choice/keep_voice/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
 let knowsVoice = false;
-function showVoice({ knows_voice: known, keep_voice: keep, recordings }) {
+function showVoice({ knows_voice: known, keep_voice: keep, lend, recordings }) {
   knowsVoice = known;
   byId("learn-voice").textContent = known ? "Forget my voice" : "Teach it my voice";
   byId("learn-voice").dataset.known = known ? "yes" : "";
   byId("learn-note").textContent = known ? "Only your voice is answered." : "Five sentences, about a minute. Until then it listens to everyone.";
   byId("keep-voice").checked = keep === "yes";
+  byId("lend").checked = lend === "yes";
   byId("keep-note").textContent = `${recordings.sentences} ${recordings.sentences === 1 ? "sentence" : "sentences"} (${recordings.minutes} minutes) kept on your Pi. Only what you say to Cauta.`;
 }
 

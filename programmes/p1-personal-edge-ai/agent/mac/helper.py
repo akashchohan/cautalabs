@@ -6,6 +6,7 @@ While it runs, Cauta is also at http://localhost:8420 on this Mac, where the bro
 
 from __future__ import annotations  # the Python that comes with macOS is an older one
 
+import base64
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ import time
 
 import calls
 import sound
+import webcam
 from browser import Browser, NeedsYes
 from screen import Screen
 
@@ -145,6 +147,7 @@ def shortcut(name: str, input: str = "") -> str:
     return run("shortcuts", "run", name, *(["--input-path", "-"] if input else []), text=input) or "Done."
 
 
+lender = webcam.Lender()
 ACTIONS = {
     "open": lambda job: open_it(job["target"]),
     "media": lambda job: media(job["action"], job.get("percent"), str(job.get("words") or "")),
@@ -153,6 +156,7 @@ ACTIONS = {
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",
     "notify": lambda job: notify(job["text"]),
+    "wants": lambda job: lender.wants(bool(job.get("known")), bool(job.get("lend"))),
     "call": lambda job: calls.call(),  # which app you are in a call with
     "browser": chrome.do,  # gives text, and sometimes a picture
     "screen": screen.do,  # the same, for every other app
@@ -187,7 +191,7 @@ def main() -> None:
                 answer = {"error": "The Mac took too long"}
             except (KeyError, TypeError, ValueError, OSError) as error:
                 answer = {"error": str(error) or "It did not work"}
-            if job.get("do") not in ("call", "now", "may"):  # asked all the time
+            if job.get("do") not in ("call", "now", "may", "wants"):  # asked all the time
                 logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
             with writing:
                 line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")
@@ -195,8 +199,11 @@ def main() -> None:
 
         for words in line.stdout:
             job = json.loads(words)
-            if "do" in job:
+            if "room" in job:  # the webcam's microphone, for the app that wants it
+                lender.play(base64.b64decode(job["room"]))
+            elif "do" in job:
                 threading.Thread(target=work, args=(job,), daemon=True).start()
+        lender.stop()
         line.wait()
         time.sleep(3)
 

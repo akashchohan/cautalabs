@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 import sys
+import time
 import tempfile
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
@@ -779,6 +780,38 @@ class CoreTest(AioHTTPTestCase):
         told = (await self.send("what were you told"))["result"]["text"]
         self.assertIn("The end of the previous conversation:\n\nAbout Mina.\nUser: Mina again", told)
 
+    async def test_the_webcam_is_lent_only_while_an_app_wants_it(self):
+        await self.log_in()
+        room, asked, sound, wants = self.client.app[ROOM], [], [], [True, True, False]
+        room.command = (sys.executable, "-c", "import sys, time\nwhile True: sys.stdout.buffer.write(bytes(3200)); sys.stdout.flush(); time.sleep(.01)")
+
+        def mac(job):
+            if "room" in job:
+                sound.append(job["room"])
+            if "do" not in job:  # sound, or "nobody waits for this any more"
+                return []
+            asked.append(job)
+            if job["do"] != "wants":
+                return [{"text": ""}]
+            time.sleep(0.1)  # the Mac waits until something changes
+            return [{"microphone": job["lend"] and (wants.pop(0) if wants else False)}]
+
+        async with self.helper(MAC, mac):
+            await asyncio.sleep(0.15)
+            self.assertEqual(asked, [])  # off, until the owner wants it
+            self.assertEqual((await self.client.put("/choice/lend/yes")).status, 200)
+            await asyncio.sleep(0.6)
+            self.assertTrue(sound)
+            before = len(sound)
+            await asyncio.sleep(0.15)
+            self.assertEqual((len(sound), room.listeners), (before, set()))  # the call is over, so the microphone is closed
+            await self.client.put("/choice/lend/no")
+            await asyncio.sleep(0.4)
+            self.assertIs(asked[-1]["lend"], False)
+            before = len(asked)
+            await asyncio.sleep(0.2)
+            self.assertEqual(len(asked), before)
+
     async def test_the_picture_for_obs_asks_for_the_password_first(self):
         reply = await self.client.get("/camera/picture", allow_redirects=False)
         self.assertEqual((reply.status, reply.headers["Location"]), (302, "/login?to=picture"))
@@ -802,11 +835,10 @@ class CoreTest(AioHTTPTestCase):
             return [{"final": "hello"}] if len(heard) == 3 else []
 
         async with self.helper(EARS, hear):
-            async with self.client.ws_connect("/listen?mic=pi", headers=ours) as line, self.client.ws_connect("/camera/sound", headers=ours) as other:
+            async with self.client.ws_connect("/listen?mic=pi", headers=ours) as line:
                 news = [await line.receive_json() for _ in range(6)]
                 self.assertIn({"loud": 0.125}, news)
                 self.assertTrue(any(n.get("final") == "hello" for n in news))
-                self.assertEqual(len(await other.receive_bytes()), 3200)  # both at once, from one microphone
                 await line.send_str("mute")
                 await asyncio.sleep(0.2)
                 before = len(heard)
