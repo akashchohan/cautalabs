@@ -2,7 +2,7 @@
 
 Microphone: when an app records from BlackHole (a free sound cable that shows up as a microphone), the Pi sends the
 webcam's sound and it is played into BlackHole. Camera: when an app opens "OBS Virtual Camera", OBS is started hidden,
-shows Cauta's picture page, and is closed after the call. Looking at who uses what needs no permission.
+shows Cauta's picture page, switches its camera on (camera.lua), and is closed after the call. Looking at who uses what needs no permission.
 """
 
 import ctypes
@@ -175,7 +175,7 @@ class Picture:
         if not open_ones:
             if camera_used():
                 logging.info("webcam: an app opened the camera, so OBS starts")
-                start = ["open", "-g", "-j", "-a", OBS, "--args", "--startvirtualcam", HIDDEN, "--disable-updater"]
+                start = ["open", "-g", "-j", "-a", OBS, "--args", HIDDEN, "--disable-updater"]
                 subprocess.run(start, capture_output=True, timeout=10)
                 for _ in range(20):
                     self.mine = obs()

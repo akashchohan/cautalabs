@@ -5,7 +5,7 @@
 <!-- Only the picture, for OBS, which hands it to Zoom and other apps as a camera. -->
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .08s linear; }
 </style>
 <img id="view" alt="">
 <script>
@@ -13,14 +13,20 @@
   // every few seconds if the Pi is there, and start the picture again once it is back.
   const view = document.getElementById("view");
   const start = () => (view.src = `/camera/live?${Date.now()}`);
-  let lost = false;
+  let lost = false, zoom = null;
+  const followZoom = () => {
+    zoom = new WebSocket(`ws${location.protocol.slice(4)}//${location.host}/camera/steer`);
+    zoom.addEventListener("message", event => (view.style.transform = `scale(${JSON.parse(event.data).zoom / 100})`));
+  };
   view.addEventListener("error", () => (lost = true));
   setInterval(async () => {
     const there = await fetch("/ping", { cache: "no-store", signal: AbortSignal.timeout(2500) }).then(reply => reply.status, () => 0);
+    if (there === 200 && zoom.readyState > WebSocket.OPEN) followZoom();
     if (there === 401) location.reload(); // sign in again
     else if (there !== 200) lost = true;
     else if (lost || (view.complete && !view.naturalWidth)) { lost = false; start(); }
   }, 3000);
   start();
+  followZoom();
 </script>
 </html>

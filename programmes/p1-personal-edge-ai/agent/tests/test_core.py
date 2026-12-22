@@ -375,8 +375,35 @@ class CoreTest(AioHTTPTestCase):
                 await line.send_json({"zoom": 1})
                 await asyncio.sleep(0.05)
                 await asyncio.wait_for(camera.gliding, 2)  # nothing more was heard, so it stopped by itself
-            self.assertGreater(camera.position["zoom"], 100)
+            self.assertGreater(zoomed := camera.position["zoom"], 100)
+            told = [await line.receive_json()]
+            while told[-1]["zoom"] != zoomed:  # the page enlarges the picture by itself
+                told.append(await line.receive_json())
+            self.assertGreater(len(told), 1)
             await line.close()
+
+    async def test_zoom(self):
+        """The camera cannot zoom in 4K, so photos are cut out of the picture, and following goes on."""
+        camera, cuts = self.client.app[CAMERA], []
+
+        async def cut(photo, share, x, y):
+            cuts.append((camera.position["zoom"], share, x, y))
+            return b"CUT"
+
+        with self.fake_camera() as moves, patch.object(camera, "_cut", cut):
+            self.assertEqual(await camera.photo(), b"JPEG")
+            await camera.track(True)
+            await camera.aim(zoom=200, relative=False)
+            self.assertTrue(camera.tracking)
+            self.assertEqual(await camera.photo(), b"CUT")
+            await camera.move("out")
+            await camera.closer("top left")
+            self.assertEqual(cuts, [(200, 1, 0, 0), (175, 0.5, 0, 0)])
+            await camera.aim(zoom=900, relative=False)
+            self.assertEqual(camera.position["zoom"], 300)
+            await camera.move("left")
+            self.assertFalse(camera.tracking)
+            self.assertFalse([move for move in moves if "zoom" in str(move)])
 
     async def test_following_a_person(self):
         await self.log_in()

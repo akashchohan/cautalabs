@@ -21,7 +21,7 @@ PARTS = {
 WARM_UP_FRAMES = 10  # the first frames are dark while it adjusts to the light
 STAY_ON_SECONDS = 4
 # Directions are as seen in the picture: "right" brings what is at the right edge to the middle.
-LIMITS = {"right": (-150, 150), "up": (-90, 90), "zoom": (100, 150)}
+LIMITS = {"right": (-150, 150), "up": (-90, 90), "zoom": (100, 300)}  # the camera cannot zoom in 4K, so the pages and photos cut into the picture
 START = {"right": 0, "up": 0, "zoom": 100}
 # One press or one short command: which value changes, and by how much.
 STEPS = {
@@ -29,17 +29,17 @@ STEPS = {
     "right": {"right": 20},
     "up": {"up": 10},
     "down": {"up": -10},
-    "in": {"zoom": 10},
-    "out": {"zoom": -10},
+    "in": {"zoom": 25},
+    "out": {"zoom": -25},
 }
 DIRECTIONS = (*STEPS, "centre", "track", "untrack")
 # Exposure, colour and focus by itself, everything else neutral. Another program had left it on a fixed exposure
 # for a dark room and with a colour shift, and the camera remembers that. So they are set each time it switches on.
 PICTURE = (
     "auto_exposure=3,white_balance_automatic=1,focus_automatic_continuous=1,brightness=128,contrast=128,"
-    "saturation=128,hue=128,gamma=128,sharpness=128,backlight_compensation=1"
+    "saturation=128,hue=128,gamma=128,sharpness=128,backlight_compensation=1,zoom_absolute=100"
 )
-FASTEST = {"right": 60, "up": 45, "zoom": 40}  # degrees (or percent) a second
+FASTEST = {"right": 60, "up": 45, "zoom": 90}  # degrees (or percent) a second
 SPEEDS_UP = 160  # how quickly it gets going, in degrees a second, each second
 SLOWS_DOWN = 450  # letting go should stop it almost at once
 BEAT = 0.04  # while steered by hand, the speed is adjusted 25 times a second
@@ -95,15 +95,23 @@ class Camera:
         return self.frame
 
     async def photo(self) -> bytes:
+        """What the live view shows, so a zoomed picture is cut out."""
         async with self.on():
-            return await self.next_frame(WARM_UP_FRAMES)
+            photo = await self.next_frame(WARM_UP_FRAMES)
+        return photo if self.position["zoom"] == 100 else await self._cut(photo, 1, 0, 0)
 
     async def closer(self, part: str) -> bytes:
         """One quarter of the picture in the camera's full 4K, for small print and far away things."""
         x, y = PARTS[part]
         async with self.on():
             photo = await self.next_frame(WARM_UP_FRAMES)
-        cut = f"crop=iw/2:ih/2:iw*{x}:ih*{y}"
+        return await self._cut(photo, 0.5, x, y)
+
+    async def _cut(self, photo: bytes, share: float, x: float, y: float) -> bytes:
+        """A share of what the zoom shows, which is the middle of the whole picture."""
+        shown = 100 / self.position["zoom"]
+        left, top = ((1 - shown) / 2 + shown * part for part in (x, y))
+        cut = f"crop=iw*{shown * share:.4f}:ih*{shown * share:.4f}:iw*{left:.4f}:ih*{top:.4f}"
         process = await _start("ffmpeg", "-loglevel", "error", "-f", "mjpeg", "-i", "-", "-vf", cut, "-q:v", "2", "-f", "mjpeg", "-", send=True)
         picture, words = await process.communicate(photo)
         if process.returncode or not picture:
@@ -123,7 +131,7 @@ class Camera:
         """Point anywhere, in degrees. relative: count from where it points, or is turning to, now.
         wait: come back when it has arrived. Without it, the next aim takes over in mid-turn."""
         wanted = {"right": right, "up": up, "zoom": zoom}
-        if self.tracking:
+        if self.tracking and (right, up) != (None, None):
             await self.track(False)  # or it would turn straight back to the person
         async with self.on():
             await self.next_frame()  # it is awake now
@@ -135,7 +143,7 @@ class Camera:
                     value = round(value) + (self.position[name] if relative else 0)
                     changes[name] = max(lowest, min(highest, value))
             if "zoom" in changes:
-                await self._zoom(changes["zoom"])
+                self.position["zoom"] = changes["zoom"]
             goals = {name: changes[name] for name in ("right", "up") if name in changes}
             before, self.position = self.position, {**self.position, **changes}
             if goals:
@@ -180,7 +188,7 @@ class Camera:
         self.wanted = {name: FASTEST[name] * max(-1.0, min(1.0, speeds.get(name, 0))) for name in FASTEST}
         self.steered = asyncio.get_running_loop().time()
         if any(self.wanted.values()) and (self.gliding is None or self.gliding.done()):
-            if self.tracking:
+            if self.tracking and (self.wanted["right"] or self.wanted["up"]):
                 await self.track(False)
             self.gliding = asyncio.create_task(self._glide())
 
@@ -212,7 +220,7 @@ class Camera:
                         self.arriving = asyncio.create_task(self._arrive(rest, dict.fromkeys(stopped, 10), 1))
                     if now["zoom"]:
                         zoom = max(LIMITS["zoom"][0], min(LIMITS["zoom"][1], zoom + now["zoom"] * BEAT))
-                        await self._zoom(round(zoom))
+                        self.position["zoom"] = round(zoom)
                     await asyncio.sleep(BEAT)
                 place = await self._motors(self.gimbal.where)
                 self.position = {"right": round(place["right"]), "up": round(place["up"]), "zoom": round(zoom)}
@@ -271,10 +279,6 @@ class Camera:
         except GimbalError as error:
             raise CameraError(str(error)) from error
 
-    async def _zoom(self, percent: int) -> None:
-        self.position["zoom"] = percent
-        await self._set(f"zoom_absolute={percent}")
-
     def state(self) -> dict:
         return {**self.position, "tracking": self.tracking}
 
@@ -306,7 +310,6 @@ class Camera:
         if self.tracking:  # it stopped by itself while following someone
             await self._motors(self.gimbal.follow, True)
         elif self.position != START:  # it may have gone back to the middle
-            await self._zoom(self.position["zoom"])
             await self._turn({name: self.position[name] for name in ("right", "up")}, START, wait=True)
 
     def _switch_off_if_unused(self) -> None:

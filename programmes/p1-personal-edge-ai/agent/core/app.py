@@ -575,13 +575,26 @@ async def aim_camera(request: web.Request) -> web.Response:
 
 
 async def steer_camera(request: web.Request) -> web.WebSocketResponse:
-    """The joystick: {"right": 0.4, "up": 0, "zoom": 0} says how fast to go, again and again while it is held."""
+    """The joystick: {"right": 0.4, "up": 0, "zoom": 0} says how fast to go, again and again while it is held.
+    Back comes where it points and how far it is zoomed in, each time that changes; the page enlarges the picture."""
     must_be_our_page(request)
     line, camera = web.WebSocketResponse(max_msg_size=1024, heartbeat=20), request.app[CAMERA]
     await line.prepare(request)
+    steers = False
+
+    async def tell() -> None:
+        told = None
+        while not line.closed:
+            if (now := camera.state()) != told:
+                await line.send_json(now)
+                told = now
+            await asyncio.sleep(0.03)
+
+    telling = asyncio.create_task(tell())
     try:
         async for message in line:
             if message.type == web.WSMsgType.TEXT:
+                steers = True
                 wish = json.loads(message.data)
                 await camera.steer(**{name: float(wish.get(name, 0)) for name in ("right", "up", "zoom")})
     except (ValueError, TypeError, AttributeError):
@@ -589,7 +602,8 @@ async def steer_camera(request: web.Request) -> web.WebSocketResponse:
     except CameraError as error:
         await line.close(message=str(error)[:120].encode())
     finally:
-        if any(camera.wanted.values()):
+        telling.cancel()
+        if steers and any(camera.wanted.values()):
             await camera.steer()  # the page is gone, so stop
     return line
 

@@ -1594,6 +1594,7 @@ byId("open-camera").addEventListener("click", () => {
   view.src = `/camera/live?${document.body.classList.contains("calm") ? "calm&" : ""}${Date.now()}`;
   byId("camera").showModal();
   steering = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/camera/steer`);
+  steering.addEventListener("message", event => showCamera(JSON.parse(event.data)));
   steering.addEventListener("close", event => { if (event.reason) byId("view-note").textContent = event.reason; });
 });
 byId("camera").addEventListener("close", () => { // this switches it off
@@ -1602,9 +1603,9 @@ byId("camera").addEventListener("close", () => { // this switches it off
   steering?.close();
 });
 
-let steering = null, zoomed = 100;
+let steering = null;
 function showCamera(state) {
-  zoomed = state.zoom;
+  view.style.transform = state.zoom > 100 ? `scale(${state.zoom / 100})` : "";
   byId("track").setAttribute("aria-pressed", state.tracking);
   byId("track").textContent = state.tracking ? "Stop following" : "Follow me";
   byId("track").dataset.move = state.tracking ? "untrack" : "track";
@@ -1679,10 +1680,10 @@ view.addEventListener("wheel", event => {
   clearTimeout(wheelOver);
   wheelOver = setTimeout(hold, 160);
 }, { passive: false });
-// The picture is about 58 degrees wide and 33 high, so a click says how far to turn.
+// The whole picture is about 58 degrees wide and 33 high, so a click says how far to turn, zoomed in or not.
 view.addEventListener("click", event => {
   const x = event.offsetX / view.clientWidth - 0.5, y = event.offsetY / view.clientHeight - 0.5;
-  steer("aim", { right: Math.round(x * 5800 / zoomed), up: Math.round(-y * 3300 / zoomed) });
+  steer("aim", { right: Math.round(x * 58), up: Math.round(-y * 33) });
 });
 byId("ask-view").addEventListener("click", () => {
   byId("camera").close();

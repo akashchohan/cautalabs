@@ -26,7 +26,7 @@ RANGE = " It reaches 150 degrees to each side and 90 up and down. One picture is
 ANGLES = {
     "right": ("number", "degrees to the right in the picture; negative is left"),
     "up": ("number", "degrees up; negative is down"),
-    "zoom": ("number", "percent, from 100 to 150"),
+    "zoom": ("number", "percent, from 100 to 300"),
     "relative": ("boolean", "true (default): add to where it points now. false: exact position from the middle"),
 }
 # name: (what it does, its details, which of them are needed)
