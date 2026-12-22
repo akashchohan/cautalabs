@@ -2,9 +2,11 @@
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from aiohttp.test_utils import AioHTTPTestCase
 
+from core.actions import PI_ACTIONS
 from core.app import make_app
 from core.store import Store
 
@@ -40,9 +42,18 @@ class CoreTest(AioHTTPTestCase):
         [command] = store.recent()
         self.assertEqual(command["text"], text)
         self.assertTrue(command["received_at"].endswith("+00:00"))
+        self.assertEqual(command["result"]["node"], "none")  # refused, never run
         [step] = command["steps"]
         self.assertEqual((step["node"], step["name"]), ("pi", "save"))
         self.assertGreater(step["ms"], 0)
+
+    async def test_a_known_command_runs_and_its_result_is_saved(self):
+        await self.log_in()
+        with patch.dict(PI_ACTIONS, {"uptime": ["echo", "up 1 day"]}):
+            await self.client.post("/commands", json={"text": "Uptime"})
+        [command] = await (await self.client.get("/commands")).json()
+        self.assertEqual(command["result"]["text"], "up 1 day")
+        self.assertEqual([s["name"] for s in command["steps"]], ["save", "uptime"])
 
     async def test_bad_commands_are_refused_and_not_saved(self):
         await self.log_in()

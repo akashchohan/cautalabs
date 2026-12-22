@@ -6,6 +6,8 @@ from pathlib import Path
 
 from aiohttp import web
 
+from core.actions import run_on_pi
+from core.router import Route, route
 from core.store import Store
 
 HERE = Path(__file__).parent
@@ -72,7 +74,22 @@ async def add_command(request: web.Request) -> web.Response:
     start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
     command_id = store.add_command(text)
     store.add_step(command_id, "pi", "save", (time.perf_counter() - start) * 1000)
+
+    decision = route(text)
+    start = time.perf_counter()
+    result = await carry_out(decision)
+    if decision.node == "pi":
+        store.add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
+    store.add_result(command_id, decision.node, decision.reason, result)
     return web.json_response(store.get(command_id), status=201)
+
+
+async def carry_out(decision: Route) -> str:
+    if decision.node == "pi":
+        return await run_on_pi(decision.action)
+    if decision.node == "mac":
+        return "Your Mac is not connected yet"
+    return decision.reason
 
 
 async def list_commands(request: web.Request) -> web.Response:

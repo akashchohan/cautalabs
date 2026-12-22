@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS steps (
     name       TEXT NOT NULL,
     ms         REAL NOT NULL   -- how long it took, by that machine's stopwatch
 );
+CREATE TABLE IF NOT EXISTS results (
+    command_id INTEGER PRIMARY KEY REFERENCES commands(id),
+    node       TEXT NOT NULL,  -- pi, mac, or none if refused
+    reason     TEXT NOT NULL,  -- why it went there
+    text       TEXT NOT NULL   -- what came back
+);
 CREATE INDEX IF NOT EXISTS steps_by_command ON steps(command_id);
 """
 
@@ -48,6 +54,13 @@ class Store:
                 (command_id, node, name, ms),
             )
 
+    def add_result(self, command_id: int, node: str, reason: str, text: str) -> None:
+        with self.db:
+            self.db.execute(
+                "INSERT INTO results (command_id, node, reason, text) VALUES (?, ?, ?, ?)",
+                (command_id, node, reason, text),
+            )
+
     def recent(self, limit: int = 50) -> list[dict]:
         """The newest commands first, each with its steps in the order they happened."""
         commands = self.db.execute("SELECT * FROM commands ORDER BY id DESC LIMIT ?", (limit,))
@@ -61,7 +74,14 @@ class Store:
         steps = self.db.execute(
             "SELECT node, name, ms FROM steps WHERE command_id = ? ORDER BY id", (command["id"],)
         )
-        return {**command, "steps": [dict(step) for step in steps]}
+        result = self.db.execute(
+            "SELECT node, reason, text FROM results WHERE command_id = ?", (command["id"],)
+        ).fetchone()
+        return {
+            **command,
+            "steps": [dict(step) for step in steps],
+            "result": dict(result) if result else None,
+        }
 
     def close(self) -> None:
         self.db.close()

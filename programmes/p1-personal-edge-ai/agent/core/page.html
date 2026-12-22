@@ -37,13 +37,15 @@
   function show(command, trip) {
     const text = document.createElement("div");
     text.textContent = command.text;
+    const result = document.createElement("div");
+    result.textContent = command.result ? `→ ${command.result.text}` : "";
     const times = document.createElement("div");
     times.className = "times";
     const parts = command.steps.map(s => `${s.node} ${s.name} ${s.ms.toFixed(1)} ms`);
     if (trip) parts.push(`whole trip ${trip.toFixed(1)} ms`);
     times.textContent = [new Date(command.received_at).toLocaleTimeString(), ...parts].join(" · ");
     const item = document.createElement("li");
-    item.append(text, times);
+    item.append(text, result, times);
     return item;
   }
 
