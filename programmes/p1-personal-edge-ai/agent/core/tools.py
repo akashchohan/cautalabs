@@ -92,7 +92,7 @@ TOOLS = {
         {
             "action": ("string", "play, pause, next (skip), previous, mute, unmute, volume, microphone or speaker"),
             "percent": ("number", "for volume"),
-            "words": ("string", "for microphone or speaker: the name of the one to use, such as AirPods or webcam. Empty tells which there are"),
+            "words": ("string", "for microphone or speaker: the name of the one to use, such as AirPods, or webcam for the EMEET camera on the Pi. Empty tells which there are"),
         },
         ["action"],
     ),
@@ -436,7 +436,7 @@ class Tools:
         await self._working("Changing the sound on your Mac")
         if action == "microphone" and re.search(r"webcam|camera|emeet|pixy", words, re.IGNORECASE):
             await self.tell({"type": "sound", "kind": action, "words": "webcam"})  # it is on the Pi, so only the page changes
-            return "You now hear them through the webcam's microphone, which is on the Pi. Other Mac apps keep their own."
+            return "Done: you now hear them through the microphone of the webcam, which is the EMEET camera on the Pi. Other Mac apps keep their own."
         done = (await self.mac.ask({"do": "media", "action": action, "percent": percent, "words": words}))["text"]
         if action in ("microphone", "speaker") and words:
             await self.tell({"type": "sound", "kind": action, "words": words})  # the page hears and speaks through it too
