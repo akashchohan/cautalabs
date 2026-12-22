@@ -97,4 +97,4 @@ There are two separate logins. Moving one does not move the other.
 2. Gemini: install Antigravity on the Pi (ask first), sign in, add a second backend. Check its terms again.
 3. Tools for Claude, one at a time, with Yes/No approvals.
 4. Voice: plug the USB sound adapter and room microphone into the Pi, then speech-to-text and speech on the Jetsons (`jetson` and `jetson2` on Tailscale).
-5. Back up the database.
+5. Daily readable export and encrypted backup of the database (D-022).
