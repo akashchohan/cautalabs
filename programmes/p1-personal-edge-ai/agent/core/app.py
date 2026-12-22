@@ -633,9 +633,11 @@ async def live_view(request: web.Request) -> web.StreamResponse:
 
 
 async def set_reach(app: web.Application) -> None:
-    """How far the webcam's microphone hears. The camera forgets it, or its own app changes it, so say it each time."""
+    """How far the webcam's microphone hears. The camera forgets it, or its own app changes it, so say it each time.
+    In a call always close by: with the whole room, the others hear its echo, like from a big loudspeaker."""
+    reach = "near" if app[LENDING].get("on") else app[STORE].setting("reach", "room")
     try:
-        await asyncio.to_thread(app[CAMERA].gimbal.hear, app[STORE].setting("reach", "room"))
+        await asyncio.to_thread(app[CAMERA].gimbal.hear, reach)
     except GimbalError as error:
         logging.info("%s", error)
 
@@ -666,6 +668,9 @@ async def lend_webcam(app: web.Application) -> None:
                 pause = 0.0
             except LinkError:  # not connected, or an older app on the Mac
                 wanted, pause = False, 5.0
+            if wanted != app[LENDING].get("on", False):
+                app[LENDING]["on"] = wanted
+                await set_reach(app)
             if wanted and (feeding is None or feeding.done()):
                 feeding = asyncio.create_task(feed())
             elif not wanted and feeding:
@@ -673,6 +678,7 @@ async def lend_webcam(app: web.Application) -> None:
                 feeding = None
             await asyncio.sleep(pause)
     finally:
+        app[LENDING]["on"] = False
         if feeding:
             feeding.cancel()
 

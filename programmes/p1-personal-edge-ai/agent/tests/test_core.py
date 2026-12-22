@@ -860,6 +860,10 @@ class CoreTest(AioHTTPTestCase):
             time.sleep(0.1)  # the Mac waits until something changes
             return [{"microphone": job["lend"] and (wants.pop(0) if wants else False)}]
 
+        with self.fake_camera() as moves:
+            await self.lend_and_stop(room, asked, sound, mac, moves)
+
+    async def lend_and_stop(self, room, asked, sound, mac, moves):
         async with self.helper(MAC, mac):
             await asyncio.sleep(0.15)
             self.assertEqual(asked, [])  # off, until the owner wants it
@@ -869,6 +873,7 @@ class CoreTest(AioHTTPTestCase):
             before = len(sound)
             await asyncio.sleep(0.15)
             self.assertEqual((len(sound), room.listeners), (before, set()))  # the call is over, so the microphone is closed
+            self.assertEqual((moves[0], moves[-1]), ("hears near", "hears room"))  # no echo of the room in a call
             await self.client.put("/choice/lend/no")
             await asyncio.sleep(0.4)
             self.assertIs(asked[-1]["lend"], False)
