@@ -33,9 +33,19 @@ PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", 
 SPEAKERS = Path(os.environ.get("CAUTA_SPEAKERS") or Path.home() / "Library/Application Support/Cauta/voices")
 # The models write these sounds. Each voice has its own words for them.
 SOUNDS = {
+    "breath": "breath", "pause": "pause",
     "sigh": "sighs", "chuckle": "chuckles", "laugh": "laughs", "gasp": "gasps", "clear throat": "clears throat",
     "sniff": "sniffs", "cough": "coughs", "groan": "groans", "shush": "shushes",
 }  # fmt: skip
+
+
+# And these moods, which last until the end of the piece. Without one it speaks the usual way.
+MOODS = {
+    "cheerful": "cheerful, smiling", "amused": "amused, holding back a laugh", "curious": "curious, leaning in",
+    "gentle": "gentle, quiet, close", "serious": "serious, calm", "excited": "excited, talking a little faster",
+}  # fmt: skip
+USUAL = "relaxed, warm, talking to a friend"
+AWAKE_SECONDS, STAYS_AWAKE = 40, 60 * 60  # macOS puts a model's memory to sleep after a few quiet minutes
 
 
 def tidy(text: str, sounds: dict[str, str]) -> str:
@@ -68,8 +78,12 @@ class Drama:
         """speaker names a short clip that sets the voice. All clips were made by the model itself: no real person."""
         clip, extra = SPEAKERS / f"{speaker}.wav", {}
         if clip.exists():
+            # The voice copies how the clip speaks. A flat clip gave a flat voice, so these breathe, hum and laugh.
             extra = {"ref_audio": str(clip), "ref_text": clip.with_suffix(".txt").read_text().strip()}
-        for part in self.model.generate(tidy(text, SOUNDS), stream=True, first_chunk_frames=6, **extra):
+        text = tidy(text, SOUNDS | MOODS)
+        if not text.startswith(tuple(f"[{mood}]" for mood in MOODS.values())):
+            text = f"[{USUAL}] {text}"
+        for part in self.model.generate(text, stream=True, first_chunk_frames=6, **extra):
             if part.audio.size:
                 yield self.model.sample_rate, np.array(part.audio)
 
@@ -94,6 +108,11 @@ class Voices:
         return self.loaded[name]
 
 
+    def stay_awake(self) -> None:
+        for voice in self.loaded.values():
+            next(voice.pieces("Mm.", "1"), None)
+
+
 def has_drama() -> bool:
     hub = Path.home() / ".cache/huggingface/hub/models--mlx-community--fish-audio-drama-3-4bit"
     return len(list(hub.glob("snapshots/*/*.safetensors"))) == 7
@@ -107,21 +126,35 @@ def serve(voices: Voices, usual: str) -> None:
     """Stay connected to the Pi, and connect again whenever the line drops."""
     while True:
         line = subprocess.Popen(PI, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        jobs: queue.Queue = queue.Queue()
+        jobs: queue.PriorityQueue = queue.PriorityQueue()  # what you wait for goes before what is made in advance
         skipped = set()
 
         def listen() -> None:
             for words in line.stdout:
                 job = json.loads(words)
-                skipped.add(job["id"]) if "skip" in job else jobs.put(job)
-            jobs.put(None)
+                skipped.add(job["id"]) if "skip" in job else jobs.put((bool(job.get("later")), job["id"], job))
+            jobs.put((-1, 0, None))
 
         def send(number: int, **facts) -> None:
             line.stdin.write(json.dumps({"id": number, **facts}).encode() + b"\n")
             line.stdin.flush()
 
         threading.Thread(target=listen, daemon=True).start()
-        while (job := jobs.get()) is not None:
+        used = time.monotonic()
+        while True:
+            try:
+                *_, job = jobs.get(timeout=AWAKE_SECONDS)
+            except queue.Empty:  # a tiny word nobody hears keeps it awake for an hour after you last used it
+                if time.monotonic() - used < STAYS_AWAKE:
+                    voices.stay_awake()
+                continue
+            if job is None:
+                break
+            used = time.monotonic()
+            if job.get("wake"):  # you turned the microphone on, so an answer is coming soon
+                voices.stay_awake()
+                send(job["id"], end=True)
+                continue
             number, name = job["id"], job.get("voice") or usual
             if number in skipped:
                 continue

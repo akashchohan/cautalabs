@@ -4,13 +4,13 @@ The camera turns only while it is on, so moving it also switches it on for a few
 """
 
 import asyncio
+import logging
 import re
 from contextlib import asynccontextmanager
 
-from core import tracking
+from core.gimbal import Gimbal, GimbalError
 
 DEVICE = "/dev/video0"
-DEGREE = 3600  # the camera counts in 3600ths of a degree
 VIEW, DETAIL = "2560x1440", "3840x2160"  # the camera is 4K; the full size is used only to look closer
 # Which quarter of the full picture to cut out: how far from the left and from the top.
 PARTS = {
@@ -33,6 +33,17 @@ STEPS = {
     "out": {"zoom": -10},
 }
 DIRECTIONS = (*STEPS, "centre", "track", "untrack")
+# Exposure, colour and focus by itself, everything else neutral. Another program had left it on a fixed exposure
+# for a dark room and with a colour shift, and the camera remembers that. So they are set each time it switches on.
+PICTURE = (
+    "auto_exposure=3,white_balance_automatic=1,focus_automatic_continuous=1,brightness=128,contrast=128,"
+    "saturation=128,hue=128,gamma=128,sharpness=128,backlight_compensation=1"
+)
+FASTEST = {"right": 60, "up": 45, "zoom": 40}  # degrees (or percent) a second
+SPEEDS_UP = 160  # how quickly it gets going, in degrees a second, each second
+SLOWS_DOWN = 450  # letting go should stop it almost at once
+BEAT = 0.04  # while steered by hand, the speed is adjusted 25 times a second
+HOLD_SECONDS = 0.8  # steering stops by itself when the page has been silent for this long
 
 
 class CameraError(Exception):
@@ -52,7 +63,11 @@ class Camera:
         self.reader: asyncio.Task | None = None
         self.news = asyncio.Condition()
         self.starting = asyncio.Lock()
-        self.moving = asyncio.Lock()
+        self.gimbal = Gimbal()
+        self.wanted = dict.fromkeys(FASTEST, 0.0)  # steering by hand: how fast it should go now
+        self.steered = 0.0  # when the page last said so
+        self.gliding: asyncio.Task | None = None
+        self.arriving: asyncio.Task | None = None  # watches a turn until it is there
         self.tracking = False  # following a person, with the camera's own tracking
 
     @asynccontextmanager
@@ -109,46 +124,137 @@ class Camera:
                 await old.wait()
             await self._switch_on()
 
-    async def move(self, direction: str) -> None:
+    async def move(self, direction: str, wait: bool = True) -> None:
         """One step in a direction, back to the middle, or tracking on and off."""
         if direction in ("track", "untrack"):
             await self.track(direction == "track")
         elif direction == "centre":
-            await self.aim(**START, relative=False)
+            await self.aim(**START, relative=False, wait=wait)
         else:
-            await self.aim(**STEPS[direction])
+            await self.aim(**STEPS[direction], wait=wait)
 
-    async def aim(self, right=None, up=None, zoom=None, relative: bool = True) -> None:
-        """Point anywhere, in degrees. relative: count from where it points now."""
+    async def aim(self, right=None, up=None, zoom=None, relative: bool = True, wait: bool = True) -> None:
+        """Point anywhere, in degrees. relative: count from where it points, or is turning to, now.
+        wait: come back when it has arrived. Without it, the next aim takes over in mid-turn."""
         wanted = {"right": right, "up": up, "zoom": zoom}
         if self.tracking:
             await self.track(False)  # or it would turn straight back to the person
-        async with self.on(), self.moving:
+        async with self.on():
             await self.next_frame()  # it is awake now
+            await self._stop_steering()
             changes = {}
             for name, value in wanted.items():
                 if value is not None:
                     lowest, highest = LIMITS[name]
                     value = round(value) + (self.position[name] if relative else 0)
                     changes[name] = max(lowest, min(highest, value))
-            if not changes:
-                return
-            furthest = max(abs(changes[n] - self.position[n]) for n in changes)
-            await self._set(changes)
-            self.position.update(changes)
-            await asyncio.sleep(turn_seconds(furthest))
+            if "zoom" in changes:
+                await self._zoom(changes["zoom"])
+            goals = {name: changes[name] for name in ("right", "up") if name in changes}
+            before, self.position = self.position, {**self.position, **changes}
+            if goals:
+                await self._turn(goals, before, wait)
+
+    async def _turn(self, goals: dict[str, float], start: dict[str, float], wait: bool) -> None:
+        """Both motors arrive together, which looks like one movement."""
+        ways = {name: abs(goal - start[name]) for name, goal in goals.items()}
+        seconds = max(0.3, *(way / FASTEST[name] for name, way in ways.items()))
+        speeds = {name: max(4, way / seconds) for name, way in ways.items()}
+        self._forget_goal()
+        await self._motors(self.gimbal.turn, goals, speeds)
+        self.arriving = asyncio.create_task(self._arrive(goals, speeds, seconds + 2.5))
+        if wait:
+            await asyncio.wait([self.arriving])
+
+    async def _arrive(self, goals: dict[str, float], speeds: dict[str, float], seconds: float) -> None:
+        """Watch it turn, and push a motor again that stands still before its goal."""
+        until, last, still = asyncio.get_running_loop().time() + seconds, None, 0
+        try:
+            while asyncio.get_running_loop().time() < until:
+                await asyncio.sleep(0.05)
+                now = await self._motors(self.gimbal.where)
+                missing = {name: goal for name, goal in goals.items() if abs(now[name] - goal) >= 1}
+                if not missing:
+                    return
+                still = still + 1 if last and all(abs(now[name] - last[name]) < 0.1 for name in missing) else 0
+                if still >= 2:
+                    await self._motors(self.gimbal.turn, missing, speeds)
+                    still = 0
+                last = now
+        except CameraError as error:
+            logging.warning("Turning: %s", error)
+
+    def _forget_goal(self) -> None:
+        if self.arriving:
+            self.arriving.cancel()
+
+    async def steer(self, **speeds: float) -> None:
+        """Like a joystick: how fast to turn right and up and to zoom, from -1 to 1. Call it again and again while
+        it is held. It speeds up and slows down gently, and stops by itself when the calls stop."""
+        self.wanted = {name: FASTEST[name] * max(-1.0, min(1.0, speeds.get(name, 0))) for name in FASTEST}
+        self.steered = asyncio.get_running_loop().time()
+        if any(self.wanted.values()) and (self.gliding is None or self.gliding.done()):
+            if self.tracking:
+                await self.track(False)
+            self.gliding = asyncio.create_task(self._glide())
+
+    async def _glide(self) -> None:
+        loop, now, zoom = asyncio.get_running_loop(), dict.fromkeys(FASTEST, 0.0), float(self.position["zoom"])
+        try:
+            async with self.on():
+                await self.next_frame()
+                self._forget_goal()
+                beats = 0
+                while any(now.values()) or any(self.wanted.values()):
+                    if loop.time() - self.steered > HOLD_SECONDS:
+                        self.wanted = dict.fromkeys(FASTEST, 0.0)
+                    before = dict(now)
+                    for name, wish in self.wanted.items():
+                        step = (SLOWS_DOWN if abs(wish) < abs(now[name]) else SPEEDS_UP) * BEAT
+                        now[name] += max(-step, min(step, wish - now[name]))
+                    turning = {name: speed for name, speed in now.items() if name != "zoom" and speed}
+                    beats += 1
+                    if any(now[name] != before[name] for name in turning) or (turning and beats % 8 == 0):
+                        # The goal is the end of its reach; how fast it gets there is what is steered.
+                        goals = {name: LIMITS[name][speed > 0] for name, speed in turning.items()}
+                        await self._motors(self.gimbal.turn, goals, {name: abs(speed) for name, speed in turning.items()})
+                    if stopped := [name for name in ("right", "up") if before[name] and not now[name]]:
+                        place = await self._motors(self.gimbal.where)
+                        rest = {name: place[name] for name in stopped}
+                        await self._motors(self.gimbal.turn, rest, dict.fromkeys(stopped, 10))
+                        self._forget_goal()
+                        self.arriving = asyncio.create_task(self._arrive(rest, dict.fromkeys(stopped, 10), 1))
+                    if now["zoom"]:
+                        zoom = max(LIMITS["zoom"][0], min(LIMITS["zoom"][1], zoom + now["zoom"] * BEAT))
+                        await self._zoom(round(zoom))
+                    await asyncio.sleep(BEAT)
+                place = await self._motors(self.gimbal.where)
+                self.position = {"right": round(place["right"]), "up": round(place["up"]), "zoom": round(zoom)}
+        except CameraError as error:
+            logging.warning("Steering stopped: %s", error)
+            self.wanted = dict.fromkeys(FASTEST, 0.0)
+
+    async def _stop_steering(self) -> None:
+        self.wanted = dict.fromkeys(FASTEST, 0.0)
+        if self.gliding and not self.gliding.done() and self.gliding is not asyncio.current_task():
+            await self.gliding
 
     async def track(self, on: bool) -> None:
         """Follow a person. The camera must stay on for this, until it is told to stop."""
         if on == self.tracking:
             return
+        await self._stop_steering()
         if on:
             self.users += 1  # keeps it on, like someone watching
         try:
-            async with self.on(), self.moving:
+            async with self.on():
                 await self.next_frame()
+                self._forget_goal()
                 await self._set_tracking(on)
                 self.tracking = on
+                if not on:  # it now points wherever the person went
+                    place = await self._motors(self.gimbal.where)
+                    self.position |= {name: round(angle) for name, angle in place.items()}
         except BaseException:
             if on:
                 self.users -= 1
@@ -160,12 +266,10 @@ class Camera:
     async def _set_tracking(self, on: bool) -> None:
         for attempt in (1, 2):
             try:
-                now = await asyncio.to_thread(tracking.set_tracking, on)
+                now = await self._motors(self.gimbal.follow, on)
                 await self.next_frame()  # changing the mode sometimes stops the pictures
                 if now == on:
                     return
-            except tracking.TrackingError as error:
-                raise CameraError(str(error)) from error
             except CameraError:
                 if attempt == 2:
                     raise
@@ -175,14 +279,27 @@ class Camera:
                     await self.next_frame()
         raise CameraError("The camera did not change its tracking mode")
 
+    async def _motors(self, do, *details):
+        try:
+            return await asyncio.to_thread(do, *details)
+        except GimbalError as error:
+            raise CameraError(str(error)) from error
+
+    async def _zoom(self, percent: int) -> None:
+        self.position["zoom"] = percent
+        await self._set(f"zoom_absolute={percent}")
+
     def state(self) -> dict:
         return {**self.position, "tracking": self.tracking}
 
     async def close(self) -> None:
         self.users, self.tracking = 0, False
+        await self._stop_steering()
+        self._forget_goal()
         self._switch_off_if_unused()
         if self.reader:
             await self.reader
+        self.gimbal.close()
 
     def _switch_off_soon(self) -> None:
         if self.users == 0:
@@ -196,13 +313,15 @@ class Camera:
             "-c", "copy", "-f", "mpjpeg", "-",
         )  # fmt: skip
         self.reader = asyncio.create_task(self._read(self.process))
-        if restore and self.tracking:  # it stopped by itself while following someone
-            await self.next_frame()
-            await asyncio.to_thread(tracking.set_tracking, True)
-        elif restore and self.position != START:  # it may have gone back to the middle
-            await self.next_frame()
-            await self._set(self.position)
-            await asyncio.sleep(turn_seconds(20))
+        if not restore:
+            return
+        await self.next_frame()  # it takes settings only once it is awake
+        await self._set(PICTURE)
+        if self.tracking:  # it stopped by itself while following someone
+            await self._motors(self.gimbal.follow, True)
+        elif self.position != START:  # it may have gone back to the middle
+            await self._zoom(self.position["zoom"])
+            await self._turn({name: self.position[name] for name in ("right", "up")}, START, wait=True)
 
     def _switch_off_if_unused(self) -> None:
         if self.users == 0 and self.process and self.process.returncode is None:
@@ -226,18 +345,11 @@ class Camera:
             async with self.news:
                 self.news.notify_all()
 
-    async def _set(self, changes: dict[str, int]) -> None:
-        # The camera's own "pan" counts the other way round.
-        names = {"right": ("pan", -DEGREE), "up": ("tilt", DEGREE), "zoom": ("zoom", 1)}
-        values = ",".join(f"{names[n][0]}_absolute={v * names[n][1]}" for n, v in changes.items())
-        process = await _start("v4l2-ctl", "-d", DEVICE, f"--set-ctrl={values}")
+    async def _set(self, controls: str) -> None:
+        process = await _start("v4l2-ctl", "-d", DEVICE, f"--set-ctrl={controls}")
         _, words = await process.communicate()
         if process.returncode:
             raise CameraError(_explain(words.decode(errors="replace")))
-
-
-def turn_seconds(degrees: float) -> float:
-    return 1.5 + degrees / 60
 
 
 async def _start(*command: str, send: bool = False) -> asyncio.subprocess.Process:

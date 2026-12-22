@@ -59,8 +59,21 @@ GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
 # Names speech recognition should expect, next to those in the memory. Keep it short: with 60 it got worse.
 EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry Pi", "Jetson", "Tailscale", "YouTube"]
+# Put before a sentence that the open microphone picked up without the name "Cauta" in it.
+OVERHEARD = (
+    "(The open microphone picked this up without your name in it, {since}. First judge this sentence alone, whatever "
+    "you decided about earlier ones: was it said to you? {doubt} It was not if it is clearly talk with another person "
+    "in the room or on a phone, about things only people do, a film or the radio, or thinking aloud. Then your whole "
+    "reply is exactly [ignore], and you use no tool. Never mention this note.) "
+)
+SOON = (
+    "It was if it answers you, thanks you, changes or follows up what you two talked about, asks a question of "
+    "knowledge, or asks for anything you can do. If it could be either, answer."
+)
+LATER = "It was if it asks a question of knowledge or for something an assistant can do. A chat with somebody is not."
+IGNORE = "[ignore]"
 CALL_SECONDS = 2  # how often to look whether you are in a call
-LIVE_SECONDS = 0.08  # about 12 pictures a second
+CALM_SECONDS = 0.07  # a small computer such as the Pi shows about 12 live pictures a second, others all 30
 Send = Callable[[dict], Awaitable[None]]
 
 
@@ -178,6 +191,8 @@ async def add_command(request: web.Request) -> web.Response:
     try:
         wish = await request.json()
         text, cut = wish["text"].strip(), str(wish.get("cut") or "")[:200]
+        # Seconds since you last talked with Cauta, if it is not sure that this was meant for it.
+        overheard = None if wish.get("overheard") is None else max(0, int(wish["overheard"]))
     except (ValueError, KeyError, TypeError, AttributeError):
         raise web.HTTPBadRequest(text='Send {"text": "your command"}')
     if not 1 <= len(text) <= MAX_LENGTH:
@@ -188,7 +203,10 @@ async def add_command(request: web.Request) -> web.Response:
     command_id = store.add_command(text)
     if (decision := route(text)).node == "recordings":
         request.app[LAST_SAID].clear()  # the request to delete is not kept either
-    keep_recording(request.app, text, command_id)
+    said = dict(request.app[LAST_SAID])
+    request.app[LAST_SAID].clear()
+    if overheard is None:
+        keep_recording(request.app, said, text, command_id)
     store.add_step(command_id, "pi", "save", (time.perf_counter() - start) * 1000)
 
     # The answer goes out as lines of JSON: words as they arrive, then the finished record.
@@ -202,7 +220,13 @@ async def add_command(request: web.Request) -> web.Response:
             pass  # the page was closed; finish anyway, so the answer is still saved
 
     await send({"type": "started", "id": command_id, "node": decision.node})
-    who, result = await carry_out(request.app, command_id, text, decision, send, cut)
+    who, result = await carry_out(request.app, command_id, text, decision, send, cut, overheard)
+    if who == "ignored":  # it was not meant for Cauta, so nothing of it is kept
+        store.forget(command_id)
+        await send({"type": "ignored"})
+        return reply
+    if overheard is not None:
+        keep_recording(request.app, said, text, command_id)
     store.add_result(command_id, who, decision.reason, result)
     request.app[MEMORY].write_day(datetime.now().strftime("%Y-%m-%d"))
     if decision.node == "model":
@@ -213,7 +237,7 @@ async def add_command(request: web.Request) -> web.Response:
 
 
 async def carry_out(
-    app: web.Application, command_id: int, text: str, decision: Route, send: Send, cut: str = ""
+    app: web.Application, command_id: int, text: str, decision: Route, send: Send, cut: str = "", overheard: int | None = None
 ) -> tuple[str, str]:
     """Do what the router decided. Returns who did it and what to show."""
     if decision.node == "pi":
@@ -235,7 +259,7 @@ async def carry_out(
             result = await use_mac(app[MAC], decision.action)
         except LinkError as error:
             if decision.action.startswith("open ") and app[MAC].connected:  # not an app: let a model try
-                return await ask_model(app, command_id, text, False, send, cut)
+                return await ask_model(app, command_id, text, False, send, cut, overheard)
             return "mac", str(error)
         app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
         return "mac", result
@@ -245,7 +269,7 @@ async def carry_out(
         except CameraError as error:
             return "camera", str(error)
     if decision.node == "model":
-        return await ask_model(app, command_id, text, decision.action == "see", send, cut)
+        return await ask_model(app, command_id, text, decision.action == "see", send, cut, overheard)
     return "none", decision.reason
 
 
@@ -284,7 +308,7 @@ async def send_photo(photo: bytes, send: Send) -> None:
 
 
 async def ask_model(
-    app: web.Application, command_id: int, text: str, with_photo: bool, send: Send, cut: str = ""
+    app: web.Application, command_id: int, text: str, with_photo: bool, send: Send, cut: str = "", overheard: int | None = None
 ) -> tuple[str, str]:
     store = app[STORE]
     choice = choose(
@@ -293,8 +317,15 @@ async def ask_model(
         store.setting(f"effort_{store.setting('model', 'auto')}", "auto"),
     )
     who, tools = choice.backend, app[TOOLS]
+    held = None if overheard is None else ""  # its first words, until they are clearly not "[ignore]"
 
     async def tell(line: dict) -> None:
+        nonlocal held
+        if held is not None and line["type"] == "words":
+            held += line["text"]
+            if IGNORE.startswith(held.strip().lower()[: len(IGNORE)]):
+                return
+            line, held = {"type": "words", "text": held}, None
         if line.get("web"):
             tools.saw_web()
         await send(line)
@@ -317,7 +348,7 @@ async def ask_model(
         version, conversation = memory.version(), store.conversation()
         known = store.fact(f"{who}_memory")  # which version of the memory it has seen in this conversation
         heard = f"(I interrupted your last answer while you were saying “{cut}”. I heard nothing after that.) " if cut else ""
-        question = catch_up(store, who) + f"({clock()}) {heard}{text}"
+        question = catch_up(store, who) + f"({clock()}) {overheard_note(overheard)}{heard}{text}"
         if known != version:
             question = memory.briefing(new_conversation=not known, before=ending_before(store)) + question
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]
@@ -329,6 +360,8 @@ async def ask_model(
         return who, str(error)
     finally:
         tools.tell = tools.stronger = None
+    if overheard is not None and answer.text.strip().lower().startswith(IGNORE):
+        return "ignored", ""
     if answer.first_words_ms is not None:
         store.add_step(command_id, who, "first words", answer.first_words_ms)
     store.add_step(command_id, who, "whole answer", answer.total_ms)
@@ -337,6 +370,14 @@ async def ask_model(
     store.save_fact(f"{who}_memory", version, conversation)
     store.save_fact(f"{who}_knows_until", str(command_id), conversation)
     return who, answer.text
+
+
+def overheard_note(seconds: int | None) -> str:
+    if seconds is None:
+        return ""
+    if seconds < 90:
+        return OVERHEARD.format(since=f"{seconds} seconds after you two last talked", doubt=SOON)
+    return OVERHEARD.format(since=f"{seconds // 60} minutes after you two last talked", doubt=LATER)
 
 
 def catch_up(store: Store, who: str) -> str:
@@ -404,7 +445,7 @@ async def move_camera(request: web.Request) -> web.Response:
     if direction not in DIRECTIONS:
         raise web.HTTPBadRequest(text="Unknown direction")
     try:
-        await request.app[CAMERA].move(direction)
+        await request.app[CAMERA].move(direction, wait=False)
     except CameraError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
     return web.json_response(request.app[CAMERA].state())
@@ -415,7 +456,7 @@ async def aim_camera(request: web.Request) -> web.Response:
     try:
         wanted = await request.json()
         angles = {name: float(wanted[name]) for name in ("right", "up") if name in wanted}
-        await request.app[CAMERA].aim(**angles)
+        await request.app[CAMERA].aim(**angles, wait=False)
     except (ValueError, TypeError, OverflowError):
         raise web.HTTPBadRequest(text='Send {"right": degrees, "up": degrees}')
     except CameraError as error:
@@ -423,9 +464,29 @@ async def aim_camera(request: web.Request) -> web.Response:
     return web.json_response(request.app[CAMERA].state())
 
 
+async def steer_camera(request: web.Request) -> web.WebSocketResponse:
+    """The joystick: {"right": 0.4, "up": 0, "zoom": 0} says how fast to go, again and again while it is held."""
+    must_be_our_page(request)
+    line, camera = web.WebSocketResponse(max_msg_size=1024, heartbeat=20), request.app[CAMERA]
+    await line.prepare(request)
+    try:
+        async for message in line:
+            if message.type == web.WSMsgType.TEXT:
+                wish = json.loads(message.data)
+                await camera.steer(**{name: float(wish.get(name, 0)) for name in ("right", "up", "zoom")})
+    except (ValueError, TypeError, AttributeError):
+        await line.close(message=b"Send speeds from -1 to 1")
+    except CameraError as error:
+        await line.close(message=str(error)[:120].encode())
+    finally:
+        if any(camera.wanted.values()):
+            await camera.steer()  # the page is gone, so stop
+    return line
+
+
 async def live_view(request: web.Request) -> web.StreamResponse:
     """Moving pictures, straight from the Pi to this page, for as long as the page shows them."""
-    camera = request.app[CAMERA]
+    camera, calm = request.app[CAMERA], "calm" in request.query
     reply = web.StreamResponse(
         headers={"Content-Type": "multipart/x-mixed-replace; boundary=frame", "Cache-Control": "no-store"}
     )
@@ -436,7 +497,8 @@ async def live_view(request: web.Request) -> web.StreamResponse:
             while True:
                 heading = f"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {len(frame)}\r\n\r\n"
                 await reply.write(heading.encode() + frame + b"\r\n")
-                await asyncio.sleep(LIVE_SECONDS)
+                if calm:
+                    await asyncio.sleep(CALM_SECONDS)
                 frame = await camera.next_frame()
     except CameraError as error:
         if not reply.prepared:
@@ -457,7 +519,7 @@ async def speak(request: web.Request) -> web.StreamResponse:
     link, reply, over = request.app[VOICE], None, False
     try:
         number, pieces = link.open()
-        link.send(number, {"text": text, "voice": voice, "speaker": speaker})
+        link.send(number, {"text": text, "voice": voice, "speaker": speaker, "later": "later" in request.query})
     except LinkError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
     try:
@@ -486,11 +548,15 @@ async def speak(request: web.Request) -> web.StreamResponse:
     return reply or web.Response(status=204)
 
 
-async def listen(request: web.Request) -> web.WebSocketResponse:
-    """The microphone line. Sound comes in from the page; words go back while the owner is speaking."""
-    # Another website could open this line with the owner's cookie, so the page's address must match.
+def must_be_our_page(request: web.Request) -> None:
+    """Another website could open a line with the owner's cookie, so the page's address must match."""
     if urlsplit(request.headers.get("Origin", "")).netloc != request.host:
         raise web.HTTPForbidden(text="Wrong origin")
+
+
+async def listen(request: web.Request) -> web.WebSocketResponse:
+    """The microphone line. Sound comes in from the page; words go back while the owner is speaking."""
+    must_be_our_page(request)
     line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20)
     await line.prepare(request)
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
@@ -535,6 +601,10 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
                 known = call
                 await line.send_json({"call": call})
 
+    if (voice := request.app[VOICE]).connected:  # an answer is coming soon, so the voice wakes up now
+        waking, _ = voice.open()
+        voice.send(waking, {"wake": True})
+        voice.close(waking)
     passing = [asyncio.create_task(pass_on()), asyncio.create_task(watch_calls())]
     try:
         async for message in line:
@@ -555,12 +625,10 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
     return line
 
 
-def keep_recording(app: web.Application, text: str, command_id: int) -> None:
-    """Keep the sound only of a sentence that was really sent to Cauta."""
-    said = app[LAST_SAID]
+def keep_recording(app: web.Application, said: dict, text: str, command_id: int) -> None:
+    """Keep the sound only of a sentence that was really meant for Cauta."""
     if said.get("sound") and text.endswith(said["text"]) and app[STORE].setting("keep_voice", "yes") == "yes":
         app[RECORDINGS].save(said["sound"], said["text"], command_id)
-    said.clear()
 
 
 async def news(request: web.Request) -> web.StreamResponse:
@@ -806,6 +874,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/camera/aim", aim_camera)
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", live_view)
+    app.router.add_get("/camera/steer", steer_camera)
     app.router.add_post("/voice", speak)
     app.router.add_get("/listen", listen)
     app.router.add_delete("/voice-print", forget_voice)

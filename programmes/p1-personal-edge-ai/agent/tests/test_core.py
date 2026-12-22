@@ -82,6 +82,19 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual((await self.send("two"))["result"]["text"], "answer 2 to: two")
         self.assertEqual([line["type"] for line in self.lines], ["started", "choice", "words", "done"])
 
+    async def test_speech_that_was_not_meant_for_cauta(self):
+        """The model may stay silent. Then nothing is shown or kept."""
+        await self.log_in()
+        await self.send("one")
+        for seconds, words in ((20, "Tom, is the tea ready"), (400, "Tom, can you open the door")):
+            reply = await self.client.post("/commands", json={"text": words, "overheard": seconds})
+            lines = [json.loads(line)["type"] for line in (await reply.text()).splitlines()]
+            self.assertEqual((lines[-1], "words" in lines), ("ignored", False))
+        self.assertEqual([c["text"] for c in await (await self.client.get("/commands")).json()], ["one"])
+        self.assertIn("Nothing found", self.client.app[MEMORY].search("tea"))
+        reply = await self.client.post("/commands", json={"text": "and tomorrow", "overheard": 20})
+        self.assertIn("and tomorrow", json.loads((await reply.text()).splitlines()[-1])["command"]["result"]["text"])
+
     async def test_model_and_conversation_are_kept(self):
         await self.log_in()
         self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, new")
@@ -265,7 +278,8 @@ class CoreTest(AioHTTPTestCase):
     @contextmanager
     def fake_camera(self):
         """A stand-in camera. Yields the list of commands it was given."""
-        moves, self.sizes = [], []
+        moves, self.sizes, self.pictures = [], [], []
+        camera = self.client.app[CAMERA]
 
         async def fake_start(*command, send=False):
             if send:  # cutting out a part
@@ -275,18 +289,35 @@ class CoreTest(AioHTTPTestCase):
                 program = "import sys,time\nwhile 1: sys.stdout.buffer.write(b'--x\\r\\nContent-length: 4\\r\\n\\r\\nJPEG\\r\\n'); sys.stdout.flush(); time.sleep(.005)"
                 command = (sys.executable, "-c", program)
             else:
-                moves.append(command[-1].removeprefix("--set-ctrl="))
+                controls = command[-1].removeprefix("--set-ctrl=")
+                self.pictures.append(controls) if "exposure" in controls else moves.append(controls)
                 command = ("true",)
             return await asyncio.create_subprocess_exec(*command, stdin=-3, stdout=-1, stderr=-1)
 
-        def fake_tracking(on):
-            moves.append(f"tracking {on}")
-            return on
+        class FakeGimbal:
+            """Arrives at once. While steered by hand it only notes how fast it was told to go."""
+
+            def __init__(self):
+                self.place, self.speeds = {"right": 0.0, "up": 0.0}, []
+
+            def turn(self, goals, speeds):
+                moves.append(goals)
+                self.place |= goals
+                self.speeds.append(speeds)
+
+            def where(self):
+                return dict(self.place)
+
+            def follow(self, on):
+                moves.append(f"tracking {on}")
+                return on
+
+            def close(self):
+                pass
 
         with (
             patch("core.camera._start", fake_start),
-            patch("core.camera.turn_seconds", lambda degrees: 0.01),
-            patch("core.camera.tracking.set_tracking", fake_tracking),
+            patch.object(camera, "gimbal", FakeGimbal()),
         ):
             yield moves
 
@@ -295,10 +326,11 @@ class CoreTest(AioHTTPTestCase):
         with self.fake_camera() as moves:
             self.client.app[CAMERA].position["right"] = 145
             await self.send("look right")
-            self.assertEqual(moves[-1], "pan_absolute=-540000")  # 150 degrees, its limit
+            self.assertEqual(moves[-1], {"right": 150})  # its limit
+            self.assertIn("auto_exposure=3", self.pictures[0])  # it looks after the light by itself
             self.assertEqual(self.lines[1], {"type": "photo", "data": "SlBFRw=="})
             await self.send("Tilt the camera down by 37 degrees")
-            self.assertEqual(moves[-1], "tilt_absolute=-133200")
+            self.assertEqual(moves[-1], {"up": -37})
             self.assertEqual((await self.send("What do you see?"))["result"]["text"], "got image+text")
             self.assertEqual((await self.client.post("/camera/up")).status, 200)
             reply = await self.client.post("/camera/aim", json={"right": -13, "up": 7})
@@ -309,6 +341,36 @@ class CoreTest(AioHTTPTestCase):
             self.assertIn(b"JPEG", await live.content.read(100))
             live.close()
 
+    async def test_steering_like_a_joystick(self):
+        await self.log_in()
+        with self.assertRaises(Exception):  # another website
+            await self.client.ws_connect("/camera/steer", headers={"Origin": "http://evil.example"})
+        camera = self.client.app[CAMERA]
+        with self.fake_camera() as moves:
+            line = await self.client.ws_connect("/camera/steer", headers={"Origin": f"http://{self.client.host}:{self.client.port}"})
+            for _ in range(4):
+                await line.send_json({"right": 0.5, "up": -1})
+                await asyncio.sleep(0.1)
+            self.assertEqual(moves[0], {"right": 150, "up": -90})  # as far as it goes, until told to stop
+            fast = [speeds["right"] for speeds in camera.gimbal.speeds]
+            self.assertEqual(fast, sorted(fast))  # it gets faster step by step
+            self.assertEqual(fast[-1], 30)
+            await line.close()  # the page is gone: it slows down and stops
+            await asyncio.wait_for(camera.gliding, 2)
+            for motor, top in (("right", 30), ("up", 45)):
+                told = [speeds[motor] for speeds in camera.gimbal.speeds if motor in speeds]
+                braking = told[told.index(top):-1]  # the last one tells it to rest where it is
+                self.assertEqual(braking, sorted(braking, reverse=True))
+                self.assertLess(braking[-1], 20)
+                self.assertEqual(camera.gimbal.place[motor], [goals[motor] for goals in moves if motor in goals][-1])
+            line = await self.client.ws_connect("/camera/steer", headers={"Origin": f"http://{self.client.host}:{self.client.port}"})
+            with patch("core.camera.HOLD_SECONDS", 0.1):
+                await line.send_json({"zoom": 1})
+                await asyncio.sleep(0.05)
+                await asyncio.wait_for(camera.gliding, 2)  # nothing more was heard, so it stopped by itself
+            self.assertGreater(camera.position["zoom"], 100)
+            await line.close()
+
     async def test_following_a_person(self):
         await self.log_in()
         camera = self.client.app[CAMERA]
@@ -318,7 +380,7 @@ class CoreTest(AioHTTPTestCase):
             await asyncio.sleep(0.05)
             self.assertIsNone(camera.process.returncode)  # it stays on while following
             await self.send("look up")  # moving by hand stops the following first
-            self.assertEqual(moves, ["tracking True", "tracking False", "tilt_absolute=36000"])
+            self.assertEqual(moves, ["tracking True", "tracking False", {"up": 10}])
             await asyncio.sleep(0.1)
             self.assertIsNotNone(camera.process.returncode)
 
@@ -339,7 +401,7 @@ class CoreTest(AioHTTPTestCase):
             self.assertTrue((await call("look"))["isError"])  # nobody asked anything
             tools.tell = tell
             seen = await call("look", right=33, up=12.4)
-            self.assertEqual(moves[-1], "pan_absolute=-118800,tilt_absolute=43200")
+            self.assertEqual(moves[-1], {"right": 33, "up": 12})
             self.assertEqual([part["type"] for part in seen["content"]], ["image", "text"])
             self.assertIn("photo", shown)  # the user sees it too
             async with self.client.app[CAMERA].on():  # someone is watching the live view meanwhile
@@ -349,7 +411,7 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(self.sizes[-2:], ["3840x2160", "2560x1440"])
             self.assertTrue((await call("look", part="behind"))["isError"])
             await call("move_camera", right=-90, relative=False)
-            self.assertEqual(moves[-1], "pan_absolute=324000")
+            self.assertEqual(moves[-1], {"right": -90})
             await call("track_person", on=True)
             self.assertTrue(self.client.app[CAMERA].tracking)
             self.assertTrue((await call("format_disk"))["isError"])

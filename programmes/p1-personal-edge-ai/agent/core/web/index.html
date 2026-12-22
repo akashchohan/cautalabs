@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#05070d">
+  <script>document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "auto"; // before anything is drawn</script>
   <title>Cauta</title>
   <link rel="icon" href="/web/icon.svg">
   <link rel="apple-touch-icon" href="/web/icon.png">
@@ -33,6 +34,10 @@
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M5 19l1-4L16.500 4.500l3 3L9 18z"/></symbol>
     <symbol id="i-large" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><rect x="3.500" y="5" width="17" height="14" rx="2.500"/><rect x="12" y="11.500" width="6" height="5" rx="1" fill="currentColor"/></symbol>
+    <symbol id="i-micoff" viewBox="0 0 24 24"><path d="M9 9.500V11a3 3 0 0 0 5 2.200M15 10V6.500a3 3 0 0 0-5.800-1M5.500 11.500a6.500 6.500 0 0 0 10.500 5M18.500 11.500a6 6 0 0 1-.4 2.200M12 18v3M4.500 4l15 16"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   </svg>
   <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -50,6 +55,7 @@
   <header>
     <p id="state" class="glass" role="status">Ready</p>
     <button id="following" class="pill glass" hidden title="Stop following">Camera is following you</button>
+    <button id="theme-button" class="pill round glass" aria-label="Light or dark"><svg><use href="#i-sun"/></svg></button>
     <button id="model-button" class="pill glass" popovertarget="model-menu"><span id="model-name">Auto</span><svg><use href="#i-down"/></svg></button>
     <button id="sound-button" class="pill glass" popovertarget="sound-menu" aria-label="Sound"><svg><use href="#i-sound"/></svg><svg><use href="#i-down"/></svg></button>
   </header>
@@ -75,19 +81,35 @@
     <button id="sound-fix" class="wide" hidden></button>
     <button id="try-sound" class="wide">Test the speaker</button>
     <h2>Listening</h2>
-    <label class="switch"><span>Answer only after “Cauta”</span><input type="checkbox" id="by-name" role="switch"></label>
-    <p>Say “Cauta” once, then talk freely for a minute. It ignores calls and other talk in between.</p>
+    <label class="switch"><span>Start listening when I open Cauta</span><input type="checkbox" id="auto-listen" role="switch"></label>
     <label class="switch"><span>Keep recordings of my voice</span><input type="checkbox" id="keep-voice" role="switch"></label>
     <p id="keep-note"></p>
     <button id="learn-voice" class="wide">Teach it my voice</button>
     <p id="learn-note"></p>
   </div>
 
+  <section id="talk" class="glass" aria-label="Voice" hidden>
+    <div class="talk-top">
+      <p id="talk-state" role="status">Listening</p>
+      <button id="talk-pin" class="icon" title="Keep on top of other apps" aria-label="Keep on top of other apps"><svg><use href="#i-pin"/></svg></button>
+      <button id="talk-small" class="icon" title="Make it small. It keeps listening" aria-label="Make it small and keep listening"><svg><use href="#i-down"/></svg></button>
+    </div>
+    <div id="talk-stage"></div>
+    <div id="captions"><p id="hear"></p><p id="tell"></p></div>
+    <div id="talk-ask"></div>
+    <div id="answer-when" class="segments" role="radiogroup" aria-label="When it answers"></div>
+    <p id="when-note"></p>
+    <div class="talk-foot">
+      <button id="mute" aria-pressed="false"><svg><use href="#i-mic"/></svg><span>Mute</span></button>
+      <button id="talk-end"><svg><use href="#i-close"/></svg><span>End</span></button>
+    </div>
+  </section>
+
   <main>
     <section id="welcome" hidden>
       <div id="stage"></div>
       <h1 id="hello">Hello.</h1>
-      <p>Press the ring and talk, or type below.</p>
+      <p>Press the ring once and just talk. It keeps listening.</p>
       <div class="ideas">
         <button>What do you see?</button>
         <button>Play some calm piano music</button>
@@ -133,18 +155,13 @@
       <button class="icon close" aria-label="Close the camera"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="steer">
-      <div class="pad">
-        <button data-move="up" aria-label="Tilt up"><svg><use href="#i-arrow"/></svg></button>
-        <button data-move="left" aria-label="Turn left"><svg style="rotate:-90deg"><use href="#i-arrow"/></svg></button>
-        <button data-move="centre" aria-label="Back to the centre"><b></b></button>
-        <button data-move="right" aria-label="Turn right"><svg style="rotate:90deg"><use href="#i-arrow"/></svg></button>
-        <button data-move="down" aria-label="Tilt down"><svg style="rotate:180deg"><use href="#i-arrow"/></svg></button>
-      </div>
+      <div id="stick" tabindex="0" role="application" aria-label="Turn the camera: drag the knob, or hold the arrow keys"><i></i><b></b></div>
       <div class="actions">
-        <button data-move="in">Zoom in</button><button data-move="out">Zoom out</button>
+        <button data-move="centre">Centre</button>
+        <button data-zoom="1">Zoom in</button><button data-zoom="-1">Zoom out</button>
         <button data-move="track" id="track" aria-pressed="false">Follow me</button>
         <button id="ask-view" class="main">Ask what it sees</button>
-        <p>Click anywhere in the picture to turn there. Arrow keys work too. The live view goes only from your Pi to this screen.</p>
+        <p>Drag the knob: the further, the faster. Click in the picture to turn there, scroll on it to zoom. The live view goes only from your Pi to this screen.</p>
       </div>
     </div>
   </dialog>
@@ -183,6 +200,10 @@
 
   <dialog id="settings" class="glass" aria-label="Settings">
     <div class="top"><h2>Settings</h2><button class="icon close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
+    <article>
+      <h3>Appearance</h3>
+      <div id="theme" class="segments" role="radiogroup" aria-label="Appearance"></div>
+    </article>
     <article>
       <h3>Claude</h3>
       <p id="claude-detail"></p>

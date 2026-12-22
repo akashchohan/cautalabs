@@ -76,6 +76,14 @@ START = r"""(() => {
 })()"""
 
 
+# Roughly how much there is on the page. A clock or a counter on it does not matter.
+STILL = r"""(() => {
+  if (document.readyState === 'loading' || !document.body) return null;
+  const text = document.body.innerText.length;
+  return { much: text > 200, text: Math.round(text / 150), things: Math.round(document.querySelectorAll('a,button,input').length / 5), address: location.href };
+})()"""
+
+
 class NeedsYes(Exception):
     """The owner must agree first. The message says what would happen."""
 
@@ -197,6 +205,13 @@ class Browser:
                 return False
             return self._run("(v => v ? (v.paused ? v.play() : v.pause(), true) : false)(document.querySelector('video'))")
 
+    def volume(self, percent: int) -> bool:
+        """How loud a video in this window plays. False if there is none."""
+        with self.lock:
+            if not self.process or self.process.poll() is not None:
+                return False
+            return self._run(f"(v => v ? (v.volume = {percent / 100}, v.muted = false, true) : false)(document.querySelector('video'))")
+
     # ---- Inside ----
 
     @staticmethod
@@ -228,16 +243,20 @@ class Browser:
             self._call("Input.dispatchMouseEvent", type=kind, x=thing["x"], y=thing["y"], button="left", clickCount=1)
 
     def _settle(self) -> None:
-        """Wait until the page can be read, at most 8 seconds."""
-        time.sleep(0.25)
-        self.world, end = None, time.monotonic() + 8
+        """Wait until the page has filled and stands still, at most 6 seconds. Many pages are empty at first
+        and get their text a moment later."""
+        time.sleep(0.15)  # a click needs a moment before the page moves on
+        self.world, end, last, still = None, time.monotonic() + 6, None, 0
         while time.monotonic() < end:
             try:
-                if self._run("document.readyState !== 'loading' && !!document.body && document.body.innerText.length > 40"):
-                    return time.sleep(0.25)
+                now = self._run(STILL)
             except ValueError:
-                self.world = None
-            time.sleep(0.1)
+                self.world = now = None
+            still = still + 1 if now and now == last else 0
+            if still >= (2 if now and now["much"] else 8):  # an almost empty page may still be loading
+                return
+            last = now
+            time.sleep(0.08)
 
     def _run(self, words: str):
         for last_try in (False, True):

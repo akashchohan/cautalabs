@@ -45,17 +45,49 @@ def open_it(target: str) -> str:
     return f"Opened {target}."
 
 
+def is_open(app: str) -> bool:
+    return subprocess.run(["pgrep", "-x", app], capture_output=True).returncode == 0
+
+
+def loudness() -> int | None:
+    """None when the Mac cannot change this speaker, as with many screens."""
+    level = script("output volume of (get volume settings)")
+    return int(level) if level.isdigit() else None
+
+
+asked = 60  # the last volume asked for, to go back to after a mute in the players
+
+
+def in_players(level: int) -> str:
+    """Change the players themselves, for a speaker the Mac cannot change."""
+    done = []
+    for app in ("Spotify", "Music"):
+        if is_open(app):
+            script(f'tell application "{app}" to set sound volume to {level}')
+            done.append(app)
+    if chrome.volume(level):
+        done.append("Cauta's browser")
+    if not done:
+        raise ValueError("The Mac cannot change the volume of this speaker, and no player is open. Use the speaker's own buttons")
+    return f"The Mac cannot change this speaker, so {' and '.join(done)} now plays at {level}%."
+
+
 def media(action: str, percent: float | None = None) -> str:
+    global asked
     if action == "volume":
-        level = max(0, min(100, round(float(percent))))
-        script(f"set volume output volume {level}")
-        return f"Volume is {level}%."
+        asked = max(0, min(100, round(float(percent))))
+        if loudness() is None:
+            return in_players(asked)
+        script(f"set volume output volume {asked}")
+        return f"Volume is {loudness()}%."
     if action in ("mute", "unmute"):
+        if loudness() is None:
+            return in_players(0 if action == "mute" else asked)
         script(f"set volume output muted {'true' if action == 'mute' else 'false'}")
         return "Muted." if action == "mute" else "Sound is on."
     words = {"play_pause": "playpause", "next": "next track", "previous": "previous track"}[action]
     for app in ("Spotify", "Music"):
-        if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode == 0:
+        if is_open(app):
             script(f'tell application "{app}" to {words}')
             return f"Done in {app}."
     if action == "play_pause" and chrome.pause():
@@ -64,13 +96,15 @@ def media(action: str, percent: float | None = None) -> str:
 
 
 def status() -> str:
-    front = run("sh", "-c", 'lsappinfo info -only name "$(lsappinfo front)"').partition("=")[2].strip('"') or "none, perhaps the Mac is locked"
+    locked = "CGSSessionScreenIsLocked" in run("ioreg", "-n", "Root", "-d1", "-a")
+    front = run("sh", "-c", 'lsappinfo info -only name "$(lsappinfo front)"').partition("=")[2].strip().strip('"') or "unknown"
     apps = re.findall(r'^\s*\d+\) "([^"]+)"', run("lsappinfo", "list"), re.MULTILINE)
     battery = re.search(r"\d+%; [\w ]+", run("pmset", "-g", "batt"))
-    level = script("output volume of (get volume settings)")
+    level = loudness()
     shortcuts = run("shortcuts", "list").splitlines()
     return (
-        f"Front app: {front}. Battery: {battery[0] if battery else 'none'}. Volume: {level}%.\n"
+        f"{'The screen is locked. ' if locked else f'Front app: {front}. '}Battery: {battery[0] if battery else 'none'}. "
+        f"Volume: {'set on the speaker itself, the Mac cannot read or change it' if level is None else f'{level}%'}.\n"
         f"Open: {', '.join(sorted(set(apps))[:40])}\nShortcuts: {', '.join(shortcuts[:80]) or 'none'}"
     )
 

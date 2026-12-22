@@ -2,24 +2,29 @@
 // to your voice, turns while a model thinks, and ripples while Cauta speaks.
 "use strict";
 
-const ring = { state: "idle", loud: 0 }; // app.js sets these
+const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
 {
   const canvas = document.getElementById("ring"), pen = canvas.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const WAVES = [
     { phase: 0, width: .085, colours: ["#8ff7e1", "#46b7ff", "#5a6bff"] },
     { phase: 1.9, width: .068, colours: ["#ffc09a", "#ff6f91", "#8a6cff"] },
-    { phase: 3.9, width: .036, colours: ["#ffffff", "#dff3ff", "#ffffff"] },
+    { phase: 3.9, width: .036, colours: ["#ffffff", "#dff3ff", "#ffffff"], onLight: ["#1d3f8f", "#27519e", "#1d3f8f"] },
   ];
   const MOODS = { // how far it waves, how fast it moves and turns
     idle: [.09, .5, .05], listening: [.1, .9, .1], home: [.15, 2.2, .5], cloud: [.16, 2.6, .8], speaking: [.1, 1.6, .12],
   };
   let [depth, speed, turn] = MOODS.idle, time = 0, angle = 0, loud = 0, before = 0;
 
+  // The ring may sit in the small window on top of other apps. Then that window's clock counts, because the
+  // page behind it can be hidden.
+  let turnNumber = 0;
+  ring.restart = () => { const mine = ++turnNumber, next = now => { if (mine === turnNumber) { ask(next); draw(now); } }; ask(next); };
+  const ask = next => (canvas.ownerDocument.defaultView ?? window).requestAnimationFrame(next);
+
   function draw(now) {
-    requestAnimationFrame(draw);
-    if (document.hidden || now - before < 32) return; // 30 pictures a second are enough, also for the Pi
-    const step = Math.min(.1, (now - before) / 1000);
+    if (canvas.ownerDocument.hidden || Math.abs(now - before) < 32) return; // 30 pictures a second are enough, also for the Pi
+    const step = Math.max(0, Math.min(.1, (now - before) / 1000));
     before = now;
     const size = Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio));
     if (!size) return;
@@ -29,7 +34,7 @@ const ring = { state: "idle", loud: 0 }; // app.js sets these
     loud += (ring.loud - loud) * (1 - Math.exp(-step * 16));
     if (!still) { time += step * speed; angle += step * turn; }
 
-    const middle = size / 2, radius = size * (.29 + loud * .05);
+    const middle = size / 2, radius = size * (.28 + loud * .03);
     pen.clearRect(0, 0, size, size);
     const glow = pen.createRadialGradient(middle, middle, radius * .45, middle, middle, size * .5);
     glow.addColorStop(0, "#46b7ff00"); glow.addColorStop(.42, `rgb(79 192 255 / ${.24 + loud * .4})`); glow.addColorStop(1, "#46b7ff00");
@@ -37,7 +42,7 @@ const ring = { state: "idle", loud: 0 }; // app.js sets these
     pen.fillRect(0, 0, size, size);
     pen.lineJoin = "round";
     WAVES.forEach((wave, number) => {
-      const deep = radius * (depth * 1.6 + loud * .5);
+      const deep = radius * (depth * 1.6 + loud * .3);
       pen.beginPath();
       for (let i = 0; i <= 90; i++) {
         const at = i / 90 * Math.PI * 2;
@@ -46,7 +51,7 @@ const ring = { state: "idle", loud: 0 }; // app.js sets these
       }
       pen.closePath();
       const colour = pen.createLinearGradient(size * .2, size * .2, size * .8, size * .8);
-      wave.colours.forEach((shade, i) => colour.addColorStop(i / 2, shade));
+      ((ring.light && wave.onLight) || wave.colours).forEach((shade, i) => colour.addColorStop(i / 2, shade));
       pen.strokeStyle = colour;
       pen.globalAlpha = number === 2 ? .85 : .95;
       pen.lineWidth = radius * wave.width * 2.2;
@@ -54,5 +59,5 @@ const ring = { state: "idle", loud: 0 }; // app.js sets these
     });
     pen.globalAlpha = 1;
   }
-  requestAnimationFrame(draw);
+  ring.restart();
 }

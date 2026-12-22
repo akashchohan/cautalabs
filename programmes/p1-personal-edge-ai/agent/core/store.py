@@ -94,6 +94,12 @@ class Store:
             self.db.execute("UPDATE conversations SET touched_at = ? WHERE id = ?", (received_at, conversation))
         return row.lastrowid
 
+    def forget(self, command_id: int) -> None:
+        """Take back something that was not meant for Cauta: its words and everything noted about it."""
+        with self.db:
+            for table, column in (("steps", "command_id"), ("results", "command_id"), ("usage", "command_id"), ("words", "rowid"), ("commands", "id")):
+                self.db.execute(f"DELETE FROM {table} WHERE {column} = ?", (command_id,))
+
     def add_step(self, command_id: int, node: str, name: str, ms: float) -> None:
         with self.db:
             self.db.execute(

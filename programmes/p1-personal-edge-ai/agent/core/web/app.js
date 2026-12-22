@@ -1,7 +1,8 @@
 // Everything shown is built with textContent, so text from you or Claude can never run as code.
 "use strict";
 
-const byId = id => document.getElementById(id);
+let apart = null; // the small window on top of other apps, while it is open
+const byId = id => document.getElementById(id) ?? apart?.document.getElementById(id);
 const make = (tag, className = "", text = "") => {
   const element = document.createElement(tag);
   element.className = className;
@@ -24,7 +25,8 @@ let lastTalk = -1e9; // when you and Cauta last said something to each other
 
 function setState(state, words) {
   document.body.dataset.state = state;
-  byId("state").textContent = words;
+  byId("state").textContent = byId("talk-state").textContent = words;
+  if (state === "idle" && listening) byId("tell").textContent ||= "";
   mood();
 }
 
@@ -35,7 +37,15 @@ function mood() {
 }
 function showWelcome(on) {
   byId("welcome").hidden = !on;
-  if (on) byId("stage").append(byId("mic")); else document.querySelector(".box").prepend(byId("mic"));
+  placeRing();
+}
+// There is one ring: in the voice window, in the middle of an empty page, or beside the text.
+function placeRing() {
+  const ringButton = byId("mic");
+  if (!byId("talk").hidden) byId("talk-stage").append(ringButton);
+  else if (!byId("welcome").hidden) byId("stage").append(ringButton);
+  else document.querySelector(".box").prepend(ringButton);
+  ring.restart();
 }
 
 // Live: each thing Cauta does, with the second it happened.
@@ -67,7 +77,7 @@ function split(text) {
 // Shows headings, lists, tables, **bold**, `code`, links and code blocks. Everything else stays as typed.
 function write(element, text) {
   element.replaceChildren();
-  text = text.replace(SOUNDS, ""); // sounds are for the voice, not for reading
+  text = unspoken(text);
   text.split(/```[^\n]*\n([\s\S]*?)(?:```|$)/).forEach((part, i) => {
     if (i % 2) element.append(make("pre", "", part.trimEnd())); else writeLines(element, part);
   });
@@ -111,12 +121,17 @@ function writeWords(element, words) {
   }
 }
 
-function addTurn(asked) {
+function addTurn(asked, hidden = false) {
   const turn = make("div", "turn");
   turn.append(make("div", "asked", asked), make("div", "answer"), make("details", "trip"));
+  turn.hidden = hidden;
   byId("log").append(turn);
-  if (!byId("welcome").hidden) showWelcome(false);
+  if (!hidden) reveal(turn);
   return turn;
+}
+function reveal(turn) {
+  turn.hidden = false;
+  if (!byId("welcome").hidden) showWelcome(false);
 }
 
 function finishTurn(turn, command, trip) {
@@ -167,15 +182,16 @@ const toBottom = () => document.querySelector("main").scrollTo({ top: 1e9, behav
 /* ---- Sending ---- */
 
 // A new message while Cauta is still busy takes its place.
-async function sendNext(text, spoken = false) {
+async function sendNext(text, spoken = false, overheard = null) {
   await stopAnswer();
   if (busy) return;
-  finished = send(text, spoken);
+  finished = send(text, spoken, overheard);
   await finished;
 }
-async function send(text, spoken = false) {
+// overheard: seconds since you last talked with Cauta, when it is not sure that this was meant for it.
+async function send(text, spoken = false, overheard = null) {
   const start = performance.now();
-  const turn = addTurn(text);
+  const turn = addTurn(text, overheard !== null);
   turn.classList.add("fresh");
   const answer = turn.children[1];
   const waiting = make("div", "waiting");
@@ -185,17 +201,21 @@ async function send(text, spoken = false) {
   busy = true;
   sentAt = performance.now();
   sentText = spoken ? text : "";
+  sentOverheard = overheard;
   showSend();
-  setState("home", "Working");
+  setState("home", overheard === null ? "Working" : "Is that for me?");
   addStep("Heard you", true);
+  byId("tell").textContent = "";
   hush();
   talking = spoken || isSpeaking();
-  let soFar = "", over = false, picture = null;
+  let soFar = "", over = false, picture = null, ignored = false;
+  // A person hums while thinking. So does Cauta, when the first words take longer than a moment.
+  const thinking = setTimeout(() => !soFar && !turn.hidden && hum(), 1000);
   try {
     const reply = await ask("/commands", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, cut: cutAt }),
+      body: JSON.stringify({ text, cut: cutAt, ...(overheard === null ? {} : { overheard }) }),
     });
     const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
     let half = "";
@@ -205,11 +225,19 @@ async function send(text, spoken = false) {
       const lines = (half + value).split("\n");
       half = lines.pop(); // the last piece may be half a line
       for (const line of lines.map(line => JSON.parse(line))) {
-        if (line.type === "started" && line.node === "model") {
+        if (turn.hidden && !["started", "choice", "ignored"].includes(line.type)) {
+          reveal(turn); // it was meant for Cauta
+          lastTalk = performance.now();
+        }
+        if (line.type === "ignored") {
+          ignored = over = true;
+          turn.remove();
+          addStep("That wasn't for me");
+        } else if (line.type === "started" && line.node === "model") {
           turn.classList.add("cloud");
-          setState("cloud", "Thinking");
+          if (overheard === null) setState("cloud", "Thinking");
         } else if (line.type === "choice") {
-          setState("cloud", `${title(line.model)} is thinking`);
+          if (!turn.hidden) setState("cloud", `${title(line.model)} is thinking`);
           addStep(line.model === "haiku" ? "Haiku starts at once" : `${title(line.model)} takes over: ${line.reason}`);
         } else if (line.type === "working") {
           setState("cloud", line.text);
@@ -218,7 +246,7 @@ async function send(text, spoken = false) {
         } else if (line.type === "approve") {
           askOwner(turn, line);
         } else if (line.type === "approved") {
-          turn.querySelector(`[data-card="${line.id}"]`)?.remove();
+          question?.remove();
         } else if (line.type === "file") {
           const open = make("button", "chip", `Open ${line.name.replace("files/", "")}`);
           open.addEventListener("click", () => openMemory(line.name));
@@ -248,33 +276,45 @@ async function send(text, spoken = false) {
   } catch (error) {
     answer.append(make("p", "", `Something went wrong: ${error.message}`));
   }
+  clearTimeout(thinking);
   waiting.remove();
   busy = false;
   cutAt = "";
-  lastTalk = performance.now();
-  setState("idle", listening ? "Listening" : "Ready");
+  if (!ignored) lastTalk = performance.now();
+  setState("idle", !listening ? "Ready" : ignored ? "Listening. That wasn't for me" : "Listening");
+  if (ignored) byId("hear").textContent = "";
   showSend();
   toBottom();
   showStatus();
   showReminders().catch(() => {});
 }
 
-// A Yes/No card. Nothing happens on the Mac until Yes is pressed.
+// A Yes/No card, beside the answer and in the voice window. Nothing happens until Yes is pressed, or said by
+// a voice Cauta knows.
+let question = null;
 function askOwner(turn, { id, text, detail }) {
-  const card = make("div", "approve"), buttons = make("div", "actions");
-  card.dataset.card = id;
-  for (const [words, answer] of [["Yes", "yes"], ["No", "no"]]) {
-    const button = make("button", answer === "yes" ? "main" : "", words);
-    button.addEventListener("click", () => { card.remove(); ask(`/approve/${id}/${answer}`, { method: "POST" }).catch(() => {}); });
-    buttons.append(button);
-  }
-  card.append(make("p", "", text), make("pre", "", detail), buttons);
-  turn.append(card);
+  const cards = [turn, byId("talk-ask")].map(place => {
+    const card = make("div", "approve"), buttons = make("div", "actions");
+    card.dataset.card = id;
+    for (const [words, answer] of [["Yes", "yes"], ["No", "no"]]) {
+      const button = make("button", answer === "yes" ? "main" : "", words);
+      button.addEventListener("click", () => question?.answer(answer));
+      buttons.append(button);
+    }
+    card.append(make("p", "", text), make("pre", "", detail), buttons);
+    place.append(card);
+    return card;
+  });
+  question = {
+    remove() { cards.forEach(card => card.remove()); question = null; },
+    answer(answer) { this.remove(); ask(`/approve/${id}/${answer}`, { method: "POST" }).catch(() => {}); },
+  };
   toBottom();
   setState("cloud", "Waiting for your Yes or No");
   addStep("Waiting for your Yes or No");
   if (talking) say(text);
 }
+const YES = /^(yes|yeah|yep|yes please|do it|go ahead|sure|okay|ok)( cauta| please| do it| go ahead)*$/, NO = /^(no|nope|don't|no don't|stop|cancel|never ?mind)( cauta| thanks| thank you| please| don't)*$/;
 
 let busy = false;
 const box = byId("text");
@@ -285,7 +325,7 @@ const showSend = () => {
   byId("send").setAttribute("aria-label", busy ? "Stop" : "Send");
   byId("send").querySelector("use").setAttribute("href", busy ? "#i-stop" : "#i-send");
 };
-let sentAt = 0, sentText = ""; // the newest spoken message
+let sentAt = 0, sentText = "", sentOverheard = null; // the newest spoken message
 let finished = Promise.resolve(); // settles when the current answer is over
 async function stopAnswer() {
   hush();
@@ -318,7 +358,9 @@ const canSpeak = "speechSynthesis" in window;
 const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
 const HUMAN = [["Natural, bright", NATURAL], ["Natural, warm", "natural-drama-2"], ["Natural, deep", "natural-drama-3"], ["Simple, uses less memory", "natural-turbo"]];
-const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh)\]/gi;
+const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|cheerful|amused|curious|gentle|serious|excited)\]/gi;
+// Sounds and moods are for the voice, not for reading. The last one may still be half written.
+const unspoken = text => text.replace(SOUNDS, "").replace(/\s*\[[a-z ]{0,12}$/i, "").trimStart();
 let talking = false; // is this answer being read aloud?
 let nowSaying = "", cutAt = ""; // what is being read out, and where you interrupted it
 let said = 0, naturalReady = false, stopTalking = new AbortController(), talk = Promise.resolve();
@@ -373,6 +415,7 @@ function sayNaturally(words) {
   talk = talk.then(async () => {
     if (signal.aborted) return;
     nowSaying = words;
+    byId("tell").textContent = unspoken(words).replace(/[*`#]/g, "");
     mood();
     await playSpeech(speech, signal);
   }).catch(error => {
@@ -381,11 +424,11 @@ function sayNaturally(words) {
 }
 
 // Speech arrives in pieces, and plays while the rest is still being made on the Mac.
-function makeSpeech(words, signal) {
+function makeSpeech(words, signal, later = "") { // later: anything you wait for goes first
   const speech = { pieces: [], over: false, error: null, wake() {} };
   const [voice, speaker = ""] = byId("voice").value.split("-").slice(1);
   (async () => {
-    const reply = await fetch(`/voice?voice=${voice ?? ""}&speaker=${speaker}`, { method: "POST", body: words, signal });
+    const reply = await fetch(`/voice?voice=${voice ?? ""}&speaker=${speaker}${later}`, { method: "POST", body: words, signal });
     if (!reply.ok) throw new Error(await reply.text());
     const rate = Number(reply.headers.get("X-Rate")), reader = reply.body.getReader();
     let rest = new Uint8Array(0);
@@ -476,19 +519,21 @@ function watchLoudness() { // it moves the ring
   return () => { clearInterval(beat); ring.loud = 0; };
 }
 
-// Short phrases made ready beforehand, so there is no silence while Cauta starts on something longer.
+// Short phrases made ready beforehand, so there is no silence while Cauta thinks or starts on something longer.
 const phrases = new Map();
+const HUMS = ["[breath] Hmm...", "Um... [breath]", "Mm... let me think."];
+const STARTS = ["Hmm, let me have a look.", "[breath] Okay, um, one second.", "Right, let me check that."];
 function preparePhrases() {
   if (!naturalReady || phrases.size) return;
-  for (const words of ["Hmm, let me have a look.", "Okay, um, one second.", "Right, let me check that."]) {
-    phrases.set(words, makeSpeech(words, new AbortController().signal));
-  }
+  for (const words of [...HUMS, ...STARTS]) phrases.set(words, makeSpeech(words, new AbortController().signal, "&later=1"));
 }
-let saidAtOnce = 0;
-function sayAtOnce() {
-  if (!talking || playing || !phrases.size) return;
-  say([...phrases.keys()][saidAtOnce++ % phrases.size]);
+let turns = 0;
+function sayReady(list) {
+  if (!talking || playing || !naturalReady) return;
+  const words = list[turns++ % list.length];
+  if (phrases.get(words)?.pieces.length) say(words);
 }
+const sayAtOnce = () => sayReady(STARTS), hum = () => sayReady(HUMS);
 
 function sayAlso(words) {
   talking = true;
@@ -629,23 +674,25 @@ async function startListening() {
   audio.createMediaStreamSource(stream).connect(mic);
   listening = { line, audio, stream };
   byId("mic").setAttribute("aria-pressed", true);
-  lastTalk = performance.now(); // you pressed the button, so the first minute needs no name
+  lastTalk = performance.now();
+  justOpened = true; // you pressed the button, so the first sentence is for Cauta
+  mute(false);
   setState("idle", "Listening");
   preparePhrases();
   mic.port.onmessage = ({ data }) => {
-    if (!playing) ring.loud = busy ? 0 : Math.min(1, data.loud * 8);
-    if (line.readyState === WebSocket.OPEN && !onCall) line.send(data.sound); // also while it speaks, so you can interrupt
+    if (!playing) ring.loud = busy || muted ? 0 : Math.min(1, data.loud * 8);
+    if (line.readyState === WebSocket.OPEN && !onCall && !muted) line.send(data.sound); // also while it speaks, so you can interrupt
   };
   line.addEventListener("message", ({ data }) => {
     const news = JSON.parse(data), { partial, final, error } = news;
     if (error) { stopListening(); return setState("idle", error); }
     if (news.other) {
-      if (!busy) { box.value = ""; fit(); showSend(); setState("idle", "Someone else spoke, so I ignored it"); }
+      if (!busy) { byId("hear").textContent = ""; setState("idle", "Listening. Someone else spoke, so I ignored it"); }
       return;
     }
     if ("call" in news) {
       onCall = news.call;
-      box.value = "";
+      byId("hear").textContent = "";
       return setState("idle", onCall ? `You're in a call (${onCall}), so I'm not listening` : "Listening");
     }
     if (news.learned) return learned(news);
@@ -653,7 +700,15 @@ async function startListening() {
     heard(partial ?? "", final);
   });
   if (byId("learn").open) line.addEventListener("open", () => line.send("learn"));
-  line.addEventListener("close", () => listening?.line === line && stopListening());
+  line.addEventListener("close", () => { // the Pi restarted, or the network blinked: keep listening
+    if (listening?.line !== line) return;
+    stopListening();
+    if (!byId("learn").open) { setState("idle", "Lost the line. Trying again"); setTimeout(() => listening || startListening(), 2500); }
+  });
+  if (audio.state === "suspended") { // the browser wants one click before it lets a page listen
+    setState("idle", "Click anywhere to start listening");
+    addEventListener("pointerdown", () => audio.resume().then(() => setState("idle", "Listening")), { once: true });
+  }
 }
 
 const plain = words => words.toLowerCase().replace(/[^a-z' ]/g, " ").split(/\s+/).filter(Boolean);
@@ -663,7 +718,21 @@ function isEcho(words) {
   return words.filter(word => mine.has(word)).length > words.length * 0.7;
 }
 const NAMED = /\bcauta\b/i, HALT = /^(hey |ok(ay)? )?(cauta[, ]*)?(please )?(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)( it| that| talking| please| now)*$/i;
-const awake = () => !byId("by-name").checked || busy || playing || performance.now() - lastTalk < 60e3;
+// A sentence that asks for something. Without your name for it, anything else said long after you last talked
+// never leaves your machines.
+const ASKS = /^(so |and |ok(ay)? |hey |um |uh |well |right |please )*(what|who|when|where|why|how|which|can you|could you|would you|will you|is it|is there|are there|does|did|tell|show|play|open|find|search|look|set|turn|remind|read|explain|convert|translate|write|make|add|start|send|check|give|take|zoom|follow|track|calculate|i need you to|i want you to|let's)\b/;
+const WHEN = {
+  smart: ["Smart", "Talk freely. It answers what is meant for it and ignores the rest. When it isn't sure, the quick model decides, so such a sentence does go to the cloud."],
+  name: ["After “Cauta”", "Say “Cauta” first, then talk freely for a minute. Nothing else leaves your machines."],
+  always: ["Everything", "It answers every sentence it hears."],
+};
+let when = localStorage.getItem("answer-when") ?? "smart", justOpened = false;
+function meantForCauta(text) { // "yes", "no", or the seconds since you last talked when it isn't sure
+  const since = Math.round((performance.now() - lastTalk) / 1000), together = busy || playing > 0 || since < 90;
+  if (NAMED.test(text) || when === "always" || justOpened) return "yes";
+  if (when === "name") return busy || playing || since < 60 ? "yes" : "no";
+  return together || ASKS.test(text) ? Math.max(0, together ? Math.min(since, 89) : since) : "no";
+}
 
 // Words arrive while you speak. final is the whole sentence, once you have finished.
 function heard(partial, final) {
@@ -671,9 +740,15 @@ function heard(partial, final) {
   if (!words.length) return;
   const talkingNow = playing > 0, halt = HALT.test(text);
   if (talkingNow && !halt && isEcho(words)) return;
-  if (!awake() && !NAMED.test(text)) {
-    if (final) setState("idle", "Say “Cauta” first");
-    box.value = "";
+  if (question) { // it waits for your yes. A yes counts only from a voice it knows
+    if (final && NO.test(text)) question.answer("no");
+    else if (final && YES.test(text)) knowsVoice ? question.answer("yes") : setState("cloud", "Press Yes. By voice it works once I know your voice");
+    if (final || YES.test(text) || NO.test(text)) return;
+  }
+  const meant = meantForCauta(text);
+  if (meant === "no") {
+    if (final) setState("idle", when === "name" ? "Say “Cauta” first" : "Listening. That wasn't for me");
+    byId("hear").textContent = "";
     return;
   }
   // You talk while it speaks: it gets quieter at once, and stops after a second word.
@@ -684,20 +759,17 @@ function heard(partial, final) {
       hush();
     }
   }
+  byId("hear").textContent = final ?? partial;
   if (halt && (busy || talkingNow)) { if (final) { stopAnswer(); setState("idle", "Stopped"); } return; }
+  if (!final) return;
+  if (/^(cauta )?(stop listening|goodbye|bye|that's all)( cauta)?$/.test(text)) return endTalk();
   // You went on after a short pause: it stops, and answers both parts together.
   const goesOn = busy && sentText && performance.now() - sentAt < 2500;
-  if (final) {
-    box.value = "";
-    fit();
-    if (/^(stop listening|goodbye|bye|that's all)$/.test(text)) return stopListening();
-    lastTalk = performance.now();
-    if (/^(hey |hi |ok |okay |hello )?cauta$/.test(text)) { setState("idle", "Yes? I'm listening"); return chime(); }
-    return sendNext(goesOn ? `${sentText} ${final}` : final, true);
-  }
-  box.value = partial;
-  fit();
-  showSend();
+  const unsure = meant === "yes" || (goesOn && sentOverheard === null) ? null : meant;
+  justOpened = false;
+  if (unsure === null) lastTalk = performance.now();
+  if (/^(hey |hi |ok |okay |hello )?cauta$/.test(text)) { setState("idle", "Yes? I'm listening"); return chime(); }
+  sendNext(goesOn ? `${sentText} ${final}` : final, true, unsure);
 }
 
 function stopListening() {
@@ -711,10 +783,77 @@ function stopListening() {
   open?.line.close();
   setState("idle", "Ready");
 }
-// While Cauta is speaking, the button interrupts it. Otherwise it turns the microphone on or off.
+
+/* ---- The voice window. It keeps listening until you end it, also small or on top of other apps. ---- */
+
+let muted = false;
+function mute(on) {
+  muted = on;
+  byId("mute").setAttribute("aria-pressed", on);
+  byId("mute").querySelector("span").textContent = on ? "Unmute" : "Mute";
+  byId("mute").querySelector("use").setAttribute("href", on ? "#i-micoff" : "#i-mic");
+  if (listening) { ring.loud = 0; setState(document.body.dataset.state, on ? "Muted" : "Listening"); }
+}
+function showTalk(on) {
+  byId("talk").hidden = !on;
+  document.body.classList.toggle("talking", on && !apart);
+  placeRing();
+}
+async function beginTalk() {
+  showTalk(true);
+  byId("hear").textContent = byId("tell").textContent = "";
+  if (!listening) await startListening();
+}
+function endTalk() {
+  hush();
+  stopListening();
+  apart?.close();
+  showTalk(false);
+}
+// The ring opens the voice window. While Cauta is speaking, it interrupts.
 byId("mic").addEventListener("click", () => {
   if (playing) return hush();
-  if (listening) stopListening(); else startListening();
+  if (byId("talk").hidden) beginTalk(); else if (!listening) startListening(); else mute(!muted);
+});
+byId("mute").addEventListener("click", () => listening ? mute(!muted) : startListening());
+byId("talk-end").addEventListener("click", endTalk);
+byId("talk-small").addEventListener("click", () => showTalk(false));
+addEventListener("keydown", event => {
+  if (event.key.toLowerCase() === "j" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); listening ? endTalk() : beginTalk(); }
+});
+function showWhen() {
+  choose("answer-when", Object.keys(WHEN), when, key => WHEN[key][0], key => {
+    localStorage.setItem("answer-when", when = key);
+    showWhen();
+  });
+  byId("when-note").textContent = WHEN[when][1];
+}
+showWhen();
+byId("auto-listen").checked = localStorage.getItem("auto-listen") === "yes";
+byId("auto-listen").addEventListener("change", event => localStorage.setItem("auto-listen", event.target.checked ? "yes" : "no"));
+
+// Chrome can float a small window above every other app. The voice window moves into it, and back.
+byId("talk-pin").hidden = !("documentPictureInPicture" in window);
+byId("talk-pin").addEventListener("click", async () => {
+  const talk = byId("talk");
+  try {
+    apart = await documentPictureInPicture.requestWindow({ width: 340, height: 560 });
+  } catch (error) {
+    return (byId("when-note").textContent = `The small window did not open: ${error.message}`);
+  }
+  const page = apart.document;
+  page.title = "Cauta";
+  page.head.append(Object.assign(page.createElement("link"), { rel: "stylesheet", href: `${location.origin}/web/style.css` }));
+  page.body.className = "pip";
+  page.body.append(document.querySelector("svg[hidden]").cloneNode(true), talk);
+  document.body.classList.remove("talking");
+  showTheme();
+  ring.restart();
+  apart.addEventListener("pagehide", () => { // closed: back into the page
+    document.body.insertBefore(talk, document.querySelector("main"));
+    apart = null;
+    showTalk(!talk.hidden);
+  });
 });
 
 /* ---- Reminders ---- */
@@ -779,10 +918,10 @@ function learned({ learned, enough }) {
   if (enough) { setTimeout(() => byId("learn").close(), 1800); showStatus(); }
 }
 byId("learn").addEventListener("close", () => listening?.line.readyState === WebSocket.OPEN && listening.line.send("done"));
-byId("by-name").checked = localStorage.getItem("by-name") !== "no";
-byId("by-name").addEventListener("change", event => localStorage.setItem("by-name", event.target.checked ? "yes" : "no"));
 byId("keep-voice").addEventListener("change", event => ask(`/choice/keep_voice/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
+let knowsVoice = false;
 function showVoice({ knows_voice: known, keep_voice: keep, recordings }) {
+  knowsVoice = known;
   byId("learn-voice").textContent = known ? "Forget my voice" : "Teach it my voice";
   byId("learn-voice").dataset.known = known ? "yes" : "";
   byId("learn-note").textContent = known ? "Only your voice is answered." : "Five sentences, about a minute. Until then it listens to everyone.";
@@ -855,24 +994,24 @@ const CONTROL = {
 };
 const title = word => word[0].toUpperCase() + word.slice(1);
 
-// One row of buttons where one is chosen. Choosing saves it on the Pi at once.
-function fill(id, values, chosen, words, notes = {}) {
+// One row of buttons where one is chosen.
+function choose(id, values, chosen, words, picked, notes = {}) {
   byId(id).replaceChildren(...values.map(value => {
     const button = make("button", "", words(value));
     button.setAttribute("role", "radio");
     button.setAttribute("aria-checked", value === chosen);
     if (notes[value]) button.append(make("small", "", notes[value]));
     if (byId(id).matches(".choices")) button.append(CHECK.cloneNode(true));
-    button.addEventListener("click", async () => {
-      try {
-        await ask(`/choice/${id}/${value}`, { method: "PUT" });
-      } catch (error) {
-        byId("state").textContent = error.message;
-      }
-      showStatus();
-    });
+    button.addEventListener("click", () => picked(value));
     return button;
   }));
+}
+// Here choosing saves it on the Pi at once.
+function fill(id, values, chosen, words, notes) {
+  choose(id, values, chosen, words, async value => {
+    await ask(`/choice/${id}/${value}`, { method: "PUT" }).catch(error => (byId("state").textContent = error.message));
+    showStatus();
+  }, notes);
 }
 const CHECK = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 CHECK.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
@@ -939,6 +1078,22 @@ for (const name of ["model", "sound"]) {
 }
 
 byId("open-live").addEventListener("click", () => showLive(!document.body.classList.contains("live")));
+// Light, dark, or the same as your computer.
+const systemLight = matchMedia("(prefers-color-scheme: light)");
+function showTheme(theme = localStorage.getItem("theme") ?? "auto") {
+  localStorage.setItem("theme", theme);
+  const light = theme === "light" || (theme === "auto" && systemLight.matches);
+  for (const page of [document, apart?.document]) if (page) page.documentElement.dataset.theme = theme;
+  ring.light = light;
+  document.querySelector('meta[name="theme-color"]').content = light ? "#e9eff8" : "#05070d";
+  byId("theme-button").querySelector("use").setAttribute("href", light ? "#i-moon" : "#i-sun");
+  byId("theme-button").title = light ? "Switch to dark" : "Switch to light";
+  byId("theme-button").onclick = () => showTheme(light ? "dark" : "light");
+  choose("theme", ["auto", "light", "dark"], theme, value => value === "auto" ? "Like my computer" : title(value), showTheme);
+}
+systemLight.addEventListener("change", () => showTheme());
+showTheme();
+
 function showLive(on) {
   document.body.classList.toggle("live", on);
   byId("open-live").setAttribute("aria-pressed", on);
@@ -966,12 +1121,20 @@ view.addEventListener("error", async () => {
 });
 byId("open-camera").addEventListener("click", () => {
   byId("view-note").textContent = "Waking the camera…";
-  view.src = `/camera/live?${Date.now()}`;
+  view.src = `/camera/live?${document.body.classList.contains("calm") ? "calm&" : ""}${Date.now()}`;
   byId("camera").showModal();
+  steering = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/camera/steer`);
+  steering.addEventListener("close", event => { if (event.reason) byId("view-note").textContent = event.reason; });
 });
-byId("camera").addEventListener("close", () => (view.src = "data:,")); // this switches it off
+byId("camera").addEventListener("close", () => { // this switches it off
+  view.src = "data:,";
+  hold();
+  steering?.close();
+});
 
+let steering = null, zoomed = 100;
 function showCamera(state) {
+  zoomed = state.zoom;
   byId("track").setAttribute("aria-pressed", state.tracking);
   byId("track").textContent = state.tracking ? "Stop following" : "Follow me";
   byId("track").dataset.move = state.tracking ? "untrack" : "track";
@@ -979,26 +1142,77 @@ function showCamera(state) {
 }
 byId("following").addEventListener("click", () => steer("untrack"));
 
-let moving = false;
 async function steer(direction, angles) {
-  if (moving) return;
-  moving = true;
   try {
     showCamera(await (await ask(`/camera/${direction}`, { method: "POST", body: angles && JSON.stringify(angles) })).json());
   } catch (error) {
     byId("view-note").textContent = error.message;
   }
-  moving = false;
 }
 document.querySelectorAll("[data-move]").forEach(button => button.addEventListener("click", () => steer(button.dataset.move)));
-// The picture is about 57 degrees wide and 34 high, so a click says how far to turn.
+
+// Steering by hand. While something is held, the page says 12 times a second how fast to go; the Pi speeds the
+// motors up and slows them down gently, and stops them when the page falls silent.
+let held = null, repeat = 0;
+function hold(speeds) {
+  held = speeds ?? null;
+  const say = () => steering?.readyState === WebSocket.OPEN && steering.send(JSON.stringify(held ?? {}));
+  say();
+  clearInterval(repeat);
+  if (held) repeat = setInterval(say, 80);
+}
+const stick = byId("stick"), knob = stick.querySelector("b");
+function moveKnob(x, y) { // from -1 to 1
+  const far = Math.hypot(x, y);
+  if (far > 1) { x /= far; y /= far; }
+  knob.style.transform = `translate(${x * 95}%, ${y * 95}%)`;
+  const gentle = n => Math.abs(n) < .06 ? 0 : Math.sign(n) * Math.abs(n) ** 1.7; // slow near the middle, for exact aiming
+  hold({ right: gentle(x), up: -gentle(y) });
+}
+function letGo() {
+  stick.classList.remove("held");
+  knob.style.transform = "";
+  hold();
+}
+stick.addEventListener("pointerdown", event => {
+  stick.setPointerCapture(event.pointerId);
+  stick.classList.add("held");
+  followFinger(event);
+});
+function followFinger(event) {
+  if (!stick.classList.contains("held")) return;
+  const area = stick.getBoundingClientRect(), reach = area.width * .34;
+  moveKnob((event.clientX - area.left - area.width / 2) / reach, (event.clientY - area.top - area.height / 2) / reach);
+}
+stick.addEventListener("pointermove", followFinger);
+for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) stick.addEventListener(end, letGo);
+
+const ARROWS = { ArrowLeft: [-.55, 0], ArrowRight: [.55, 0], ArrowUp: [0, -.55], ArrowDown: [0, .55] }, pressed = new Set();
+const useArrows = () => pressed.size ? moveKnob(...[...pressed].reduce(([x, y], key) => [x + ARROWS[key][0], y + ARROWS[key][1]], [0, 0])) : letGo();
+byId("camera").addEventListener("keydown", event => {
+  if (!ARROWS[event.key]) return;
+  event.preventDefault();
+  if (!event.repeat) { pressed.add(event.key); useArrows(); }
+});
+byId("camera").addEventListener("keyup", event => { if (pressed.delete(event.key)) useArrows(); });
+addEventListener("blur", () => { pressed.clear(); if (held) letGo(); });
+
+for (const button of document.querySelectorAll("[data-zoom]")) {
+  button.addEventListener("pointerdown", event => { button.setPointerCapture(event.pointerId); hold({ zoom: Number(button.dataset.zoom) }); });
+  for (const end of ["pointerup", "pointercancel"]) button.addEventListener(end, () => hold());
+  button.addEventListener("click", event => event.detail || steer(button.dataset.zoom === "1" ? "in" : "out")); // the keyboard
+}
+let wheelOver = 0;
+view.addEventListener("wheel", event => {
+  event.preventDefault();
+  if (!held) hold({ zoom: -Math.sign(event.deltaY) * .7 });
+  clearTimeout(wheelOver);
+  wheelOver = setTimeout(hold, 160);
+}, { passive: false });
+// The picture is about 58 degrees wide and 33 high, so a click says how far to turn.
 view.addEventListener("click", event => {
   const x = event.offsetX / view.clientWidth - 0.5, y = event.offsetY / view.clientHeight - 0.5;
-  steer("aim", { right: Math.round(x * 57), up: Math.round(-y * 34) });
-});
-byId("camera").addEventListener("keydown", event => {
-  const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[event.key];
-  if (direction) { event.preventDefault(); steer(direction); }
+  steer("aim", { right: Math.round(x * 5800 / zoomed), up: Math.round(-y * 3300 / zoomed) });
 });
 byId("ask-view").addEventListener("click", () => {
   byId("camera").close();
@@ -1095,4 +1309,5 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
   const hour = new Date().getHours();
   byId("hello").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
   showTurns(commands);
+  if (byId("auto-listen").checked && navigator.mediaDevices) beginTalk();
 })();

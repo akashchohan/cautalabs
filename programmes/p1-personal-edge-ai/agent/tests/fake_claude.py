@@ -56,6 +56,8 @@ for line in sys.stdin:
     answer = " ".join(os.environ) if text == "environment" else f"answer {count} to: {text}"
     if text == "what were you told":
         answer = whole
+    if "whole reply is exactly [ignore]" in text and "Tom" in text:
+        answer = "[ignore]"
     if text == "options":
         answer = f"{model} {effort}, " + (f"resumed {resumed}" if resumed else "new")
     if len(content) > 1:
