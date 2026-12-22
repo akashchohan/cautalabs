@@ -807,7 +807,7 @@ listVoices();
 /* ---- Talking to Cauta. Sound goes to your own machines, and only while the microphone is on. ---- */
 
 
-const PRETEND = /\((virtual|aggregate)\)|virtual|blackhole|loopback|soundflower|zoomaudio|teams audio|webexmedia/i;
+const PRETEND = /\((virtual|aggregate)\)|virtual|blackhole|loopback|soundflower|zoomaudio|teams audio|webexmedia|speakeramp|quick ?time input|screen recording|multi-output/i; // made by apps, mostly silent
 const isReal = device => device.deviceId && !["default", "communications"].includes(device.deviceId) && device.label && !PRETEND.test(device.label);
 const WEBCAM = "pi"; // its microphone is plugged into the Pi, so the sound does not pass through this page
 // “EMEET Virtual Audio” on the Mac belongs to the camera's own app. It is silent, because the camera is on the Pi.
@@ -870,11 +870,7 @@ async function listDevices(askFirst = false) {
     const option = (device, i) => new Option(short(device.label) || `${title(id)} ${i + 1}`, device.deviceId, false, device.deviceId === chosen);
     byId(id).replaceChildren(new Option(usual ? `Automatic (${short(usual)})` : "Automatic", ""), ...real.map(option));
     if (id === "microphone") byId(id).append(new Option("Webcam (on the Pi)", WEBCAM, false, chosen === WEBCAM));
-    if (pretend.length) {
-      const group = Object.assign(make("optgroup"), { label: "Made by apps, usually silent" });
-      group.append(...pretend.map(option));
-      byId(id).append(group);
-    }
+    byId(id).append(...pretend.filter(device => device.deviceId === chosen).map(option)); // only one that is in use
     if (chosen && chosen !== WEBCAM && !found.some(device => device.deviceId === chosen)) byId(id).append(new Option("Your last choice (not connected)", chosen, false, true));
   }
 }

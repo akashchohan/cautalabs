@@ -13,6 +13,7 @@ import struct
 import subprocess
 import threading
 import time
+from array import array
 
 import calls
 import sound
@@ -22,6 +23,8 @@ OBS, HIDDEN = "/Applications/OBS.app", "--minimize-to-tray"
 QUIET = 90  # seconds without a call before OBS is closed again
 AGAIN = 600  # somebody uses the camera without a call: how long until the next look
 RATE, PIECE = 16000, 3200  # what the Pi sends: 0.1 s in 3200 bytes
+CHANNELS = 16  # BlackHole's. Sound of one channel would land on the third, "centre", where no app listens
+SPEECH, LOUDEST_GAIN = 0.07, 16  # about -23 dB, as call apps like it, and at most 24 dB more than the microphone gives
 LATE = 6  # pieces that may wait. More would make the voice lag behind the picture
 
 
@@ -90,6 +93,37 @@ _queues.AudioQueueStart.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
 _queues.AudioQueueDispose.argtypes = [ctypes.c_void_p, ctypes.c_ubyte]
 
 
+def everywhere(piece: bytes) -> bytes:
+    """The same sound on every channel, so an app hears it whichever it takes."""
+    one = array("h", piece)
+    every = array("h", bytes(len(piece) * CHANNELS))
+    for channel in range(CHANNELS):
+        every[channel::CHANNELS] = one
+    return every.tobytes()
+
+
+class Level:
+    """Brings a voice to a normal loudness, however far away it is. Silence is not pumped up."""
+
+    def __init__(self):
+        self.gain, self.quiet = 4.0, 0.001  # the quiet is how loud the room is when nobody speaks
+
+    def __call__(self, piece: bytes) -> bytes:
+        samples = array("h", piece)
+        loud = (sum(s * s for s in samples) / max(1, len(samples))) ** 0.5 / 32768
+        self.quiet = min(max(loud, 0.00003), self.quiet * 1.02)
+        before, wanted = self.gain, self.gain
+        if loud > max(0.0008, self.quiet * 4):  # somebody speaks
+            wanted = min(LOUDEST_GAIN, max(1.0, SPEECH / loud))
+        # Down at once, up slowly, and never so far that it distorts
+        self.gain = wanted if wanted < before else before + (wanted - before) * 0.15
+        peak = max(map(abs, samples), default=0)
+        after = min(self.gain, 30000 / peak) if peak else self.gain
+        self.gain, first = after, min(before, 30000 / peak) if peak else before
+        step = (after - first) / max(1, len(samples))  # bit by bit, or it would click
+        return array("h", [int(s * (first + step * i)) for i, s in enumerate(samples)]).tobytes()
+
+
 class Cable:
     """Plays pieces of sound into BlackHole. It opens with the first piece and closes with close()."""
 
@@ -104,7 +138,7 @@ class Cable:
         device = next((device for label, device in sound.devices("speaker").items() if label.startswith(CABLE)), None)
         if device is None:
             raise ValueError("BlackHole is not installed on this Mac")
-        shape = _Format(RATE, sound.code("lpcm"), 4 | 8, 2, 1, 2, 1, 16, 0)  # whole numbers, packed, one channel
+        shape = _Format(RATE, sound.code("lpcm"), 4 | 8, 2 * CHANNELS, 1, 2 * CHANNELS, CHANNELS, 16, 0)  # whole numbers, packed
         queue = ctypes.c_void_p()
         if _queues.AudioQueueNewOutput(ctypes.byref(shape), self.done, None, None, None, 0, ctypes.byref(queue)):
             raise ValueError("The Mac could not open BlackHole")
@@ -117,7 +151,7 @@ class Cable:
         self.free = []
         for _ in range(LATE):
             buffer = ctypes.POINTER(_Buffer)()
-            _queues.AudioQueueAllocateBuffer(queue, PIECE, ctypes.byref(buffer))
+            _queues.AudioQueueAllocateBuffer(queue, PIECE * CHANNELS, ctypes.byref(buffer))
             self.free.append(buffer)
         self.queue, self.played = queue, 0
 
@@ -128,9 +162,9 @@ class Cable:
             if not self.free or not piece:
                 return  # it lags behind: leave this piece out
             buffer = self.free.pop()
-            size = min(len(piece), PIECE)
-            ctypes.memmove(buffer.contents.data, piece, size)
-            buffer.contents.used = size
+            every = everywhere(piece[:PIECE])
+            ctypes.memmove(buffer.contents.data, every, len(every))
+            buffer.contents.used = len(every)
             _queues.AudioQueueEnqueueBuffer(self.queue, buffer, 0, None)
             self.played += 1
             if self.played == 2:  # a fifth of a second in hand, so it runs smoothly
@@ -184,7 +218,7 @@ class Picture:
                     time.sleep(0.25)
                 self.needed = now
         elif self.mine:
-            if calls.call() or cable_used():
+            if calls.call() or cable_used() or calls.in_a_browser():
                 self.needed, self.look_after = now, QUIET
             elif now - self.needed > self.look_after:
                 self.close()
@@ -208,7 +242,7 @@ class Picture:
 
 class Lender:
     def __init__(self):
-        self.cable, self.picture = Cable(), Picture()
+        self.cable, self.level, self.picture = Cable(), Level(), Picture()
         self.asked = 0.0
         self.camera = False
         self.on = False  # an app records from BlackHole
@@ -244,7 +278,7 @@ class Lender:
     def play(self, piece: bytes) -> None:
         if self.on:  # a late piece must not open it again
             try:
-                self.cable.play(piece)
+                self.cable.play(self.level(piece))
             except ValueError as error:
                 self.on = False
                 logging.info("webcam: %s", error)

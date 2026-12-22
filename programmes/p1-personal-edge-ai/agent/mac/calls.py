@@ -14,6 +14,7 @@ CALLS = {  # apps in which a running microphone means that you are talking to so
     "net.whatsapp": "WhatsApp", "com.hnc.Discord": "Discord", "com.tinyspeck": "Slack",
     "com.skype": "Skype", "ru.keepcoder.Telegram": "Telegram", "org.telegram": "Telegram", "org.whispersystems": "Signal",
 }  # fmt: skip
+BROWSERS = ("com.google.Chrome", "com.apple.WebKit", "com.apple.Safari", "org.mozilla", "com.microsoft.edgemac", "company.thebrowser")
 SYSTEM = 1
 
 
@@ -64,6 +65,11 @@ def call() -> str:
             if bundle.lower().startswith(start.lower()):
                 return name
     return ""
+
+
+def in_a_browser() -> bool:
+    """A page is recording: perhaps a call in WhatsApp Web or Meet, perhaps Cauta's own page."""
+    return any(bundle.startswith(BROWSERS) for bundle in using_the_microphone())
 
 
 if __name__ == "__main__":
