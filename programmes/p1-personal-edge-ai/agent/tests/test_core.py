@@ -454,6 +454,28 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual((await self.client.post("/voice", data="x" * 601)).status, 400)
         self.assertFalse((await (await self.client.get("/status")).json())["voice"])
 
+    async def test_only_one_cauta_waits_for_its_name(self):
+        await self.log_in()
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        async with self.helper(EARS, lambda message: [{"final": "hi"}] if "audio" in message else []):
+            tab = await self.client.ws_connect("/listen?waits=1", headers=ours)
+            await tab.send_bytes(b"\0" * 3200)
+            self.assertEqual(await tab.receive_json(), {"final": "hi"})
+            app = await self.client.ws_connect("/listen?app=1&waits=1", headers=ours)
+            self.assertEqual(await tab.receive_json(), {"elsewhere": True})  # the app takes over
+            await tab.close()
+            late = await self.client.ws_connect("/listen?waits=1", headers=ours)
+            self.assertEqual(await late.receive_json(), {"elsewhere": True})
+            pressed = await self.client.ws_connect("/listen", headers=ours)  # but a press of the button counts
+            await pressed.send_bytes(b"\0" * 3200)
+            self.assertEqual(await pressed.receive_json(), {"final": "hi"})
+            await pressed.close()
+            await app.close()
+            again = await self.client.ws_connect("/listen?waits=1", headers=ours)
+            await again.send_bytes(b"\0" * 3200)
+            self.assertEqual(await again.receive_json(), {"final": "hi"})
+            await again.close()
+
     async def test_speaking(self):
         await self.log_in()
         ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}

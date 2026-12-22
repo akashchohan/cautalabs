@@ -10,7 +10,7 @@ Open the voice window with ⌘J (Ctrl+J), or press the ring. It can stay on top 
 
 **Talking over Cauta.** It stops in about 0.2 to 0.6 s and answers what you said instead. While it speaks, the last 0.7 s of sound are compared with the owner's voice every 0.13 s: one clear look (0.42) or two weaker ones in a row (0.3) stop it, and from 0.24 it turns its own voice down, which makes the next look clearer. Cauta alone stays below 0.25 in 95% of the looks. On recordings: stopped 18 of 24 times (before 16), Cauta stopped itself 0 times in 140 s of talking. A sentence that is clearly the owner's (0.45) also teaches how they sound through today's microphone. Also, "stop", "wait" and similar words count from any voice at the microphone. Weak spot: a lone "Stop" under a loud speaker is sometimes missed (still so after the change of 2026-12-22); "Cauta, stop" or a few words work better. Rehearsed with computer voices only.
 
-**The quick voice plays while it is being made** (`Turbo._speak`). The first piece is 18 steps (0.7 s of sound), then up to 46, 120 and 300, because each piece costs the work of all the steps before it. Fixed small pieces fell to 1.4 times real time. First sound 0.37 s for any length; 24 sentences checked, no wrong words that can be heard. It plays at 0.92 of its own speed (`CALM` in `app.js`), because the author found it hurried.
+**The quick voice plays while it is being made** (`Turbo._speak`). The first piece is 18 steps (0.7 s of sound), then up to 46, 120 and 300, because each piece costs the work of all the steps before it. Fixed small pieces fell to 1.4 times real time. First sound 0.37 s for any length; 24 sentences checked, no wrong words that can be heard. It plays at 0.96 of its own speed (`CALM` in `app.js`), with 0.26 s of rest between sentences.
 
 **Hearing** ends 0.43 s after the last word (before: 0.49 s, slowest 0.81, now 0.50): a sure judge waits no longer, and nobody waits more than 0.45 s for the careful reader.
 
@@ -24,7 +24,24 @@ Open the voice window with ⌘J (Ctrl+J), or press the ring. It can stay on top 
 
 A spoken yes counts only from the learned voice; until the author has taught it, Yes must be pressed. The rule for the model is `OVERHEARD` in `core/app.py`.
 
+**Which words to expect.** The careful reader gets up to 48 names: from the newest answers, the memory and a fixed list (Finder, Chrome, tab...) (`expected_words` in `core/app.py`). `better` in `ears.py` then believes it, unless it only recites the names or wrote more than the time allows. Replayed on the author's own clips, names of singers, films and apps that were wrong before are now right. Silence, hiss, hum, clicks and a tune still give nothing. Some mumbled sentences are still wrong.
+
+**One listener.** While Cauta.app listens, browser tabs do not wait for the name (`LINES` in `core/app.py`); pressing the ring in a tab still works.
+
+## Cauta.app
+
+`mac/app/`: `Services.swift` runs `helper.sh`, `voice.sh` and `ears.sh` and checks what is ready, `Page.swift` is the window with the page, `Views.swift` the glass, menu panel and setup window, `Main.swift` the menu bar and ⌃⌥Space. The app holds copies of the scripts, `uv` and Cauta Hands; the Python libraries and models stay in `~/Library/Application Support/Cauta` and are shared with the older setup. It writes nothing into itself, or its seal breaks.
+
+- Say "Cauta" while the window is closed: a small one appears at the top right, does not take the keyboard, and leaves when the talk ends.
+- The page finds `window.webkit.messageHandlers.cauta` and sends `pin`, `wake` (sound may start without a click), `woke`, `slept`.
+- WebKit stops sound parts that no variable holds, so `listening` keeps them all. macOS slows hidden apps; `stayAwake` prevents that while it is on.
+- Cauta Hands is copied, never rebuilt: a new build loses its two permissions. Cauta.app itself is signed without a certificate, so macOS asks for the microphone and automation again after each new build.
+- Tests: `CAUTA_APP_STAY_OFF=1` opens it without starting anything.
+- No Apple notarisation (needs a paid developer account), so a copy downloaded from the internet would be blocked at first. The one built here opens normally.
+
 ## Control
+
+**One video at a time.** `_one_player` in `mac/browser.py`: a new video uses the same YouTube tab and silences the others. Closing the last tab ends the window, so no blank tab stays. "Close the previous tab" and the like go to a model, because on 2026-12-22 the quick command closed a tab of the author's that was not meant. In the author's own browser the cursor glides to the tab first.
 
 The author asked for full control on 2026-12-22, so it is on; "Ask me first" is in the menu at the top right.
 
@@ -83,7 +100,9 @@ The voice copies the *manner* of its clip, not only its sound. The first clips w
 
 The models write sounds and moods such as [breath], [sigh], [chuckle] or [curious]. The rule is `SPEAKING` in `core/backends/__init__.py`; `SOUNDS` and `MOODS` in `mac/voice.py` translate them. They are performed, not read out, and hidden in the page.
 
-**Feelings of the simple voice** (`Turbo.FEELS`). It has its own marks for moods; measured on one sentence: "happy" is a quarter higher and louder, "sarcastic" also higher and livelier, "surprised" a little livelier, "whispering" flat and soft; angry, scared and dramatic change little. It has no mark for breathing in, so `mac/sounds/breath-1` to `4` were cut from its own gasps and are played for [breath] and before a long sentence. A sneeze is "[gasp] Ah-choo!" and comes out differently each time. A sound always starts its own piece, because Turbo can swallow the words after it.
+**Feelings of the simple voice** (`Turbo.FEELS`). It has its own marks for moods; measured on one sentence: "happy" is a quarter higher and louder, "sarcastic" also higher and livelier, "surprised" a little livelier, "whispering" flat and soft; angry, scared and dramatic change little. A sound always starts its own piece, because Turbo can swallow the words after it.
+
+**Breaths, coughs and swallows are recordings** (since 2026-12-22). Models whispered them or left them out, so nobody heard them. `Actor` in `mac/acting.py` prepares every text before it is spoken, for every voice: breaths between sentences, a laugh, gasp, sigh or yawn where the words ask for it, now and then a swallow, sniff or cleared throat, "do not" as "don't", nothing funny in sad news. `perform` in `mac/voice.py` puts in the recordings from `mac/sounds`, 1 to 11 dB below the speech. Orpheus performs its own laughs and sighs, Drama all but breaths and swallows. The recordings in `mac/sounds/drama/` were made by Drama (personal use), so git ignores them; without them there is no swallow or yawn.
 
 **How it talks** (`SPEAKING`). One to three short sentences; anything longer goes below a line with `---`, which the page shows but does not read aloud (`aloud` in `app.js`).
 

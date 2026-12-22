@@ -66,6 +66,8 @@ CHECK = r"""(n => {
 })"""
 
 # Press "Reject all" if YouTube asks about cookies. True when a video is playing.
+PLAYING = "[...document.querySelectorAll('video,audio')].some(v => !v.paused && !v.muted && v.currentTime > 0)"
+SILENCE = "document.querySelectorAll('video,audio').forEach(v => v.pause())"
 START = r"""(() => {
   const no = [...document.querySelectorAll('button')].find(b => /^reject( all|\b.*cookies)/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()) && b.checkVisibility());
   if (no) { no.click(); return false; }
@@ -117,6 +119,7 @@ class Browser:
         self.session = self.tab = ""
         self.world = None
         self.order: list[str] = []
+        self.player = ""  # the tab that played something last
         self.front = None  # brings a program to the front, by its number
 
     # ---- What Cauta can do ----
@@ -177,9 +180,10 @@ class Browser:
     def _close(self, job: dict) -> dict:
         """Close one tab, by its number or by words from its title."""
         tab = self._which(job)
-        left = [other for other in self._pages() if other != tab]
-        if not left:
-            left = [self._call("Target.createTarget", session="", url="about:blank")["targetId"]]
+        left = [other["targetId"] for other in self._titles() if other["targetId"] != tab and other["url"] != "about:blank"]
+        if not left:  # the last one: close the whole window, so no blank page stays behind
+            self.stop()
+            return {"text": "Closed it. That was the last tab, so the window is gone too."}
         self._call("Target.closeTarget", session="", targetId=tab)
         if tab == self.tab:
             self._attach(left[0])
@@ -225,8 +229,8 @@ class Browser:
         return self._read(job)
 
     def _play(self, job: dict) -> dict:
-        """The first YouTube result for these words."""
-        self._make_room(job)
+        """The first YouTube result for these words. Only one thing plays at a time: the new one takes the old one's tab."""
+        self._one_player(bool(job.get("new_tab")))
         self._go("https://www.youtube.com/results?search_query=" + quote_plus(job["words"]))
         first = "(document.querySelector('ytd-video-renderer a#video-title') || {}).href || ''"
         for _ in range(40):
@@ -237,6 +241,7 @@ class Browser:
         else:
             raise ValueError("YouTube showed no result for that")
         self._go(address)
+        self.player = self.tab
         playing = 0
         for _ in range(30):  # answer the cookie question, start it if needed, and wait until it really plays
             playing = playing + 1 if self._run(START) else 0
@@ -284,7 +289,7 @@ class Browser:
 
     def _tab_list(self) -> str:
         tabs = self._titles()
-        names = [f"{i}{' (in front)' if tab['targetId'] == self.tab else ''}: {tab['title'][:70]} | {tab['url'][:90]}" for i, tab in enumerate(tabs, 1)]
+        names = [f"{i}{' (in front)' if tab['targetId'] == self.tab else ''}{' (your video)' if tab['targetId'] == self.player else ''}: {tab['title'][:70]} | {tab['url'][:90]}" for i, tab in enumerate(tabs, 1)]
         return "TABS " + "; ".join(names)
 
     def _which(self, job: dict) -> str:
@@ -317,8 +322,21 @@ class Browser:
 
     def _make_room(self, job: dict) -> None:
         """A new tab when asked for, or when this one is playing something. Otherwise this one is used again."""
-        playing = self._run("[...document.querySelectorAll('video,audio')].some(v => !v.paused && !v.muted && v.currentTime > 0)")
-        if job.get("new_tab") or playing:
+        if self._run("location.href") == "about:blank":
+            return  # an empty page is used first, so none stays behind
+        if job.get("new_tab") or self._run(PLAYING):
+            self._attach(self._call("Target.createTarget", session="", url="about:blank")["targetId"])
+
+    def _one_player(self, keep: bool) -> None:
+        """Go to the tab that played last and use it again. keep: leave that page open, but silent. Others fall silent."""
+        here = self.tab
+        for tab in self._pages():
+            self._attach(tab)
+            self._run(SILENCE)
+            if self._run("location.hostname.endsWith('youtube.com') && !!document.querySelector('video')"):
+                here = tab
+        self._attach(here)
+        if keep:
             self._attach(self._call("Target.createTarget", session="", url="about:blank")["targetId"])
 
     def _show(self) -> None:
@@ -424,6 +442,19 @@ class Browser:
                 break
             time.sleep(0.1)
         self._attach(pages[0] if pages else self._call("Target.createTarget", session="", url="about:blank")["targetId"])
+
+    def stop(self) -> None:
+        """Close the whole window. The next page opens a new one."""
+        if self.process and self.process.poll() is None:
+            try:
+                self._call("Browser.close", session="")
+            except (OSError, ValueError):
+                pass  # it was quicker than its answer
+            try:
+                self.process.wait(5)
+            except subprocess.TimeoutExpired:
+                self.process.terminate()
+        self.process, self.order, self.player = None, [], ""
 
     def _listen(self, reading: int) -> None:
         half = b""

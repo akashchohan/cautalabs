@@ -23,7 +23,7 @@ from core.camera import DIRECTIONS, Camera, CameraError
 from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
 from core.keeper import Keeper
 from core.link import Link, LinkError
-from core.memory import Memory, MemoryProblem
+from core.memory import Memory, MemoryProblem, names_in
 from core.password import SHORTEST, Guard, is_right_password, save_password
 from core.recordings import ENOUGH, Microphone, Recordings
 from core.reminders import Reminders, quick
@@ -52,6 +52,7 @@ MEMORY = web.AppKey("memory", Memory)
 KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
+LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, waits or talks
 CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
 # Tokens. A longer conversation is summarised in a quiet moment: every step of an answer reads all of it again, and most
 # of it is old web pages and screens. Gemini reports all steps of an answer together, so its limit is higher.
@@ -61,7 +62,8 @@ SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at onc
 GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
 # Names speech recognition should expect, next to those in the memory. Keep it short: with 60 it got worse.
-EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry Pi", "Jetson", "Tailscale", "YouTube"]
+EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry Pi", "Jetson", "Tailscale", "YouTube",
+            "Codex", "Antigravity", "Finder", "Safari", "Chrome", "BBC", "Freeform", "Downloads", "tab", "window", "scroll"]  # fmt: skip
 # Put before a sentence that the open microphone picked up without the name "Cauta" in it.
 OVERHEARD = (
     "(The open microphone picked this up without your name in it, {since}. First judge this sentence alone, whatever "
@@ -606,17 +608,39 @@ def must_be_our_page(request: web.Request) -> None:
         raise web.HTTPForbidden(text="Wrong origin")
 
 
+def expected_words(app: web.Application) -> list[str]:
+    """What speech recognition should expect: names from the newest answers first, then programs, then the memory."""
+    recent = " ".join(command["result"]["text"][:1500] for command in app[STORE].recent(8) if command.get("result"))
+    return list(dict.fromkeys(names_in(recent, 14) + EXPECTED + app[MEMORY].names()))[:48]
+
+
 async def listen(request: web.Request) -> web.WebSocketResponse:
     """The microphone line. Sound comes in from the page; words go back while the owner is speaking."""
     must_be_our_page(request)
     line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20)
     await line.prepare(request)
+    # The name must wake one Cauta, not two. While the Mac app listens, browser tabs do not wait for it.
+    app_page, waits, lines = request.query.get("app") == "1", request.query.get("waits") == "1", request.app[LINES]
+    if waits and not app_page and any(kind == "app" for kind in lines.values()):
+        await line.send_json({"elsewhere": True})
+        await line.close()
+        return line
+    if app_page:
+        for other in [other for other, kind in lines.items() if kind == "waits"]:
+            await other.send_json({"elsewhere": True})
+    lines[line] = "app" if app_page else "waits" if waits else "talks"
+    try:
+        return await hear(request, line)
+    finally:
+        lines.pop(line, None)
+
+
+async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
     recordings, sound, voices = request.app[RECORDINGS], Microphone(), []
     try:
         number, words = ears.open()
-        names = list(dict.fromkeys(EXPECTED + request.app[MEMORY].names()))
-        ears.send(number, {"owner": recordings.owner(), "names": names})
+        ears.send(number, {"owner": recordings.owner(), "names": expected_words(request.app)})
     except LinkError as error:
         await line.send_json({"error": str(error)})
         await line.close()
@@ -659,6 +683,8 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
             if message.type == web.WSMsgType.TEXT:
                 if message.data in ("speaking", "quiet"):  # Cauta's own voice, which the microphone may hear too
                     ears.send(number, {"speaking": message.data == "speaking"})
+                    if message.data == "quiet":  # its answer may hold the names you say next
+                        ears.send(number, {"names": expected_words(request.app)})
                     continue
                 if message.data.startswith("awake "):  # a talk begins, so the chosen voice wakes up now
                     if (voice := request.app[VOICE]).connected:
@@ -899,6 +925,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[MAC_EARS] = Link(home / "ears-mac.sock", "Speech recognition")
     app[RECORDINGS] = Recordings(home / "recordings")
     app[LAST_SAID] = {}
+    app[LINES] = {}
     app[MAC] = Link(home / "mac.sock", "Your Mac")
     app[MEMORY] = Memory(home / "memory", app[STORE])
     app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper", lambda: shorten(app))

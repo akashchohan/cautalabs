@@ -390,3 +390,7 @@ button, select, summary, a, label.switch, .switch input, input[type=range] { cur
 button:disabled { cursor: url("/web/cursor.svg") 3 3, default; }
 /* A menu's button stays lit while what it opened is open. */
 body:has(#chats[open]) #open-chats, body:has(#memory[open]) #open-memory, body:has(#camera[open]) #open-camera, body:has(#settings[open]) #open-settings { background: var(--accent-tone); color: var(--accent); }
+
+/* In the Mac app the page has a window of its own: room for its three buttons, and the window's glass shows through. */
+.in-app body { padding-top: 2.6rem; background: color-mix(in srgb, var(--page) 74%, transparent); }
+@media (prefers-reduced-transparency: reduce) { .in-app body { background: var(--page); } }

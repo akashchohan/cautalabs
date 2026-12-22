@@ -316,7 +316,7 @@ class Screen:
     def _find(self, wish: str) -> tuple[dict, list[dict]]:
         """The window that is meant: by app or title, or the one in front. Cauta's own page does not count."""
         seen = self._hands("see", app="")
-        windows = [w for w in seen["windows"] if not NEVER.search(w["app"]) and w["title"] != "Cauta" and not w["title"].startswith("Cauta - ")]
+        windows = [w for w in seen["windows"] if not NEVER.search(w["app"]) and w["app"] != "Cauta" and w["title"] != "Cauta" and not w["title"].startswith("Cauta - ")]
         wanted = wish.lower()
         for fits in (lambda w: wanted == w["app"].lower(), lambda w: wanted in w["title"].lower(), lambda w: wanted in w["app"].lower()):
             if found := [w for w in windows if fits(w)] if wanted else windows:
@@ -389,10 +389,23 @@ class Screen:
             # It is not in the owner's browser, so they mean the page in Cauta's own Chrome window.
             done = self.browser.do({"action": way, **({"words": words} if words else {})})["text"]
             return f"{'Closed it' if way == 'close' else 'In front now'} in your own browser window. {done[:300]}"
+        self._point_at(pid, tab)
         tabs.ask(browser, pid, way, str(tab["number"]))
         if way == "switch":
             self._hands("front", app=str(pid), window="")
         return f"{'Closed' if way == 'close' else 'In front now'}: {tab['title'][:80] or 'the tab'}."
+
+    def _point_at(self, pid: int, tab: dict) -> None:
+        """Move the cursor to the tab first, so the owner sees which one is meant. The tab is then closed or shown by its
+        number, because a click on a narrow tab can hit its neighbour."""
+        title = tab["title"].strip().lower()[:30]
+        try:
+            things = self._hands("see", app=str(pid))["things"] if title else []
+            spot = next((t for t in things if t and t["kind"] in ("choice", "tab") and title in t["label"].lower()), None)
+            if spot:
+                self._hands("move", x=spot["at"][0], y=spot["at"][1])
+        except (ValueError, KeyError):
+            pass  # the tab itself still works
 
     def _inside(self, wish: str, start: dict) -> dict:
         """A free spot in another window, to drop something there."""

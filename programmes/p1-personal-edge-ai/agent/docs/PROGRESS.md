@@ -22,7 +22,9 @@ Last updated: 2026-12-22
 | Mac control: apps, sound, status, Shortcuts, AppleScript, and a real browser (open, search, read, scroll, click, type, play music) | Working, tested with real models. See `NOTES.md` |
 | The whole Mac screen: see, click, drag, scroll, type, keys, in any app | Working through "Cauta Hands", tested with real windows and a real model. See `NOTES.md` |
 | Commands on the Pi | Working, in a closed room (`core/shell.py`): it sees only the owner's files |
-| Voice and Mac helper start at Mac login | Working (`com.cauta.voice`, `com.cauta.helper`) |
+| **Cauta.app for the Mac** (`mac/app/`, packed as `dist/Cauta.dmg`, 20 MB) | Built on 2026-12-22. Menu bar, own glass window, a setup window that lists every permission and account, on and off in one switch. Tested: start, quit, crash, self-healing, a whole talk with the window closed. **Not yet tried by the author:** installing it, the microphone and automation questions of macOS. See `NOTES.md` |
+| Voice, hearing and Mac helper start at Mac login | Working (`com.cauta.voice`, `com.cauta.helper`, `com.cauta.ears`). When Cauta.app is switched on it takes over from them and removes them; `mac/start-at-login.sh` brings them back |
+| Codex as a third brain | Not built. Needs the author's yes for a download on the Pi, then a `core/backends/codex.py`. Sign-in: `codex login --device-auth`, after switching device login on in ChatGPT's security settings |
 | Talking to Cauta | Runs on the Mac first (`com.cauta.ears`), the Jetson is the reserve. Rehearsed with made-up voices: it learns the owner's voice, ignores others, stops when interrupted, pauses during a call. The author is trying it since 2026-12-22 |
 | Voice window: always listening, ignores what is not meant for it | Working in rehearsal with computer voices, and 34 of 36 test sentences judged correctly by the real Haiku. Not yet tried with the author's voice. See `NOTES.md` |
 | Wake on "Cauta" without a click; stop when talked over | Working in rehearsal with computer voices. Limits in `NOTES.md` |
@@ -75,6 +77,8 @@ mac/start-at-login.sh ears                 # hearing on the Mac (first run: mac/
 jetson/deploy.sh                           # ears on the Jetson, after setup-user.sh
 ./desktop-icon.sh                          # set up the Pi's desktop (once)
 ssh cauta@rasp5 'systemctl status cauta'
+mac/app/build.sh                           # build Cauta.app and dist/Cauta.dmg (`app`: only the app)
+ssh cauta@rasp5 'cd cauta && .venv/bin/python -m core.check'            # what is ready: service, accounts, camera
 ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.password'      # change the password
 ssh -t cauta@rasp5 '~/.local/bin/claude auth login --claudeai'          # Claude account
 ssh -t cauta@rasp5 '~/.local/bin/agy login --no-browser'                # Google account
@@ -98,7 +102,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
-0. The `.dmg` for the Mac, then an app for the Pi. The `.dmg` rebuilds Cauta Hands anyway, so add the real pinch then and sign it so that its permissions survive.
+0. The author installs `dist/Cauta.dmg` and goes through its setup window; fix what stops them. Then, with their yes: a signing certificate made on this Mac (without it macOS asks for the microphone and automation again after every new build), Codex, and an app for the Pi. The real pinch waits for a new build of Cauta Hands.
 1. The author teaches Cauta their voice (sound menu, five sentences), then tune the waits and limits in `ears.py`.
 2. Check "follow me" with a person in the picture.
 3. The author compares the voices (sound menu) and picks one. Then delete the ones not wanted, after asking: Drama 3 alone is 24 GB.

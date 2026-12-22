@@ -10,14 +10,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from core.backends import CHOOSING, LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
+from core.backends import CHOOSING, HEARING, LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
 
 INSTRUCTIONS = (
     "You are answering through Cauta, a personal assistant. "
     "Use plain words, with the answer first. " + SPEAKING +
     "You can search the web, and do so for anything recent. After a search, end with a line "
     "'Sources:' and a list of markdown links to the pages you used. "
-    + TOOLS_HELP + CHOOSING
+    + HEARING + TOOLS_HELP + CHOOSING
 )
 OPTIONS = [
     "-p",

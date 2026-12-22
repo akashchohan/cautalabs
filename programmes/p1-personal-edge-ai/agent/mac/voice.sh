@@ -9,4 +9,4 @@ export TQDM_DISABLE=1 # no progress bars
 if compgen -G "$HOME/.cache/huggingface/hub/models--mlx-community--chatterbox-turbo-fp16/snapshots/*/model.safetensors" > /dev/null; then
   export HF_HUB_OFFLINE=1
 fi
-exec .venv/bin/python voice.py
+exec "${UV_PROJECT_ENVIRONMENT:-.venv}/bin/python" voice.py

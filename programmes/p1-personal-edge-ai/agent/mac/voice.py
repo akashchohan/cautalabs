@@ -14,7 +14,6 @@ import base64
 import contextlib
 import gc
 import io
-import itertools
 import json
 import logging
 import os
@@ -36,8 +35,10 @@ from mlx_audio.lm.models.cache import KVCache
 from mlx_audio.tts.models.chatterbox_turbo.chatterbox_turbo import S3GEN_SIL, punc_norm
 from mlx_audio.tts.utils import load_model
 
+from acting import Actor
+
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
-      "cauta@rasp5", "exec cauta/.venv/bin/python cauta/core/bridge.py "
+      os.environ.get("CAUTA_PI", "cauta@rasp5"), "exec cauta/.venv/bin/python cauta/core/bridge.py "
       + os.environ.get("CAUTA_VOICE_SOCKET", ".local/share/cauta/voice.sock")]  # fmt: skip
 SPEAKERS = Path(os.environ.get("CAUTA_SPEAKERS") or Path.home() / "Library/Application Support/Cauta/voices")
 # The models write these sounds. Each voice has its own words for them.
@@ -45,6 +46,7 @@ SOUNDS = {
     "breath": "breath", "pause": "pause",
     "sigh": "sighs", "chuckle": "chuckles", "laugh": "laughs", "gasp": "gasps", "clear throat": "clears throat",
     "sniff": "sniffs", "cough": "coughs", "groan": "groans", "shush": "shushes", "sneeze": "sneezes",
+    "swallow": "swallows", "yawn": "yawns",
 }  # fmt: skip
 
 
@@ -56,6 +58,7 @@ MOODS = {
     "angry": "angry", "scared": "scared, breathing fast", "dramatic": "dramatic, like a film trailer",
 }  # fmt: skip
 USUAL = "relaxed, warm, talking to a friend"
+REST = 0.26  # seconds of quiet between two sentences
 LEAVES = 5 * 60  # seconds without use, then the voice leaves the memory. The next talk loads it again
 AWAKE_SECONDS = 40  # until then: macOS puts a model's memory to sleep after a few quiet minutes
 
@@ -102,8 +105,6 @@ class Turbo:
     def __init__(self):
         self.model = load_model(self.MODEL)
         self.who = {"1": self.model._conds}
-        # It has no mark for breathing in. These breaths were cut from its own gasps, so they are the same person.
-        self.breaths = itertools.cycle([load_sound(file) for file in sorted(Path(__file__).with_name("sounds").glob("breath-*.wav"))] or [None])
 
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
         clip = SPEAKERS / f"{self.LIKE.get(speaker)}.wav"
@@ -113,24 +114,12 @@ class Turbo:
         self.model._conds = self.who.get(speaker, self.who["1"])
         text = re.sub(r"\[pause\]", "...", text, flags=re.IGNORECASE)
         text = re.sub(r"\[sneeze\]", "[gasp] Ah-choo!", text, flags=re.IGNORECASE)
-        text = tidy(text, {name: name for name in self.KNOWS | {"breath"}} | self.FEELS)
-        breathed = False
-        for part in re.split(r"(\[breath\])", text):
-            if part == "[breath]":
-                yield from self._breathe()
-                breathed = True
-                continue
-            for number, sentence in enumerate(sentences(part, cut=False)):
-                if number and len(sentence) > 70 and not breathed:  # people breathe in before a longer sentence
-                    yield from self._breathe()
-                breathed = False
-                for sound in self._speak(sentence):
-                    yield self.model.sample_rate, sound
+        for number, sentence in enumerate(sentences(tidy(text, {name: name for name in self.KNOWS} | self.FEELS), cut=False)):
+            if number:
+                yield self.model.sample_rate, np.zeros(int(self.model.sample_rate * REST), dtype=np.float32)
+            for sound in self._speak(sentence):
+                yield self.model.sample_rate, sound
         mx.clear_cache()
-
-    def _breathe(self) -> Iterator[tuple[int, np.ndarray]]:
-        if (breath := next(self.breaths)) is not None:
-            yield self.model.sample_rate, np.pad(breath * 0.7, (0, self.model.sample_rate // 10))
 
     # Speech is made in small steps, 25 a second. The first sound is made from the first few, the next ones from more
     # and more: small pieces are heard sooner, but each one costs the work of all the steps before it again.
@@ -322,6 +311,48 @@ class Voices:
             next(self.voice.pieces("Mm.", "1"), None)
 
 
+class Sounds:
+    """Breaths, coughs, laughs: real recordings, cut from what the models performed, all equally loud. A model asked for a
+    sound may whisper it or leave it out; a recording is always there. The simple voice performed most of them itself."""
+
+    def __init__(self, folder: Path = Path(__file__).with_name("sounds")):
+        self.takes: dict[str, list[np.ndarray]] = {}
+        for file in sorted(folder.rglob("*-*.wav")):
+            self.takes.setdefault(file.stem.rsplit("-", 1)[0].replace("-", " "), []).append(load_sound(file))
+        self.turn: dict[str, int] = {}
+
+    def get(self, name: str, rate: int) -> np.ndarray | None:
+        """The next take, so the same one is not heard twice in a row."""
+        if not (takes := self.takes.get(name)):
+            return None
+        self.turn[name] = turn = self.turn.get(name, -1) + 1
+        sound = np.pad(takes[turn % len(takes)], (0, int(24_000 * 0.12)))
+        if rate == 24_000:
+            return sound
+        return np.interp(np.arange(0, len(sound), 24_000 / rate), np.arange(len(sound)), sound).astype(np.float32)
+
+
+# These perform the sounds themselves, in the voice of their speaker. The rest comes from the recordings.
+PERFORMS = {"orpheus": set(Orpheus.KNOWS), "drama": set(SOUNDS) - {"breath", "swallow"}}  # those two it only whispers
+
+
+def perform(voice, name: str, text: str, speaker: str, sounds: Sounds) -> Iterator[tuple[int, np.ndarray]]:
+    """Speak a prepared text: words by the voice, sounds from the recordings in between."""
+    rate, part = voice.model.sample_rate, ""
+    for piece in re.split(r"(\[[a-z ]+\])", text, flags=re.IGNORECASE):
+        wish = piece[1:-1].lower() if piece.startswith("[") else ""
+        sound = sounds.get(wish, rate) if wish in SOUNDS and wish not in PERFORMS.get(name, ()) else None
+        if sound is None:
+            part += piece
+            continue
+        if re.search(r"\w", re.sub(r"\[[^\]]*\]", "", part)):
+            yield from voice.pieces(part.strip(), speaker)
+            part = ""
+        yield rate, sound * LEVEL["turbo"] / level(name, speaker)
+    if re.search(r"\w", part):
+        yield from voice.pieces(part.strip(), speaker)
+
+
 def is_here(name: str) -> bool:
     """Was this voice downloaded, all of it? Nothing is ever downloaded by itself."""
     hub = Path.home() / f".cache/huggingface/hub/models--{KINDS[name].MODEL.replace('/', '--')}"
@@ -346,6 +377,7 @@ def save(file, rate: int, data: bytes) -> None:
 
 def serve(voices: Voices, usual: str) -> None:
     """Stay connected to the Pi, and connect again whenever the line drops."""
+    actor, sounds = Actor(), Sounds()
     while True:
         line = subprocess.Popen(PI, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         jobs: queue.PriorityQueue = queue.PriorityQueue()  # what you wait for goes before what is made in advance
@@ -392,7 +424,9 @@ def serve(voices: Voices, usual: str) -> None:
                 continue
             start, first, seconds = time.perf_counter(), 0.0, 0.0
             try:
-                for rate, sound in voices.get(name).pieces(job["text"], job.get("speaker") or "1"):
+                voice, speaker = voices.get(name), job.get("speaker") or "1"
+                script = job["text"] if job.get("later") else actor.prepare(job["text"])
+                for rate, sound in perform(voice, name, script, speaker, sounds):
                     if number in skipped:
                         break  # you interrupted
                     first = first or time.perf_counter() - start
@@ -417,7 +451,8 @@ def level(voice: str, speaker: str | None) -> float:
 
 def try_it(voice, file: str, words: str, speaker: str = "1", level: float = 1.0) -> None:
     start, first, sounds, rate = time.perf_counter(), 0.0, [], 1
-    for rate, sound in voice.pieces(words, speaker):
+    name = next(name for name, kind in KINDS.items() if isinstance(voice, kind))
+    for rate, sound in perform(voice, name, Actor().prepare(words), speaker, Sounds()):
         first = first or time.perf_counter() - start
         sounds.append(as_bytes(sound, level))
     took, data = time.perf_counter() - start, b"".join(sounds)

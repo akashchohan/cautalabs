@@ -2,6 +2,7 @@
 "use strict";
 
 let apart = null; // the small window on top of other apps, while it is open
+const inApp = window.webkit?.messageHandlers?.cauta; // this page is the Mac app's window, not a browser tab
 const byId = id => document.getElementById(id) ?? apart?.document.getElementById(id);
 const make = (tag, className = "", text = "") => {
   const element = document.createElement(tag);
@@ -466,7 +467,7 @@ if (localStorage.getItem("voice") === "natural-turbo") localStorage.setItem("voi
 if (/^natural-turbo-\d$/.test(localStorage.getItem("voice"))) localStorage.setItem("voice", NATURAL);
 
 // How loud and how fast you want it. Both work at once, also in the middle of an answer.
-const CALM = 0.92; // the voices hurry a little by themselves
+const CALM = 0.96; // a little slower than the voices speak; the rest of the calm comes from their pauses
 const loudness = () => Number(localStorage.getItem("loud") ?? 1), pace = () => Number(localStorage.getItem("pace") ?? 1);
 for (const [name, show] of [["loud", n => `${Math.round(n * 100)}%`], ["pace", n => n === 1 ? "normal" : `${n.toFixed(2)}×`]]) {
   const slider = byId(name), write = () => (byId(`${name}-now`).textContent = show(Number(slider.value)));
@@ -513,7 +514,7 @@ function stretcher(rate) {
     return all;
   };
 }
-const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|cheerful|amused|curious|gentle|serious|excited|surprised|sad|whispering|sarcastic|angry|scared|dramatic|sneeze)\]/gi;
+const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|cheerful|amused|curious|gentle|serious|excited|surprised|sad|whispering|sarcastic|angry|scared|dramatic|sneeze|swallow|yawn)\]/gi;
 // Sounds and moods are for the voice, not for reading. The last one may still be half written.
 const unspoken = text => text.replace(SOUNDS, "").replace(/\s*\[[a-z ]{0,12}$/i, "").trimStart();
 let talking = false; // is this answer being read aloud?
@@ -660,8 +661,15 @@ function speakers() {
       output.player = Object.assign(new Audio(), { srcObject: way.stream, autoplay: true });
     }
     useSpeaker();
+    inApp?.postMessage("wake");
   }
   return output;
+}
+// A browser keeps sound asleep until you click. The Mac app calls this in your place, so no click is needed.
+function wakeSound() {
+  output?.audio.resume();
+  output?.player?.play().catch(() => {});
+  listening?.audio.resume().then(() => setState(document.body.dataset.state, hint()));
 }
 async function useSpeaker() {
   const way = output?.player ?? output?.audio;
@@ -843,10 +851,11 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   waiting = quietly;
   const audio = new AudioContext({ sampleRate: 16000 });
   await audio.audioWorklet.addModule("/web/mic.js");
-  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen`);
+  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen?${new URLSearchParams({ app: inApp ? 1 : 0, waits: quietly ? 1 : 0 })}`);
   const mic = new AudioWorkletNode(audio, "mic");
-  audio.createMediaStreamSource(stream).connect(mic);
-  listening = { line, audio, stream };
+  const source = audio.createMediaStreamSource(stream);
+  source.connect(mic);
+  listening = { line, audio, stream, source, mic }; // held here, or Safari's engine clears them away while they work
   byId("mic").setAttribute("aria-pressed", !waiting);
   if (!waiting) lastTalk = performance.now();
   justOpened = !waiting; // you pressed the button, so the first sentence is for Cauta
@@ -860,6 +869,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   line.addEventListener("message", ({ data }) => {
     const news = JSON.parse(data), { partial, final, error } = news;
     if (error) { stopListening(); return setState("idle", error); }
+    if (news.elsewhere) { stopListening(); setTimeout(waitForName, 60000); return setState("idle", "Cauta's Mac app is listening"); }
     if (news.interrupt) return cutIn();
     if (news.perhaps) { // it may be you: quieter at once, and back to normal if it was not
       if (!playing) return;
@@ -890,7 +900,8 @@ async function startListening(quietly = false) { // quietly: only wait for the n
     if (!onlyName) setState("idle", "Lost the line. Trying again");
     setTimeout(() => listening || startListening(onlyName), 2500);
   });
-  if (audio.state === "suspended") { // the browser wants one click before it lets a page listen
+  if (audio.state === "suspended" && inApp) inApp.postMessage("wake");
+  else if (audio.state === "suspended") { // the browser wants one click before it lets a page listen
     setState("idle", waiting ? "Click once, then “Cauta” wakes me" : "Click anywhere to start listening");
     for (const act of ["pointerdown", "keydown"]) addEventListener(act, () => audio.state === "suspended" && audio.resume().then(() => setState("idle", hint())), { once: true });
   }
@@ -963,6 +974,7 @@ function heard(partial, final) {
     byId("mic").setAttribute("aria-pressed", true);
     byId("hear").textContent = byId("tell").textContent = "";
     showTalk(true);
+    inApp?.postMessage("woke");
     setState("idle", "Listening");
     wakeVoice();
     preparePhrases();
@@ -1037,6 +1049,7 @@ function showTalk(on) {
   byId("talk").hidden = !on;
   document.body.classList.toggle("talking", on && !apart);
   placeRing();
+  if (!on) inApp?.postMessage("slept");
 }
 async function beginTalk() {
   showTalk(true);
@@ -1059,7 +1072,7 @@ let wokenByName = false, holding = false;
 async function waitForName() {
   if (!byId("auto-listen").checked || listening || !navigator.mediaDevices || !navigator.locks) return;
   const allowed = await navigator.permissions.query({ name: "microphone" }).catch(() => null);
-  if (allowed?.state !== "granted") return; // the first time, you press the ring and allow it
+  if (inApp ? !window.microphoneAllowed : allowed?.state !== "granted") return; // the first time, you press the ring and allow it
   if (!holding) {
     holding = await new Promise(told => navigator.locks.request("cauta-waits-for-its-name", { ifAvailable: true }, lock => {
       told(!!lock);
@@ -1103,8 +1116,9 @@ byId("auto-listen").addEventListener("change", event => {
 });
 
 // Chrome can float a small window above every other app. The voice window moves into it, and back.
-byId("talk-pin").hidden = !("documentPictureInPicture" in window);
+byId("talk-pin").hidden = !inApp && !("documentPictureInPicture" in window);
 byId("talk-pin").addEventListener("click", async () => {
+  if (inApp) return inApp.postMessage("pin");
   const talk = byId("talk");
   try {
     apart = await documentPictureInPicture.requestWindow({ width: 340, height: 560 });

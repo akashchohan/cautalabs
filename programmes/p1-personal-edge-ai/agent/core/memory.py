@@ -21,6 +21,12 @@ LONGEST_FILE = 200_000
 GOOD_NAME = re.compile(r"[\w][\w .,'()-]{0,80}\.(md|txt|csv)")
 
 
+def names_in(text: str, most: int) -> list[str]:
+    """Words with a capital letter in the middle of a sentence: people, places, songs, programs."""
+    found = re.findall(r"(?<=[a-z,] )[A-Z][\w-]+(?: [A-Z0-9][\w-]*)*", text)
+    return [name for name, _ in Counter(name for name in found if len(name) < 30).most_common(most)]
+
+
 class MemoryProblem(Exception):
     """Something is wrong with a name or a file. The message is safe to show."""
 
@@ -56,9 +62,7 @@ class Memory:
 
     def names(self, most: int = 12) -> list[str]:
         """The names used most in the memory, so that speech recognition can expect them."""
-        text = self._text("me.md") + "\n" + self._text("now.md")
-        found = re.findall(r"(?<=[a-z,] )[A-Z][\w-]+(?: [A-Z0-9][\w-]*)*", text)
-        return [name for name, _ in Counter(name for name in found if len(name) < 30).most_common(most)]
+        return names_in(self._text("me.md") + "\n" + self._text("now.md"), most)
 
     def now(self) -> str:
         return self._text("now.md")

@@ -32,7 +32,7 @@ PAUSE_SECONDS = 0.2  # a pause this long is judged: have you finished?
 # How sure the judge is (0 to 1), and how much longer to wait then. If you go on after all, the page
 # joins the two parts, so a wrong guess costs little.
 WAITS = ((0.85, 0), (0.5, 0.1), (0.15, 0.45), (0, 1.0))
-READER_SECONDS = 0.45  # longer than this nobody waits for the careful reader; the quick text is good too
+READER_SECONDS = 0.8  # longer than this nobody waits for the careful reader; the quick text is good too
 UNFINISHED = re.compile(r"(\b(and|or|but|so|because|the|a|an|to|of|for|with|my|at|if|um|uh|hmm|some|open|play|call|tell|ask|send|find|about|from|then|when|i|was|like|very|please can you|can you|could you)|,)$", re.IGNORECASE)
 BEFORE_SECONDS = 1.0  # sound kept from just before speech was noticed, so no first word is cut
 LEAD = np.zeros(int(RATE * 0.5), dtype=np.float32)  # the model misses a word that starts at once
@@ -59,7 +59,7 @@ ASKS = "what|who|where|when|why|how|look|play|open|stop|can|could|will|would|tur
 NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE})(?=[,.]? (?:{ASKS})\b|[.,!?]*$))", re.IGNORECASE)
 FLUSH = np.zeros(int(RATE * 0.8), dtype=np.float32)  # silence that pushes out the last words
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
-      "cauta@rasp5", "exec cauta/.venv/bin/python cauta/core/bridge.py "
+      os.environ.get("CAUTA_PI", "cauta@rasp5"), "exec cauta/.venv/bin/python cauta/core/bridge.py "
       + os.environ.get("CAUTA_EARS_SOCKET", ".local/share/cauta/ears.sock")]  # fmt: skip
 
 
@@ -154,11 +154,17 @@ class Reader:
         return self.model.generate(sound, language="English", hotwords=names, max_tokens=400).text.strip()
 
 
-def better(careful: str, quick: str) -> str:
-    """The careful text, unless it says something quite different: in silence that model recites its names."""
+def better(careful: str, quick: str, names: list[str] = (), seconds: float = 0.0) -> str:
+    """The careful text, unless it made something up: in silence that model recites the names it was given."""
     one, two = ([word.strip(".,!?").lower() for word in text.split()] for text in (careful, quick))
     alike = SequenceMatcher(None, " ".join(one), " ".join(two)).ratio()
-    return careful if careful and alike > 0.6 and len(one) <= len(two) * 1.5 + 2 else quick
+    if careful and alike > 0.6 and len(one) <= len(two) * 1.5 + 2:
+        return careful
+    # Quite different. With an accent or a name the quick model is usually the one that is wrong ("Reject the" was
+    # "Just reject that issue, please"). So believe the careful one if it is not a recital and fits the time.
+    given = {word for name in names for word in name.lower().split()}
+    own = sum(word not in given for word in one)
+    return careful if two and own >= 2 and own * 2 >= len(one) and 0.7 * seconds <= len(one) <= 4.5 * seconds else quick
 
 
 def with_name(text: str) -> str:
@@ -354,7 +360,7 @@ class Listener:
             if not self.reading:
                 self.reading = self.models.reader.start(sound, self.names)
             try:
-                text = with_name(better(self.reading.result(timeout=READER_SECONDS), text))
+                text = with_name(better(self.reading.result(timeout=READER_SECONDS), text, self.names, self._speech()))
             except TimeoutError:
                 logging.info("The careful reader was too slow, so the quick text is used")
             except Exception:

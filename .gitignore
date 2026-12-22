@@ -27,7 +27,7 @@ runs/
 checkpoints/
 wandb/
 *.wav
-!programmes/p1-personal-edge-ai/agent/mac/sounds/breath-*.wav
+!programmes/p1-personal-edge-ai/agent/mac/sounds/*.wav
 *.flac
 *.mp3
 *.m4a
@@ -52,3 +52,7 @@ secrets.h
 *.sqlite3-*
 *.log
 logs/
+
+# The built Mac app
+programmes/p1-personal-edge-ai/agent/dist/
+*.dmg

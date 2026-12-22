@@ -84,6 +84,8 @@ def on_screen(tidy: str) -> str:
         return f"scroll {found['way']}|{3 if found['more'] else 1}"
     if found := TAB.fullmatch(tidy):
         way = "new" if found["new"] else "close" if found["close"] else "switch"
+        if way == "close" and found["shut"] in ("previous", "last", "next", "other", "first", "old", "new", "music", "video", "song"):
+            return ""  # which one is meant depends on what was just done, so a model decides
         return f"tab {way}|{found['step'] or found['shut'] or found['go'] or ''}"
     own = lambda app: "" if app in (None, "it", "this", "that") else app
     if not re.search(rf"\b(window|it|this|half|{SHOW})\b", tidy) and not APPS.search(tidy):

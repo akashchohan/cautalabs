@@ -8,6 +8,7 @@ from __future__ import annotations  # the Python that comes with macOS is an old
 
 import json
 import logging
+import os
 import re
 import socket
 import subprocess
@@ -18,7 +19,7 @@ import calls
 from browser import Browser, NeedsYes
 from screen import Screen
 
-PI, PORT = "cauta@rasp5", 8420
+PI, PORT = os.environ.get("CAUTA_PI", "cauta@rasp5"), 8420
 BRIDGE = "exec cauta/.venv/bin/python cauta/core/bridge.py .local/share/cauta/mac.sock"
 
 
@@ -152,7 +153,7 @@ ACTIONS = {
 def main() -> None:
     while True:
         try:
-            address = socket.gethostbyname("rasp5")  # the Pi's Tailscale address
+            address = socket.gethostbyname(PI.rpartition("@")[2])  # the Pi's Tailscale address
         except OSError:
             time.sleep(5)
             continue

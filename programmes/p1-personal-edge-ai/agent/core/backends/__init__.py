@@ -31,6 +31,12 @@ SPEAKING = (
     "no laughter about something sad, and no other words in brackets. Begin with a very short sentence, so the voice can "
     "start at once. "
 )
+HEARING = (
+    "The user mostly speaks, and speech recognition mishears names and short words, for example 'from my founder' for 'from "
+    "my Finder', 'any of the cartoons' for a singer's name, or 'previous time' for 'previous tab'. When words do not fit, think of "
+    "what sounds alike and fits what you were just doing, and do that, naming it in your answer. Ask only if two meanings "
+    "are equally likely. 'Close it', 'stop it' and 'the previous one' mean what you opened or played last, not any other tab. "
+)
 CHOOSING = (
     "A question marked “quick start” comes to you as the quick model that starts. Before anything else judge what this question is worth. Answer yourself: chat, "
     "simple facts, looking something up, reading the screen and actions of a few steps. Hand over with think_deeper, before you "
