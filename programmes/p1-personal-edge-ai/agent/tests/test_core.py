@@ -779,6 +779,17 @@ class CoreTest(AioHTTPTestCase):
         told = (await self.send("what were you told"))["result"]["text"]
         self.assertIn("The end of the previous conversation:\n\nAbout Mina.\nUser: Mina again", told)
 
+    async def test_the_picture_for_obs_asks_for_the_password_first(self):
+        reply = await self.client.get("/camera/picture", allow_redirects=False)
+        self.assertEqual((reply.status, reply.headers["Location"]), (302, "/login?to=picture"))
+        self.assertEqual((await self.client.get("/camera/live")).status, 401)
+        self.assertEqual((await self.client.post("/login?to=picture", data={"password": "wrong"})).status, 401)
+        reply = await self.client.post("/login?to=picture", data={"password": GOOD}, allow_redirects=False)
+        self.assertEqual((reply.status, reply.headers["Location"]), (303, "/camera/picture"))
+        self.assertIn("/camera/live", await (await self.client.get("/camera/picture")).text())
+        reply = await self.client.post("/login?to=http://evil.example", data={"password": GOOD}, allow_redirects=False)
+        self.assertEqual(reply.headers["Location"], "/")
+
     async def test_the_webcams_microphone(self):
         await self.log_in()
         ours = {"Origin": f"http://{self.client.host}:{self.client.port}"}

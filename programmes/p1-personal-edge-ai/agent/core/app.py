@@ -101,11 +101,18 @@ async def require_token(request: web.Request, handler):
         return await handler(request)
     if request.path == "/":
         raise web.HTTPFound("/login")
+    if request.path == PICTURE:
+        raise web.HTTPFound("/login?to=picture")
     raise web.HTTPUnauthorized(text="Token needed")
 
 
-def login_page(message: str = "", status: int = 200) -> web.Response:
+PICTURE = "/camera/picture"  # only the picture, for OBS
+
+
+def login_page(message: str = "", status: int = 200, picture: bool = False) -> web.Response:
     page = (WEB / "login.html").read_text().replace("<!--message-->", message)
+    if picture:  # go there after signing in
+        page = page.replace('action="/login"', 'action="/login?to=picture"')
     return web.Response(text=page, status=status, content_type="text/html")
 
 
@@ -138,7 +145,7 @@ def is_on_the_pi(request: web.Request) -> bool:
 
 async def show_login(request: web.Request) -> web.Response:
     if request.app[PASSWORD].exists():
-        return login_page()
+        return login_page(picture=request.query.get("to") == "picture")
     return first_password_page() if is_on_the_pi(request) else login_page(NOT_SET)
 
 
@@ -161,9 +168,9 @@ async def choose_first_password(request: web.Request):
 
 async def log_in(request: web.Request):
     """Accepts the owner's password, or the long token as a spare key."""
-    app, device = request.app, request.remote or ""
+    app, device, picture = request.app, request.remote or "", request.query.get("to") == "picture"
     if app[GUARD].is_locked(device):
-        return login_page("Too many tries. Wait a minute, then try again.", 429)
+        return login_page("Too many tries. Wait a minute, then try again.", 429, picture)
     given = str((await request.post()).get("password", ""))
     right = is_right_token(app, given.strip()) or await asyncio.to_thread(
         is_right_password, app[PASSWORD], given
@@ -171,14 +178,14 @@ async def log_in(request: web.Request):
     if not right:
         app[GUARD].note_wrong(device)
         message = "That password isn't right." if app[PASSWORD].exists() else NOT_SET
-        return login_page(message, 401)
+        return login_page(message, 401, picture)
     app[GUARD].forget(device)
-    raise logged_in(app)
+    raise logged_in(app, PICTURE if picture else "/")
 
 
-def logged_in(app: web.Application) -> web.HTTPSeeOther:
-    """Go to the main page. aiohttp sends redirects by raising them."""
-    response = web.HTTPSeeOther("/")
+def logged_in(app: web.Application, to: str = "/") -> web.HTTPSeeOther:
+    """Go to the main page, or to the picture. aiohttp sends redirects by raising them."""
+    response = web.HTTPSeeOther(to)
     # The browser keeps the long random token, never the password.
     # httponly: scripts on the page cannot read it.
     # samesite=Strict: other websites cannot make the browser send it.
@@ -188,6 +195,10 @@ def logged_in(app: web.Application) -> web.HTTPSeeOther:
 
 async def show_page(request: web.Request) -> web.FileResponse:
     return web.FileResponse(WEB / "index.html")
+
+
+async def show_picture(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(WEB / "camera.html")
 
 
 async def ping(request: web.Request) -> web.Response:
@@ -1086,6 +1097,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/camera/aim", aim_camera)
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", live_view)
+    app.router.add_get(PICTURE, show_picture)
     app.router.add_get("/camera/steer", steer_camera)
     app.router.add_get("/camera/sound", room_sound)
     app.router.add_get("/screen", screen_permission)

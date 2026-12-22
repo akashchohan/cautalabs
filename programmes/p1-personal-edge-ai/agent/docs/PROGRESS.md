@@ -35,6 +35,7 @@ Last updated: 2026-12-22
 | Personality: a small comment first, stretched words, the owner's name about one time in three, breaths in, one sigh in 5 minutes at most | Working with the real models and the usual voice (18 test questions). Not yet judged by the author |
 | The app and every browser show the same: look, voice, loudness, pace, listening choices, and new messages | Working between two pages (`/page`, `/news`). Microphone and speaker stay per device |
 | The webcam's microphone (it is plugged into the Pi): choose "Webcam (on the Pi)" as microphone, or say so. Sound goes from the Pi straight to the ears (`core/room.py`) | Working in tests, and the real microphone delivers steady sound. Not yet tried with the author's voice from across the room |
+| The webcam's picture for Zoom and other Mac apps: OBS 33.0.3 (installed 2026-12-22 with Homebrew) shows `/camera/picture` and passes it on as "OBS Virtual Camera" | The page works and reconnects by itself (tested with a pretend camera). **Waits for the author:** approve the camera extension in System Settings, and sign in once inside OBS. Not yet seen in Zoom |
 | That microphone for Zoom and other Mac apps, through BlackHole (switch in the sound menu, only while the page is open) | Sound chain tested; the last step into BlackHole not yet, it needs a browser with microphone permission |
 | Two displays: move, resize and zoom windows, drop files across displays | Working, checked on the author's real displays on 2026-12-22 |
 | Answers as cards, numbered sources, tables, Copy on code, jump to the newest | Working, light, dark and phone size |
@@ -84,6 +85,7 @@ jetson/deploy.sh                           # ears on the Jetson, after setup-use
 ./desktop-icon.sh                          # set up the Pi's desktop (once)
 ssh cauta@rasp5 'systemctl status cauta'
 mac/app/build.sh dmg                       # build dist/Cauta.dmg (without `dmg` also dist/Cauta.app; not while that one runs)
+open -a OBS --args --startvirtualcam       # the webcam as a camera for Zoom; quit OBS to end it
 mac/programs.sh                            # give the installed app new Mac programs (deploy.sh does this too)
 ssh cauta@rasp5 'cd cauta && .venv/bin/python -m core.check'            # what is ready: service, accounts, camera
 ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.password'      # change the password

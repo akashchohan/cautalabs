@@ -41,7 +41,7 @@ A spoken yes counts only from the learned voice; until the author has taught it,
 
 **How changes reach the app.** The page comes from the Pi, so page changes show by themselves. The Mac programs (voice, helper, ears) are copied by `deploy.sh` to `~/Library/Application Support/Cauta/programs`; the app looks every 4 seconds, takes them when their version is newer than its own build, and starts the three again. Only Swift changes need a new .dmg, and macOS then asks for microphone and automation again (no signing certificate).
 
-**The webcam and the Mac.** The camera's cable is in the Pi. The Mac's "EMEET Virtual Camera" and "EMEET Virtual Audio" belong to EMEET Studio and stay empty without the cable. Cauta's page shows the picture on every device. Zoom and other apps can take the microphone through BlackHole, but a picture only with a virtual camera program such as OBS, or with the cable moved to the Mac (then Cauta on the Pi has no camera).
+**The webcam and the Mac.** The camera's cable is in the Pi. The Mac's "EMEET Virtual Camera" and "EMEET Virtual Audio" belong to EMEET Studio and stay empty without the cable. Cauta's page shows the picture on every device. Zoom and other apps take the microphone through BlackHole and the picture through OBS: its profile and scene "Cauta" (in `~/Library/Application Support/obs-studio`) hold one browser source, `http://localhost:8420/camera/picture`. The camera is on as long as OBS is open. The sign-in inside OBS lasts 30 days. Right after installing, OBS said "Extension not found in App bundle" (code 4); quitting and opening it again was enough. The other way is to move the cable to the Mac, but then Cauta on the Pi has no camera.
 
 ## Control
 
