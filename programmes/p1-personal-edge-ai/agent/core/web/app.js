@@ -715,7 +715,7 @@ function speakers() {
 function wakeSound() {
   output?.audio.resume();
   output?.player?.play().catch(() => {});
-  listening?.audio.resume().then(() => setState(document.body.dataset.state, hint()));
+  listening?.audio?.resume().then(() => setState(document.body.dataset.state, hint()));
 }
 async function useSpeaker() {
   const way = output?.player ?? output?.audio;
@@ -809,6 +809,7 @@ listVoices();
 
 const PRETEND = /\((virtual|aggregate)\)|virtual|blackhole|loopback|soundflower|zoomaudio|teams audio|webexmedia/i;
 const isReal = device => device.deviceId && !["default", "communications"].includes(device.deviceId) && device.label && !PRETEND.test(device.label);
+const WEBCAM = "pi"; // its microphone is plugged into the Pi, so the sound does not pass through this page
 async function openMicrophone() {
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
   const chosen = localStorage.getItem("microphone");
@@ -858,19 +859,21 @@ async function listDevices(askFirst = false) {
     if (id === "microphone" && PRETEND.test(usual) && real.length) usual = real[0].label;
     const option = (device, i) => new Option(short(device.label) || `${title(id)} ${i + 1}`, device.deviceId, false, device.deviceId === chosen);
     byId(id).replaceChildren(new Option(usual ? `Automatic (${short(usual)})` : "Automatic", ""), ...real.map(option));
+    if (id === "microphone") byId(id).append(new Option("Webcam (on the Pi)", WEBCAM, false, chosen === WEBCAM));
     if (pretend.length) {
       const group = Object.assign(make("optgroup"), { label: "Made by apps, usually silent" });
       group.append(...pretend.map(option));
       byId(id).append(group);
     }
-    if (chosen && !found.some(device => device.deviceId === chosen)) byId(id).append(new Option("Your last choice (not connected)", chosen, false, true));
+    if (chosen && chosen !== WEBCAM && !found.some(device => device.deviceId === chosen)) byId(id).append(new Option("Your last choice (not connected)", chosen, false, true));
   }
 }
 // Cauta changed the Mac's microphone or speaker: use the same one here.
 async function useDevice(kind, words) {
   const devices = await navigator.mediaDevices?.enumerateDevices() ?? [], wish = words.toLowerCase().replace(/s\b/g, "");
   const found = devices.find(device => device.kind === (kind === "speaker" ? "audiooutput" : "audioinput") && isReal(device) && device.label.toLowerCase().includes(wish));
-  localStorage.setItem(kind, found?.deviceId ?? "");
+  localStorage.setItem(kind, words === "webcam" ? WEBCAM : found?.deviceId ?? "");
+  listDevices();
   if (kind === "speaker") return useSpeaker();
   if (listening) { const onlyName = waiting; stopListening(); await startListening(onlyName); }
 }
@@ -889,6 +892,40 @@ byId("speaker").addEventListener("change", event => {
   useSpeaker().then(chime);
 });
 byId("try-sound").addEventListener("click", () => chime());
+
+// The webcam's microphone for Zoom and other Mac apps: its sound goes into BlackHole, a free program that shows up in
+// those apps as a microphone. It lasts as long as this page is open and the switch is on.
+let sharedMic = null;
+async function shareMicrophone(on) {
+  const note = byId("share-note"), say = words => Object.assign(note, { hidden: !words, textContent: words });
+  sharedMic?.line.close();
+  sharedMic?.audio.close();
+  sharedMic = null;
+  byId("share-mic").checked = on;
+  if (!on) return say("");
+  const off = words => { shareMicrophone(false); say(words); };
+  const way = (await navigator.mediaDevices?.enumerateDevices() ?? []).find(device => device.kind === "audiooutput" && /blackhole/i.test(device.label));
+  if (!way) return off("This page can't see BlackHole on this computer. Allow the microphone first, then try again.");
+  try {
+    const audio = new AudioContext({ sampleRate: 16000 });
+    await audio.audioWorklet.addModule("/web/mic.js");
+    const far = new AudioWorkletNode(audio, "far", { numberOfInputs: 0, outputChannelCount: [1] }), out = audio.createMediaStreamDestination();
+    far.connect(out);
+    const player = Object.assign(new Audio(), { srcObject: out.stream });
+    await player.setSinkId(way.deviceId);
+    const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/camera/sound`);
+    line.binaryType = "arraybuffer";
+    const mine = sharedMic = { audio, far, out, player, line };
+    line.addEventListener("message", ({ data }) => typeof data === "string" ? off(JSON.parse(data).error) : far.port.postMessage(data, [data]));
+    line.addEventListener("close", () => sharedMic === mine && off("The line to the Pi was lost. Switch it on again."));
+    await audio.resume();
+    await player.play();
+    say(`On. In Zoom or another app, choose “${way.label.replace(/ \(.*/, "")}” as the microphone. Everything the webcam hears goes there until you switch this off.`);
+  } catch (error) {
+    off(`It did not start: ${error.message}`);
+  }
+}
+byId("share-mic").addEventListener("change", event => shareMicrophone(event.target.checked));
 async function chime() { // two soft notes
   const { audio } = speakers(), sound = audio.createBuffer(1, audio.sampleRate * 0.9, audio.sampleRate), wave = sound.getChannelData(0);
   for (let i = 0; i < wave.length; i++) {
@@ -899,23 +936,24 @@ async function chime() { // two soft notes
 }
 
 async function startListening(quietly = false) { // quietly: only wait for the name "Cauta"
-  if (!navigator.mediaDevices) {
+  const webcam = localStorage.getItem("microphone") === WEBCAM;
+  if (!webcam && !navigator.mediaDevices) {
     return setState("idle", "This browser allows the microphone only at http://localhost:8420 or on the Pi");
   }
   let stream;
   try {
-    stream = await openMicrophone();
+    if (!webcam) stream = await openMicrophone();
   } catch {
     return setState("idle", quietly ? "Ready" : "The microphone is not allowed or not plugged in");
   }
-  if (listening) return stream.getTracks().forEach(track => track.stop()); // it was switched on meanwhile
+  if (listening) return stream?.getTracks().forEach(track => track.stop()); // it was switched on meanwhile
   waiting = quietly;
-  const audio = new AudioContext({ sampleRate: 16000 });
-  await audio.audioWorklet.addModule("/web/mic.js");
-  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen?${new URLSearchParams({ app: inApp ? 1 : 0, waits: quietly ? 1 : 0 })}`);
-  const mic = new AudioWorkletNode(audio, "mic");
-  const source = audio.createMediaStreamSource(stream);
-  source.connect(mic);
+  const audio = webcam ? null : new AudioContext({ sampleRate: 16000 });
+  await audio?.audioWorklet.addModule("/web/mic.js");
+  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen?${new URLSearchParams({ app: inApp ? 1 : 0, waits: quietly ? 1 : 0, mic: webcam ? WEBCAM : "" })}`);
+  const mic = audio && new AudioWorkletNode(audio, "mic");
+  const source = audio?.createMediaStreamSource(stream);
+  source?.connect(mic);
   listening = { line, audio, stream, source, mic }; // held here, or Safari's engine clears them away while they work
   byId("mic").setAttribute("aria-pressed", !waiting);
   if (!waiting) lastTalk = performance.now();
@@ -923,12 +961,14 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   mute(false);
   setState("idle", hint());
   if (!waiting) preparePhrases(); // waiting for the name must not load a voice
-  mic.port.onmessage = ({ data }) => {
-    if (!playing) ring.loud = busy || muted || waiting ? 0 : Math.min(1, data.loud * 8);
+  const show = loud => { if (!playing) ring.loud = busy || muted || waiting ? 0 : Math.min(1, loud * 8); };
+  if (mic) mic.port.onmessage = ({ data }) => {
+    show(data.loud);
     if (line.readyState === WebSocket.OPEN && !onCall && !muted) line.send(data.sound); // also while it speaks, so you can interrupt
   };
   line.addEventListener("message", ({ data }) => {
     const news = JSON.parse(data), { partial, final, error } = news;
+    if ("loud" in news) return show(news.loud);
     if (error) { stopListening(); return setState("idle", error); }
     if (news.elsewhere) { stopListening(); setTimeout(waitForName, 60000); return setState("idle", "Cauta's Mac app is listening"); }
     if (news.interrupt) return cutIn();
@@ -961,6 +1001,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
     if (!onlyName) setState("idle", "Lost the line. Trying again");
     setTimeout(() => listening || startListening(onlyName), 2500);
   });
+  if (!audio) return;
   if (audio.state === "suspended" && inApp) inApp.postMessage("wake");
   else if (audio.state === "suspended") { // the browser wants one click before it lets a page listen
     setState("idle", waiting ? "Click once, then “Cauta” wakes me" : "Click anywhere to start listening");
@@ -1090,8 +1131,8 @@ function stopListening() {
   onCall = "";
   byId("mic").setAttribute("aria-pressed", false);
   ring.loud = 0;
-  open?.stream.getTracks().forEach(track => track.stop());
-  open?.audio.close();
+  open?.stream?.getTracks().forEach(track => track.stop());
+  open?.audio?.close();
   open?.line.close();
   setState("idle", "Ready");
 }
@@ -1104,6 +1145,7 @@ function mute(on) {
   byId("mute").setAttribute("aria-pressed", on);
   byId("mute").querySelector("span").textContent = on ? "Unmute" : "Mute";
   byId("mute").querySelector("use").setAttribute("href", on ? "#i-micoff" : "#i-mic");
+  if (listening?.line.readyState === WebSocket.OPEN) listening.line.send(on ? "mute" : "unmute");
   if (listening) { ring.loud = 0; setState(document.body.dataset.state, on ? "Muted" : hint()); }
 }
 function showTalk(on) {

@@ -8,6 +8,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -30,6 +31,7 @@ from core.reminders import Reminders, quick
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
+from core.room import RoomError, RoomMicrophone, loudness
 from core.tools import Tools, clock, play
 
 WEB = Path(__file__).parent / "web"
@@ -54,6 +56,7 @@ REMINDERS = web.AppKey("reminders", Reminders)
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, waits or talks
 MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
+ROOM = web.AppKey("room", RoomMicrophone)
 CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
 # Tokens. A longer conversation is summarised in a quiet moment: every step of an answer reads all of it again, and most
 # of it is old web pages and screens. Gemini reports all steps of an answer together, so its limit is higher.
@@ -584,6 +587,32 @@ async def live_view(request: web.Request) -> web.StreamResponse:
     return reply
 
 
+async def room_sound(request: web.Request) -> web.WebSocketResponse:
+    """The webcam's microphone for this page, which can pass it on to other apps on the Mac."""
+    must_be_our_page(request)
+    line = web.WebSocketResponse(heartbeat=20)
+    await line.prepare(request)
+
+    async def send() -> None:
+        try:
+            async with aclosing(request.app[ROOM].listen()) as pieces:
+                async for piece in pieces:
+                    await line.send_bytes(piece)
+        except RoomError as error:
+            await line.send_json({"error": str(error)})
+            await line.close()
+        except ConnectionError:
+            pass
+
+    sending = asyncio.create_task(send())
+    try:
+        async for _ in line:
+            pass
+    finally:
+        sending.cancel()
+    return line
+
+
 async def speak(request: web.Request) -> web.StreamResponse:
     """Turn one piece of an answer into speech. It is passed on while the rest is still being made."""
     text = (await request.text()).strip()
@@ -708,9 +737,28 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 call = ""
             if call != known:
                 known = call
+                deaf["call"] = bool(call)
                 await line.send_json({"call": call})
 
+    deaf = {"muted": False, "call": False}
+
+    async def from_the_room() -> None:
+        """The webcam's microphone is on the Pi already, so its sound does not travel through the page."""
+        try:
+            async with aclosing(request.app[ROOM].listen()) as pieces:
+                async for piece in pieces:
+                    if not any(deaf.values()):
+                        sound.add(piece)
+                        ears.send(number, {"audio": base64.b64encode(piece).decode()})
+                        await line.send_json({"loud": round(loudness(piece), 3)})
+        except RoomError as error:
+            await line.send_json({"error": str(error)})
+        except (LinkError, ConnectionError):
+            pass
+
     passing = [asyncio.create_task(pass_on()), asyncio.create_task(watch_calls())]
+    if request.query.get("mic") == "pi":
+        passing.append(asyncio.create_task(from_the_room()))
     try:
         async for message in line:
             if message.type == web.WSMsgType.TEXT:
@@ -718,6 +766,9 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     ears.send(number, {"speaking": message.data == "speaking"})
                     if message.data == "quiet":  # its answer may hold the names you say next
                         ears.send(number, {"names": expected_words(request.app)})
+                    continue
+                if message.data in ("mute", "unmute"):
+                    deaf["muted"] = message.data == "mute"
                     continue
                 if message.data.startswith("awake "):  # a talk begins, so the chosen voice wakes up now
                     if (voice := request.app[VOICE]).connected:
@@ -996,6 +1047,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[LAST_SAID] = {}
     app[LINES] = {}
     app[MAC_VIEW] = {}
+    app[ROOM] = RoomMicrophone()
     app[MAC] = Link(home / "mac.sock", "Your Mac")
     app[MAC].always = {"profile": app[STORE].setting("chrome")}
     app[MEMORY] = Memory(home / "memory", app[STORE])
@@ -1035,6 +1087,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", live_view)
     app.router.add_get("/camera/steer", steer_camera)
+    app.router.add_get("/camera/sound", room_sound)
     app.router.add_get("/screen", screen_permission)
     app.router.add_post("/screen", screen_permission)
     app.router.add_get("/voices", list_voices)

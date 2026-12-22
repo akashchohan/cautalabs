@@ -41,6 +41,8 @@ A spoken yes counts only from the learned voice; until the author has taught it,
 
 **How changes reach the app.** The page comes from the Pi, so page changes show by themselves. The Mac programs (voice, helper, ears) are copied by `deploy.sh` to `~/Library/Application Support/Cauta/programs`; the app looks every 4 seconds, takes them when their version is newer than its own build, and starts the three again. Only Swift changes need a new .dmg, and macOS then asks for microphone and automation again (no signing certificate).
 
+**The webcam and the Mac.** The camera's cable is in the Pi. The Mac's "EMEET Virtual Camera" and "EMEET Virtual Audio" belong to EMEET Studio and stay empty without the cable. Cauta's page shows the picture on every device. Zoom and other apps can take the microphone through BlackHole, but a picture only with a virtual camera program such as OBS, or with the cable moved to the Mac (then Cauta on the Pi has no camera).
+
 ## Control
 
 **One video at a time.** `_one_player` in `mac/browser.py`: a new video uses the same YouTube tab and silences the others. Closing the last tab ends the window, so no blank tab stays. "Close the previous tab" and the like go to a model, because on 2026-12-22 the quick command closed a tab of the author's that was not meant. In the author's own browser the cursor glides to the tab first.

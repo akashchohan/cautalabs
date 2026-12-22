@@ -14,7 +14,7 @@ from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, MEMORY, STORE, TOOLS, VOICE, make_app
+from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, ROOM, MEMORY, STORE, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -778,6 +778,37 @@ class CoreTest(AioHTTPTestCase):
         await self.client.post("/conversations")
         told = (await self.send("what were you told"))["result"]["text"]
         self.assertIn("The end of the previous conversation:\n\nAbout Mina.\nUser: Mina again", told)
+
+    async def test_the_webcams_microphone(self):
+        await self.log_in()
+        ours = {"Origin": f"http://{self.client.host}:{self.client.port}"}
+        room, heard = self.client.app[ROOM], []
+        tone = "import sys, time\nwhile True: sys.stdout.buffer.write(b'\\x00\\x10' * 1600); sys.stdout.flush(); time.sleep(.01)"
+        room.command = (sys.executable, "-c", tone)
+
+        def hear(message):
+            heard.extend([message["audio"]] if "audio" in message else [])
+            return [{"final": "hello"}] if len(heard) == 3 else []
+
+        async with self.helper(EARS, hear):
+            async with self.client.ws_connect("/listen?mic=pi", headers=ours) as line, self.client.ws_connect("/camera/sound", headers=ours) as other:
+                news = [await line.receive_json() for _ in range(6)]
+                self.assertIn({"loud": 0.125}, news)
+                self.assertTrue(any(n.get("final") == "hello" for n in news))
+                self.assertEqual(len(await other.receive_bytes()), 3200)  # both at once, from one microphone
+                await line.send_str("mute")
+                await asyncio.sleep(0.2)
+                before = len(heard)
+                await asyncio.sleep(0.2)
+                self.assertEqual(len(heard), before)  # nothing leaves the Pi's microphone while muted
+            for _ in range(100):
+                if not room.listeners and room.reader is None:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual((room.listeners, room.reader), (set(), None))  # closed after the last one
+            room.command = ("false",)
+            async with self.client.ws_connect("/listen?mic=pi", headers=ours) as line:
+                self.assertIn("not plugged in", (await line.receive_json())["error"])
 
     async def test_names_in_the_memory_help_the_ears(self):
         memory = self.client.app[MEMORY]
