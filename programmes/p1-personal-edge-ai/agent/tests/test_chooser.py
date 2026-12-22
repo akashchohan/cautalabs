@@ -5,24 +5,17 @@ from core.router import route
 
 
 class ChooserTest(unittest.TestCase):
-    def test_the_question_decides(self):
-        for text, model in {
-            "hello there": "haiku",
-            "what is the weather tomorrow?": "sonnet",
-            "Compare these two designs for my robot": "opus",
-            "x" * 200: "sonnet",
-            "x" * 800: "opus",
-        }.items():
-            with self.subTest(text=text[:40]):
-                self.assertEqual(choose(text).model, model)
+    def test_length_and_keywords_do_not_decide(self):
+        for text in ("hello there", "Should I quit my PhD?", "x" * 800, "compare these two designs"):
+            choice = choose(text)
+            self.assertEqual((choice.model, choice.may_hand_over), ("haiku", True), text[:40])
 
-    def test_a_follow_up_stays_with_the_same_model(self):
-        self.assertEqual(choose("why?", previous="opus").model, "opus")
-        self.assertEqual(choose("why?").model, "haiku")
+    def test_gemini_by_name(self):
+        self.assertEqual((choose("ask Gemini about Mars").model, choose("ask Gemini").may_hand_over), ("helium", False))
 
     def test_the_owner_overrides(self):
         choice = choose("hello", model="opus", effort="max")
-        self.assertEqual((choice.model, choice.effort), ("opus", "max"))
+        self.assertEqual((choice.model, choice.effort, choice.may_hand_over), ("opus", "max", False))
 
     def test_lists_match(self):
         self.assertEqual(set(MODELS) - {"auto"}, set(USUAL_EFFORT))

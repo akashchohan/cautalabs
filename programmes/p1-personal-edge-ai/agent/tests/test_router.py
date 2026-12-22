@@ -12,7 +12,7 @@ class RouterTest(unittest.TestCase):
 
     def test_mac_command_goes_to_the_mac(self):
         answer = route("hello mac")
-        self.assertEqual((answer.node, answer.action), ("mac", "hello"))
+        self.assertEqual((answer.node, answer.action), ("mac", "status"))
 
     def test_capitals_and_spaces_do_not_matter(self):
         self.assertEqual(route("  Uptime ").node, "pi")
@@ -30,3 +30,14 @@ class RouterTest(unittest.TestCase):
         for text in ["uptime", "hello mac", "make me a sandwich"]:
             with self.subTest(text=text):
                 self.assertTrue(route(text).reason)
+
+    def test_quick_mac_commands_need_no_model(self):
+        for said, action in {
+            "Hey Cauta, open Safari": "open safari",
+            "please open the app visual studio code": "open visual studio code",
+            "set the volume to 30%": "volume 30",
+            "pause the music": "media play_pause",
+        }.items():
+            self.assertEqual((route(said).node, route(said).action), ("mac", action), said)
+        self.assertEqual(route("open the letter from my bank and explain it to me in simple words").node, "model")
+

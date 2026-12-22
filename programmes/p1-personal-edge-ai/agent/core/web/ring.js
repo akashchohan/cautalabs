@@ -1,0 +1,58 @@
+// Cauta's living mark: the ring from the icon, drawn on a small canvas. It breathes when idle, opens up
+// to your voice, turns while a model thinks, and ripples while Cauta speaks.
+"use strict";
+
+const ring = { state: "idle", loud: 0 }; // app.js sets these
+{
+  const canvas = document.getElementById("ring"), pen = canvas.getContext("2d");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const WAVES = [
+    { phase: 0, width: .085, colours: ["#8ff7e1", "#46b7ff", "#5a6bff"] },
+    { phase: 1.9, width: .068, colours: ["#ffc09a", "#ff6f91", "#8a6cff"] },
+    { phase: 3.9, width: .036, colours: ["#ffffff", "#dff3ff", "#ffffff"] },
+  ];
+  const MOODS = { // how far it waves, how fast it moves and turns
+    idle: [.09, .5, .05], listening: [.1, .9, .1], home: [.15, 2.2, .5], cloud: [.16, 2.6, .8], speaking: [.1, 1.6, .12],
+  };
+  let [depth, speed, turn] = MOODS.idle, time = 0, angle = 0, loud = 0, before = 0;
+
+  function draw(now) {
+    requestAnimationFrame(draw);
+    if (document.hidden || now - before < 32) return; // 30 pictures a second are enough, also for the Pi
+    const step = Math.min(.1, (now - before) / 1000);
+    before = now;
+    const size = Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio));
+    if (!size) return;
+    if (canvas.width !== size) canvas.width = canvas.height = size;
+    const mood = MOODS[ring.state] ?? MOODS.idle, ease = 1 - Math.exp(-step * 5);
+    depth += (mood[0] - depth) * ease; speed += (mood[1] - speed) * ease; turn += (mood[2] - turn) * ease;
+    loud += (ring.loud - loud) * (1 - Math.exp(-step * 16));
+    if (!still) { time += step * speed; angle += step * turn; }
+
+    const middle = size / 2, radius = size * (.29 + loud * .05);
+    pen.clearRect(0, 0, size, size);
+    const glow = pen.createRadialGradient(middle, middle, radius * .45, middle, middle, size * .5);
+    glow.addColorStop(0, "#46b7ff00"); glow.addColorStop(.42, `rgb(79 192 255 / ${.24 + loud * .4})`); glow.addColorStop(1, "#46b7ff00");
+    pen.fillStyle = glow;
+    pen.fillRect(0, 0, size, size);
+    pen.lineJoin = "round";
+    WAVES.forEach((wave, number) => {
+      const deep = radius * (depth * 1.6 + loud * .5);
+      pen.beginPath();
+      for (let i = 0; i <= 90; i++) {
+        const at = i / 90 * Math.PI * 2;
+        const far = radius + deep * Math.sin(3 * at + wave.phase + time * (number % 2 ? -1 : 1)) * (.6 + .4 * Math.cos(at - wave.phase + time * .6));
+        pen.lineTo(middle + far * Math.cos(at + angle), middle + far * Math.sin(at + angle));
+      }
+      pen.closePath();
+      const colour = pen.createLinearGradient(size * .2, size * .2, size * .8, size * .8);
+      wave.colours.forEach((shade, i) => colour.addColorStop(i / 2, shade));
+      pen.strokeStyle = colour;
+      pen.globalAlpha = number === 2 ? .85 : .95;
+      pen.lineWidth = radius * wave.width * 2.2;
+      pen.stroke();
+    });
+    pen.globalAlpha = 1;
+  }
+  requestAnimationFrame(draw);
+}

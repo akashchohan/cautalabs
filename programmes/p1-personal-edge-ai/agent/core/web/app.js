@@ -17,9 +17,33 @@ async function ask(path, options) {
   return reply;
 }
 
+let playing = 0; // pieces of speech still to be heard
+let listening = null; // { line, audio, stream } while the microphone is on
+
 function setState(state, words) {
   document.body.dataset.state = state;
   byId("state").textContent = words;
+  mood();
+}
+
+// The ring shows what Cauta is doing. It sits in the middle at the start, and beside the text later.
+function mood() {
+  const state = document.body.dataset.state;
+  ring.state = playing ? "speaking" : state === "idle" && listening ? "listening" : state;
+}
+function showWelcome(on) {
+  byId("welcome").hidden = !on;
+  if (on) byId("stage").append(byId("mic")); else document.querySelector(".box").prepend(byId("mic"));
+}
+
+// Live: each thing Cauta does, with the second it happened.
+let began = 0;
+function addStep(words, isFirst = false) {
+  if (isFirst) { began = performance.now(); byId("steps").replaceChildren(); }
+  const step = make("li", "", words);
+  if (!isFirst) step.append(make("time", "", time(performance.now() - began)));
+  byId("steps").append(step);
+  step.scrollIntoView({ block: "nearest" });
 }
 
 /* ---- Showing the conversation ---- */
@@ -57,7 +81,7 @@ function addTurn(asked) {
   const turn = make("div", "turn");
   turn.append(make("div", "asked", asked), make("div", "answer"), make("details", "trip"));
   byId("log").append(turn);
-  byId("welcome").hidden = true;
+  if (!byId("welcome").hidden) showWelcome(false);
   return turn;
 }
 
@@ -108,7 +132,7 @@ const toBottom = () => document.querySelector("main").scrollTo({ top: 1e9, behav
 
 /* ---- Sending ---- */
 
-async function send(text) {
+async function send(text, spoken = false) {
   const start = performance.now();
   const turn = addTurn(text);
   turn.classList.add("fresh");
@@ -120,7 +144,9 @@ async function send(text) {
   busy = true;
   showSend();
   setState("home", "Working");
+  addStep("Heard you", true);
   hush();
+  talking = spoken || isSpeaking();
   let soFar = "", finished = false, picture = null;
   try {
     const reply = await ask("/commands", {
@@ -140,9 +166,20 @@ async function send(text) {
           turn.classList.add("cloud");
           setState("cloud", "Thinking");
         } else if (line.type === "choice") {
-          setState("cloud", `Asking ${title(line.model)}: ${line.reason}`);
+          setState("cloud", `${title(line.model)} is thinking`);
+          addStep(line.model === "haiku" ? "Haiku starts at once" : `${title(line.model)} takes over: ${line.reason}`);
         } else if (line.type === "working") {
           setState("cloud", line.text);
+          addStep(line.text);
+          if (!soFar) sayAtOnce();
+        } else if (line.type === "approve") {
+          askOwner(turn, line);
+        } else if (line.type === "approved") {
+          turn.querySelector(`[data-card="${line.id}"]`)?.remove();
+        } else if (line.type === "file") {
+          const open = make("button", "chip", `Open ${line.name.replace("files/", "")}`);
+          open.addEventListener("click", () => openMemory(line.name));
+          turn.append(open);
         } else if (line.type === "photo") {
           picture = make("img");
           Object.assign(picture, { src: `data:image/jpeg;base64,${line.data}`, alt: "Photo from Cauta's camera" });
@@ -155,10 +192,11 @@ async function send(text) {
         } else if (line.type === "done") {
           showCamera(line.camera);
           finished = true;
+          addStep("Done");
           finishTurn(turn, line.command, performance.now() - start);
-          const { words, sources } = split(line.command.result.text);
+          const { words, sources } = split(soFar || line.command.result.text);
           sayNewSentences(words, true);
-          if (sources.length && isSpeaking()) say("I've put the results on your screen.");
+          if (sources.length && talking) say("I've put the results on your screen.");
         }
       }
       toBottom();
@@ -168,11 +206,28 @@ async function send(text) {
     answer.append(make("p", "", `Something went wrong: ${error.message}`));
   }
   waiting.remove();
-  setState("idle", "Ready");
   busy = false;
+  setState("idle", listening ? "Listening" : "Ready");
   showSend();
   toBottom();
   showStatus();
+}
+
+// A Yes/No card. Nothing happens on the Mac until Yes is pressed.
+function askOwner(turn, { id, text, detail }) {
+  const card = make("div", "approve"), buttons = make("div", "actions");
+  card.dataset.card = id;
+  for (const [words, answer] of [["Yes", "yes"], ["No", "no"]]) {
+    const button = make("button", answer === "yes" ? "main" : "", words);
+    button.addEventListener("click", () => { card.remove(); ask(`/approve/${id}/${answer}`, { method: "POST" }).catch(() => {}); });
+    buttons.append(button);
+  }
+  card.append(make("p", "", text), make("pre", "", detail), buttons);
+  turn.append(card);
+  toBottom();
+  setState("cloud", "Waiting for your Yes or No");
+  addStep("Waiting for your Yes or No");
+  if (talking) say(text);
 }
 
 let busy = false;
@@ -200,9 +255,10 @@ document.querySelectorAll(".ideas button").forEach(idea =>
 /* ---- Reading aloud. The natural voice is made on the Mac; the others are stored on this device. ---- */
 
 const canSpeak = "speechSynthesis" in window;
-const isSpeaking = () => byId("speak").getAttribute("aria-pressed") === "true";
+const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
 const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh)\]/gi;
+let talking = false; // is this answer being read aloud?
 let said = 0, naturalReady = false, stopTalking = new AbortController(), talk = Promise.resolve();
 
 function hush() {
@@ -210,12 +266,14 @@ function hush() {
   stopTalking.abort();
   stopTalking = new AbortController();
   talk = Promise.resolve();
+  playing = 0;
+  mood();
   if (canSpeak) speechSynthesis.cancel();
 }
 
 // Speak the first sentence as soon as it is written, then longer pieces, which sound more natural.
 function sayNewSentences(text, isLast = false) {
-  if (!isSpeaking()) return;
+  if (!talking) return;
   for (;;) {
     const fresh = text.slice(said);
     const ends = [...fresh.matchAll(/[.!?]["')\]]*(?=\s)|\n+/g)].map(m => m.index + m[0].length);
@@ -243,23 +301,82 @@ function say(words) {
 // Ask for every piece at once, but play them in order.
 function sayNaturally(words) {
   const { signal } = stopTalking;
-  const sound = fetch("/voice", { method: "POST", body: words, signal })
-    .then(async reply => reply.ok ? URL.createObjectURL(await reply.blob()) : Promise.reject(await reply.text()));
+  const sound = phrases.get(words) ?? makeSpeech(words, signal);
+  playing += 1;
   sound.catch(() => {}); // it is handled below, when its turn comes
   talk = talk.then(async () => {
     if (signal.aborted) return;
-    const address = await sound;
-    const player = new Audio(address);
-    signal.addEventListener("abort", () => player.pause());
-    await player.play();
-    await new Promise(done => ["ended", "pause", "error"].forEach(name => player.addEventListener(name, done)));
-    URL.revokeObjectURL(address);
+    mood();
+    await playSound(await sound, signal);
   }).catch(error => {
     if (!signal.aborted) byId("voice-note").textContent = `The natural voice stopped: ${error.message ?? error}`;
+  }).finally(() => { if (!signal.aborted) { playing -= 1; mood(); } });
+}
+
+async function makeSpeech(words, signal) {
+  const reply = await fetch("/voice", { method: "POST", body: words, signal });
+  if (!reply.ok) throw new Error(await reply.text());
+  return speakers().audio.decodeAudioData(await reply.arrayBuffer());
+}
+
+// Everything Cauta says goes through here, to the speaker you chose, and moves the ring.
+let output = null;
+function speakers() {
+  if (!output) {
+    const audio = new AudioContext(), meter = audio.createAnalyser();
+    meter.fftSize = 512;
+    meter.connect(audio.destination);
+    output = { audio, meter };
+    useSpeaker();
+  }
+  return output;
+}
+async function useSpeaker() {
+  if (!output?.audio.setSinkId) return;
+  try {
+    await output.audio.setSinkId(localStorage.getItem("speaker") ?? "");
+  } catch {
+    byId("sound-note").textContent = "That speaker isn't connected, so the usual one is used.";
+    await output.audio.setSinkId("");
+  }
+}
+async function playSound(sound, signal) {
+  const { audio, meter } = speakers(), source = audio.createBufferSource(), waves = new Float32Array(meter.fftSize);
+  await audio.resume();
+  if (signal?.aborted) return;
+  source.buffer = sound;
+  source.connect(meter);
+  const beat = setInterval(() => {
+    meter.getFloatTimeDomainData(waves);
+    ring.loud = Math.min(1, Math.sqrt(waves.reduce((sum, wave) => sum + wave * wave, 0) / waves.length) * 5);
+  }, 40);
+  await new Promise(done => {
+    source.addEventListener("ended", done);
+    signal?.addEventListener("abort", () => source.stop());
+    source.start();
   });
+  clearInterval(beat);
+  ring.loud = 0;
+}
+
+// Short phrases made ready beforehand, so there is no silence while Cauta starts on something longer.
+const phrases = new Map();
+function preparePhrases() {
+  if (!naturalReady || phrases.size) return;
+  for (const words of ["Hmm, let me have a look.", "Okay, um, one second.", "Right, let me check that."]) {
+    const sound = makeSpeech(words);
+    phrases.set(words, sound);
+    sound.catch(() => phrases.clear());
+  }
+}
+let saidAtOnce = 0;
+function sayAtOnce() {
+  if (!talking || playing || !phrases.size) return;
+  say([...phrases.keys()][saidAtOnce++ % phrases.size]);
 }
 
 function sayAlso(words) {
+  talking = true;
   said = 0;
   sayNewSentences(words, true);
 }
@@ -275,38 +392,212 @@ function listVoices() {
   byId("speak").disabled = !naturalReady && !voices.length;
   byId("voice-note").textContent = naturalReady
     ? "The natural voice is made on your Mac. Nothing you hear is sent to the cloud."
-    : "To use the natural voice, run mac/voice.sh on your Mac.";
+    : "The natural voice starts by itself when your Mac is on.";
 }
-function setSpeaking(on) {
-  byId("speak").setAttribute("aria-pressed", on);
-  localStorage.setItem("speak", on ? "yes" : "no");
-}
-setSpeaking(localStorage.getItem("speak") === "yes");
-byId("speak").addEventListener("click", () => {
-  setSpeaking(!isSpeaking());
+byId("speak").checked = localStorage.getItem("speak") === "yes";
+byId("speak").addEventListener("change", () => {
+  localStorage.setItem("speak", isSpeaking() ? "yes" : "no");
   hush();
-  byId("state").textContent = isSpeaking() ? "Reading answers aloud" : "Quiet";
-  if (isSpeaking()) sayAlso("I'll read answers aloud.");
+  if (isSpeaking()) sayAlso("Okay, I'll read my answers aloud.");
   said = 0;
 });
 byId("voice").addEventListener("change", event => {
   localStorage.setItem("voice", event.target.value);
   hush();
-  sayNewSentences("This is how I sound.", true);
+  sayAlso("This is how I sound.");
   said = 0;
 });
 if (canSpeak) speechSynthesis.addEventListener("voiceschanged", listVoices);
 listVoices();
 
+/* ---- Talking to Cauta. Sound goes to your own machines, and only while the microphone is on. ---- */
+
+
+async function openMicrophone() {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 };
+  const chosen = localStorage.getItem("microphone");
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: chosen ? { ...audio, deviceId: { exact: chosen } } : audio });
+  } catch (error) {
+    if (!chosen || error.name === "NotAllowedError") throw error;
+    byId("sound-note").textContent = "That microphone isn't connected, so the usual one is used.";
+    return navigator.mediaDevices.getUserMedia({ audio });
+  }
+}
+
+// The lists of microphones and speakers. The browser gives their names only once the microphone is allowed.
+async function listDevices(askFirst = false) {
+  if (!navigator.mediaDevices) {
+    byId("sound-note").textContent = "To choose a microphone here, open Cauta at http://localhost:8420 on your Mac.";
+    return;
+  }
+  let devices = await navigator.mediaDevices.enumerateDevices();
+  if (askFirst && !devices.some(device => device.label)) {
+    try {
+      (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(track => track.stop());
+      devices = await navigator.mediaDevices.enumerateDevices();
+    } catch {
+      byId("sound-note").textContent = "Allow the microphone in your browser to see the names.";
+    }
+  }
+  for (const [id, kind] of [["microphone", "audioinput"], ["speaker", "audiooutput"]]) {
+    const chosen = localStorage.getItem(id) ?? "";
+    const found = devices.filter(device => device.kind === kind && device.label && !["default", "communications"].includes(device.deviceId));
+    byId(id).replaceChildren(new Option("Same as this computer", ""), ...found.map(device => new Option(device.label, device.deviceId, false, device.deviceId === chosen)));
+  }
+  byId("speaker").disabled = !("setSinkId" in AudioContext.prototype);
+}
+navigator.mediaDevices?.addEventListener("devicechange", () => listDevices());
+byId("sound-menu").addEventListener("toggle", event => { if (event.newState === "open") listDevices(true); });
+byId("microphone").addEventListener("change", async event => {
+  localStorage.setItem("microphone", event.target.value);
+  if (listening) { stopListening(); await startListening(); }
+});
+byId("speaker").addEventListener("change", event => {
+  localStorage.setItem("speaker", event.target.value);
+  byId("sound-note").textContent = "";
+  useSpeaker().then(chime);
+});
+byId("try-sound").addEventListener("click", () => chime());
+async function chime() { // two soft notes
+  const { audio } = speakers(), sound = audio.createBuffer(1, audio.sampleRate * 0.9, audio.sampleRate), wave = sound.getChannelData(0);
+  for (let i = 0; i < wave.length; i++) {
+    const at = i / audio.sampleRate;
+    wave[i] = 0.18 * Math.sin(at * 2 * Math.PI * 523) * Math.exp(-at * 6) + (at > 0.18 ? 0.18 * Math.sin(at * 2 * Math.PI * 784) * Math.exp(-(at - 0.18) * 6) : 0);
+  }
+  await playSound(sound);
+}
+
+async function startListening() {
+  if (!navigator.mediaDevices) {
+    return setState("idle", "This browser allows the microphone only at http://localhost:8420 or on the Pi");
+  }
+  let stream;
+  try {
+    stream = await openMicrophone();
+  } catch {
+    return setState("idle", "The microphone is not allowed or not plugged in");
+  }
+  const audio = new AudioContext({ sampleRate: 16000 });
+  await audio.audioWorklet.addModule("/web/mic.js");
+  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen`);
+  const mic = new AudioWorkletNode(audio, "mic");
+  audio.createMediaStreamSource(stream).connect(mic);
+  listening = { line, audio, stream };
+  byId("mic").setAttribute("aria-pressed", true);
+  setState("idle", "Listening");
+  preparePhrases();
+  mic.port.onmessage = ({ data }) => {
+    if (!playing) ring.loud = busy ? 0 : Math.min(1, data.loud * 8);
+    // While Cauta speaks or works it does not listen, or it would hear itself.
+    if (line.readyState === WebSocket.OPEN && !busy && !playing) line.send(data.sound);
+  };
+  line.addEventListener("message", ({ data }) => {
+    const { partial, final, error } = JSON.parse(data);
+    if (error) { stopListening(); return setState("idle", error); }
+    if (busy) return;
+    box.value = final ?? partial ?? "";
+    fit();
+    showSend();
+    if (final) {
+      box.value = "";
+      fit();
+      if (/^(stop|stop listening|goodbye|bye|that's all)[.!]?$/i.test(final)) return stopListening();
+      send(final, true);
+    }
+  });
+  line.addEventListener("close", () => listening?.line === line && stopListening());
+}
+
+function stopListening() {
+  const open = listening;
+  listening = null;
+  byId("mic").setAttribute("aria-pressed", false);
+  ring.loud = 0;
+  open?.stream.getTracks().forEach(track => track.stop());
+  open?.audio.close();
+  open?.line.close();
+  setState("idle", "Ready");
+}
+// While Cauta is speaking, the button interrupts it. Otherwise it turns the microphone on or off.
+byId("mic").addEventListener("click", () => {
+  if (playing) return hush();
+  if (listening) stopListening(); else startListening();
+});
+
+/* ---- Memory and files ---- */
+
+let openFile = "me.md";
+async function openMemory(name = "me.md") {
+  if (!byId("memory").open) byId("memory").showModal();
+  const files = await (await ask("/memory")).json();
+  const groups = [
+    ["You", files.filter(file => !file.name.includes("/"))],
+    ["Files", files.filter(file => file.name.startsWith("files/"))],
+    ["Conversations", files.filter(file => file.name.startsWith("days/")).reverse()],
+  ];
+  byId("files").replaceChildren(...groups.flatMap(([heading, list]) => !list.length ? [] : [make("h3", "", heading), ...list.map(file => {
+    const names = { "me.md": "About me", "now.md": "What we're working on" };
+    const button = make("button", "", names[file.name] ?? file.name.replace(/^\w+\//, "").replace(/\.md$/, ""));
+    button.setAttribute("aria-current", file.name === name);
+    button.addEventListener("click", () => openMemory(file.name));
+    return button;
+  })]));
+  const address = `/memory/file?name=${encodeURIComponent(name)}`;
+  openFile = name;
+  byId("file-text").value = await (await ask(address)).text();
+  byId("file-text").readOnly = name.startsWith("days/");
+  byId("file-save").hidden = name.startsWith("days/");
+  byId("file-remove").hidden = !name.startsWith("files/");
+  byId("file-download").href = address;
+  byId("file-download").download = name.split("/").pop();
+  byId("file-note").textContent = name === "me.md" ? "Every model reads this. Cauta adds to it after conversations, and you can change it at any time."
+    : name.startsWith("days/") ? "Everything you and Cauta said that day." : "You and Cauta can both change this file.";
+}
+byId("open-memory").addEventListener("click", () => openMemory());
+byId("file-save").addEventListener("click", async () => {
+  await ask(`/memory/file?name=${encodeURIComponent(openFile)}`, { method: "PUT", body: byId("file-text").value });
+  byId("file-note").textContent = "Saved.";
+});
+byId("file-remove").addEventListener("click", async () => {
+  await ask(`/memory/file?name=${encodeURIComponent(openFile)}`, { method: "DELETE" });
+  openMemory();
+});
+
 /* ---- Settings panel ---- */
 
-const about = { haiku: "quick", sonnet: "everyday", opus: "hardest questions", helium: "Google", hydrogen: "Google" };
+const about = {
+  auto: "Judges each question by its meaning", haiku: "Quickest", sonnet: "Careful, still quick", opus: "Deepest thinking",
+  helium: "Google, quick", hydrogen: "Google, deeper",
+};
+const CONTROL = {
+  ask: "Cauta asks before it runs any script or command.",
+  full: "Cauta acts by itself. It still asks before it sends, deletes, buys or posts, and before running a script just after reading a website.",
+};
 const title = word => word[0].toUpperCase() + word.slice(1);
 
-function fill(id, values, chosen, words) {
-  if (document.activeElement === byId(id)) return; // do not change it while it is being used
-  byId(id).replaceChildren(...values.map(value => new Option(words(value), value, false, value === chosen)));
+// One row of buttons where one is chosen. Choosing saves it on the Pi at once.
+function fill(id, values, chosen, words, notes = {}) {
+  byId(id).replaceChildren(...values.map(value => {
+    const button = make("button", "", words(value));
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", value === chosen);
+    if (notes[value]) button.append(make("small", "", notes[value]));
+    if (byId(id).matches(".choices")) button.append(CHECK.cloneNode(true));
+    button.addEventListener("click", async () => {
+      try {
+        await ask(`/choice/${id}/${value}`, { method: "PUT" });
+      } catch (error) {
+        byId("state").textContent = error.message;
+      }
+      showStatus();
+    });
+    return button;
+  }));
 }
+const CHECK = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+CHECK.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
+CHECK.firstChild.setAttribute("href", "#i-check");
 
 function tag(id, words, kind = "") {
   byId(id).textContent = words;
@@ -320,9 +611,11 @@ async function showStatus() {
     tag("claude-state", claude.state, claude.state === "ready" ? "" : "off");
     byId("claude-detail").textContent = claude.state !== "ready" ? "Questions can't go to Claude now."
       : `${claude.plan ?? "Unknown"} plan` + (claude.ends ? `, sign in again by ${new Date(claude.ends).toLocaleDateString([], { dateStyle: "medium" })}` : "");
-    fill("model", status.models, status.model, value => value === "auto" ? "Auto" : `${title(value)}, ${about[value] ?? ""}`);
-    byId("model").append(Object.assign(new Option("Fable, needs extra paid credits"), { disabled: true }));
-    fill("effort", status.efforts, status.effort, value => `${title(value)} effort`);
+    fill("model", status.models, status.model, title, about);
+    fill("effort", status.efforts, status.effort, value => ({ medium: "Medium", xhigh: "Higher" })[value] ?? title(value));
+    fill("control", ["ask", "full"], status.control, value => value === "ask" ? "Ask me first" : "Full control");
+    byId("control-note").textContent = CONTROL[status.control];
+    byId("model-name").textContent = title(status.model);
     const gemini = status.gemini.state;
     tag("gemini-state", gemini, gemini === "signed in" ? "" : "off");
     byId("gemini-detail").textContent = gemini === "signed in" ? "Signed in. Choose Helium or Hydrogen, or say \"ask Gemini\"."
@@ -331,6 +624,10 @@ async function showStatus() {
     showCamera(status.camera);
     naturalReady = status.voice;
     listVoices();
+    if (isSpeaking() || listening) preparePhrases();
+    tag("mac-state", status.mac ? status.control === "full" ? "full control" : "asks first" : "not connected", status.mac ? "" : "off");
+    tag("voice-state", status.voice ? "on your Mac" : "not connected", status.voice ? "" : "off");
+    tag("ears-state", status.ears ? "on your Jetson" : "not connected", status.ears ? "" : "off");
     byId("pi-detail").textContent = status.pi_heat ? `Running Cauta at ${status.pi_heat} °C.` : "Running Cauta.";
     byId("usage").replaceChildren(...(status.used_today.length
       ? status.used_today.map(use => make("p", "", `${use.backend[0].toUpperCase() + use.backend.slice(1)}: ${use.questions} ${use.questions === 1 ? "question" : "questions"}, ${use.tokens_in.toLocaleString()} tokens read, ${use.tokens_out.toLocaleString()} written`))
@@ -342,17 +639,24 @@ async function showStatus() {
   }
 }
 
-for (const name of ["model", "effort"]) {
-  byId(name).addEventListener("change", async event => {
-    try {
-      await ask(`/choice/${name}/${event.target.value}`, { method: "PUT" });
-      byId("state").textContent = "Saved. It counts from your next question.";
-    } catch (error) {
-      byId("state").textContent = error.message;
-      showStatus();
-    }
+// Each menu opens under its own button.
+for (const name of ["model", "sound"]) {
+  byId(`${name}-menu`).addEventListener("beforetoggle", event => {
+    const button = byId(`${name}-button`).getBoundingClientRect();
+    event.target.style.right = `${Math.max(16, Math.min(innerWidth - button.right, innerWidth - 352))}px`;
+    event.target.style.top = `${button.bottom + 10}px`;
   });
 }
+
+byId("open-live").addEventListener("click", () => showLive(!document.body.classList.contains("live")));
+function showLive(on) {
+  document.body.classList.toggle("live", on);
+  byId("open-live").setAttribute("aria-pressed", on);
+  localStorage.setItem("live", on ? "yes" : "no");
+}
+// On a small computer such as the Pi the background stands still, so the rest stays smooth.
+if (navigator.hardwareConcurrency <= 4) document.body.classList.add("calm");
+showLive((localStorage.getItem("live") ?? (innerWidth > 1200 ? "yes" : "no")) === "yes" && innerWidth > 992);
 
 /* ---- Camera. It is on only while this window is open. ---- */
 
@@ -406,14 +710,14 @@ byId("ask-view").addEventListener("click", () => {
   if (!busy) send("What do you see?");
 });
 
-const divider = () => make("div", "divider", "New conversation");
 byId("new").addEventListener("click", async () => {
   if (busy) return;
   try {
     await ask("/new-conversation", { method: "POST" });
-    if (byId("log").lastChild && !byId("log").lastChild.matches(".divider")) byId("log").append(divider());
-    byId("state").textContent = "Claude has started fresh";
-    toBottom();
+    hush();
+    byId("log").replaceChildren(); // it stays in Memory, under Conversations
+    showWelcome(true);
+    byId("state").textContent = "New conversation";
     box.focus();
   } catch (error) {
     byId("state").textContent = error.message;
@@ -424,17 +728,6 @@ byId("open-settings").addEventListener("click", () => { byId("settings").showMod
 document.querySelectorAll("dialog").forEach(dialog => {
   dialog.querySelector(".close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", event => event.target === dialog && dialog.close()); // the dark area around it
-});
-
-// A soft circle spreads from where a button is pressed.
-document.addEventListener("pointerdown", event => {
-  const button = event.target.closest("button");
-  if (!button || button.disabled) return;
-  const area = button.getBoundingClientRect(), ripple = make("span", "ripple");
-  ripple.style.left = `${event.clientX - area.left}px`;
-  ripple.style.top = `${event.clientY - area.top}px`;
-  button.append(ripple);
-  setTimeout(() => ripple.remove(), 600);
 });
 
 // Browsers allow navigator.clipboard only on https pages, so this uses the older way.
@@ -451,15 +744,9 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
   if (!reply) return;
   const commands = (await reply.json()).reverse();
   const hour = new Date().getHours();
-  byId("hello").textContent = hour < 5 ? "Hello" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  byId("welcome").hidden = commands.length > 0;
-  let isOld = false;
-  for (const command of commands) {
-    const wasOld = isOld;
-    isOld = command.id <= (status?.conversation_after ?? 0);
-    if (wasOld && !isOld) byId("log").append(divider());
-    finishTurn(addTurn(command.text), command);
-  }
-  if (isOld) byId("log").append(divider());
+  byId("hello").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+  const now = commands.filter(command => command.id > (status?.conversation_after ?? 0));
+  showWelcome(!now.length);
+  for (const command of now) finishTurn(addTurn(command.text), command);
   document.querySelector("main").scrollTop = 1e9;
 })();

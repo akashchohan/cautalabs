@@ -11,7 +11,7 @@ if sys.argv[1] == "mcp":
     sys.exit(0)
 if sys.argv[1:] == ["login", "--status"]:
     sys.exit(0)
-said = sys.argv[-1].removeprefix("--print=")
+said = sys.argv[-1].removeprefix("--print=").rpartition("The user now says:\n")[2]
 model = sys.argv[sys.argv.index("--model") + 1]
 resumed = sys.argv[sys.argv.index("--conversation") + 1] if "--conversation" in sys.argv else ""
 answer = f"{model}, resumed {resumed}, heard: {said}"

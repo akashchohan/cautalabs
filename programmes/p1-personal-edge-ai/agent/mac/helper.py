@@ -1,0 +1,133 @@
+"""Cauta's hands on this Mac. It connects out to the Pi and does what Cauta asks. No libraries needed.
+
+Risky actions (Shortcuts, AppleScript) arrive here only after a Yes on Cauta's page.
+While it runs, Cauta is also at http://localhost:8420 on this Mac, where the browser allows the microphone.
+"""
+
+from __future__ import annotations  # the Python that comes with macOS is an older one
+
+import json
+import logging
+import re
+import socket
+import subprocess
+import threading
+import time
+
+from browser import Browser, NeedsYes
+
+PI, PORT = "cauta@rasp5", 8420
+BRIDGE = "exec cauta/.venv/bin/python cauta/core/bridge.py .local/share/cauta/mac.sock"
+
+
+chrome = Browser()
+
+
+def run(*command: str, text: str | None = None, seconds: int = 50) -> str:
+    done = subprocess.run(command, input=text, capture_output=True, text=True, timeout=seconds)
+    if done.returncode:
+        raise ValueError(done.stderr.strip()[:300] or "It did not work")
+    return done.stdout.strip()
+
+
+def script(words: str) -> str:
+    return run("osascript", "-", text=words)
+
+
+def open_it(target: str) -> str:
+    if re.match(r"https?://", target):
+        run("open", target)
+    elif re.fullmatch(r"[\w .&+'()-]{1,60}", target) and not target.startswith("-"):
+        run("open", "-a", target)
+    else:
+        raise ValueError("That is not an app's name or a web address")
+    return f"Opened {target}."
+
+
+def media(action: str, percent: float | None = None) -> str:
+    if action == "volume":
+        level = max(0, min(100, round(float(percent))))
+        script(f"set volume output volume {level}")
+        return f"Volume is {level}%."
+    if action in ("mute", "unmute"):
+        script(f"set volume output muted {'true' if action == 'mute' else 'false'}")
+        return "Muted." if action == "mute" else "Sound is on."
+    words = {"play_pause": "playpause", "next": "next track", "previous": "previous track"}[action]
+    for app in ("Spotify", "Music"):
+        if subprocess.run(["pgrep", "-x", app], capture_output=True).returncode == 0:
+            script(f'tell application "{app}" to {words}')
+            return f"Done in {app}."
+    if action == "play_pause" and chrome.pause():
+        return "Done in Cauta's browser."
+    return "Neither Spotify nor Music is open."
+
+
+def status() -> str:
+    front = run("sh", "-c", 'lsappinfo info -only name "$(lsappinfo front)"').partition("=")[2].strip('"') or "none, perhaps the Mac is locked"
+    apps = re.findall(r'^\s*\d+\) "([^"]+)"', run("lsappinfo", "list"), re.MULTILINE)
+    battery = re.search(r"\d+%; [\w ]+", run("pmset", "-g", "batt"))
+    level = script("output volume of (get volume settings)")
+    shortcuts = run("shortcuts", "list").splitlines()
+    return (
+        f"Front app: {front}. Battery: {battery[0] if battery else 'none'}. Volume: {level}%.\n"
+        f"Open: {', '.join(sorted(set(apps))[:40])}\nShortcuts: {', '.join(shortcuts[:80]) or 'none'}"
+    )
+
+
+def shortcut(name: str, input: str = "") -> str:
+    if name not in run("shortcuts", "list").splitlines():
+        raise ValueError(f"There is no Shortcut called {name}")
+    return run("shortcuts", "run", name, *(["--input-path", "-"] if input else []), text=input) or "Done."
+
+
+ACTIONS = {
+    "open": lambda job: open_it(job["target"]),
+    "media": lambda job: media(job["action"], job.get("percent")),
+    "status": lambda job: status(),
+    "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
+    "applescript": lambda job: script(job["script"]) or "Done.",
+    "browser": chrome.do,  # gives text, and sometimes a picture
+}
+
+
+def main() -> None:
+    while True:
+        try:
+            address = socket.gethostbyname("rasp5")  # the Pi's Tailscale address
+        except OSError:
+            time.sleep(5)
+            continue
+        tunnel = ["-L", f"127.0.0.1:{PORT}:{address}:{PORT}"]
+        options = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"]
+        line = subprocess.Popen(
+            ["ssh", "-T", *options, *tunnel, PI, BRIDGE], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+        writing = threading.Lock()
+
+        def work(job: dict) -> None:
+            start = time.perf_counter()
+            try:
+                result = ACTIONS[job["do"]](job)
+                answer = result if isinstance(result, dict) else {"text": result}
+            except NeedsYes as question:
+                answer = {"needs_yes": str(question)}
+            except subprocess.TimeoutExpired:
+                answer = {"error": "The Mac took too long"}
+            except (KeyError, TypeError, ValueError, OSError) as error:
+                answer = {"error": str(error) or "It did not work"}
+            logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
+            with writing:
+                line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")
+                line.stdin.flush()
+
+        for words in line.stdout:
+            job = json.loads(words)
+            if "do" in job:
+                threading.Thread(target=work, args=(job,), daemon=True).start()
+        line.wait()
+        time.sleep(3)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    main()

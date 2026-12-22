@@ -3,13 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#05070d">
   <title>Cauta</title>
   <link rel="icon" href="/web/icon.svg">
   <link rel="stylesheet" href="/web/style.css">
+  <script src="/web/ring.js" defer></script>
   <script src="/web/app.js" defer></script>
 </head>
-<body data-state="idle">
+<body data-state="idle" class="fresh">
   <svg hidden>
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/></symbol>
@@ -17,48 +19,92 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h3l5 4V6l-5 4zM16 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6zM9 9h6M9 13h6M9 17h3"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 18V7M7 11.5L12 6.5l5 5"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M5 6.5A2.5 2.5 0 0 1 7.500 4h9A2.500 2.500 0 0 1 19 6.500v7a2.500 2.500 0 0 1-2.500 2.500H11l-4 4v-4a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.500-7 5 14 2.500-7h4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   </svg>
+  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <nav class="rail glass" aria-label="Main menu">
+    <img src="/web/icon.svg" alt="Cauta" width="44" height="44">
+    <button id="new"><svg><use href="#i-new"/></svg><span>New</span></button>
+    <button id="open-memory"><svg><use href="#i-memory"/></svg><span>Memory</span></button>
+    <button id="open-camera"><svg><use href="#i-camera"/></svg><span>Camera</span></button>
+    <button id="open-live" aria-pressed="false"><svg><use href="#i-pulse"/></svg><span>Live</span></button>
+    <button id="open-settings"><svg><use href="#i-tune"/></svg><span>Settings</span></button>
+  </nav>
 
   <header>
-    <div class="orb" aria-hidden="true"></div>
-    <div class="who"><h1>Cauta</h1><p id="state" role="status">Ready</p></div>
-    <button id="following" class="chip" hidden title="Stop following">Camera is following you</button>
-    <button id="new" class="icon" title="New conversation" aria-label="New conversation"><svg><use href="#i-new"/></svg></button>
-    <button id="speak" class="icon" title="Read answers aloud" aria-label="Read answers aloud" aria-pressed="false"><svg><use href="#i-sound"/></svg></button>
-    <button id="open-settings" class="icon" title="Settings" aria-label="Settings"><svg><use href="#i-tune"/></svg></button>
+    <p id="state" class="glass" role="status">Ready</p>
+    <button id="following" class="pill glass" hidden title="Stop following">Camera is following you</button>
+    <button id="model-button" class="pill glass" popovertarget="model-menu"><span id="model-name">Auto</span><svg><use href="#i-down"/></svg></button>
+    <button id="sound-button" class="pill glass" popovertarget="sound-menu" aria-label="Sound"><svg><use href="#i-sound"/></svg><svg><use href="#i-down"/></svg></button>
   </header>
+
+  <div id="model-menu" class="menu glass" popover>
+    <h2>Who answers</h2>
+    <div id="model" class="choices" role="radiogroup" aria-label="Model"></div>
+    <h2>How hard it thinks</h2>
+    <div id="effort" class="segments" role="radiogroup" aria-label="Effort"></div>
+    <h2>Control of your Mac and Pi</h2>
+    <div id="control" class="segments" role="radiogroup" aria-label="Control"></div>
+    <p id="control-note"></p>
+  </div>
+
+  <div id="sound-menu" class="menu glass" popover>
+    <label class="switch"><span>Read answers aloud</span><input type="checkbox" id="speak" role="switch"></label>
+    <label for="voice">Voice</label><select id="voice"></select>
+    <p id="voice-note"></p>
+    <label for="microphone">Microphone</label><select id="microphone"></select>
+    <label for="speaker">Speaker</label><select id="speaker"></select>
+    <p id="sound-note"></p>
+    <button id="try-sound" class="wide">Test the speaker</button>
+  </div>
 
   <main>
     <section id="welcome" hidden>
-      <h2><span id="hello">Hello</span><br>What do you need?</h2>
+      <div id="stage"></div>
+      <h1 id="hello">Hello.</h1>
+      <p>Press the ring and talk, or type below.</p>
       <div class="ideas">
         <button>What do you see?</button>
+        <button>Play some calm piano music</button>
         <button>Search the web for today's top science news</button>
-        <button>Compare two ways to learn electronics</button>
-        <button>uptime</button>
+        <button>What are we working on?</button>
       </div>
     </section>
     <div id="log"></div>
   </main>
 
+  <aside id="live" class="glass" aria-label="Live">
+    <section><h2>Right now</h2><ol id="steps"><li class="quiet">Nothing is running.</li></ol></section>
+    <section><h2>Your machines</h2>
+      <dl id="machines">
+        <div><dt>Raspberry Pi</dt><dd id="pi-state" class="tag">checking</dd><p id="pi-detail"></p></div>
+        <div><dt>Mac control</dt><dd id="mac-state" class="tag">checking</dd></div>
+        <div><dt>Voice</dt><dd id="voice-state" class="tag">checking</dd></div>
+        <div><dt>Hearing</dt><dd id="ears-state" class="tag">checking</dd></div>
+        <div><dt>Claude</dt><dd id="claude-state" class="tag">checking</dd></div>
+        <div><dt>Gemini</dt><dd id="gemini-state" class="tag">checking</dd></div>
+      </dl></section>
+    <section><h2>Used today</h2><div id="usage"></div></section>
+  </aside>
+
   <form id="form">
-    <div class="box">
+    <div class="box glass">
+      <button type="button" id="mic" title="Talk" aria-label="Talk to Cauta" aria-pressed="false"><canvas id="ring" width="10" height="10"></canvas></button>
       <label for="text" class="unseen">Message to Cauta</label>
-      <textarea id="text" rows="1" maxlength="2000" placeholder="Ask Cauta" autofocus></textarea>
-      <div class="tools">
-        <button type="button" id="open-camera" class="icon" title="Camera" aria-label="Open the camera"><svg><use href="#i-camera"/></svg></button>
-        <label class="unseen" for="model">Model</label>
-        <select id="model" class="chip"></select>
-        <label class="unseen" for="effort">Effort</label>
-        <select id="effort" class="chip"></select>
-        <button id="send" class="icon" title="Send" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
-      </div>
+      <textarea id="text" rows="1" maxlength="2000" placeholder="Ask, or give Cauta a job" autofocus></textarea>
+      <button id="send" class="icon" title="Send" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
     </div>
-    <p class="key"><i class="home"></i>Stays on your Pi <i class="cloud"></i>Goes to the cloud</p>
+    <p class="key"><i class="home"></i>Stays on your machines <i class="cloud"></i>Goes to the cloud</p>
   </form>
 
-  <dialog id="camera" aria-label="Camera">
+  <dialog id="camera" class="glass" aria-label="Camera">
     <div class="view">
       <img id="view" alt="Live view from Cauta's camera">
       <p id="view-note" role="status"></p>
@@ -81,10 +127,27 @@
     </div>
   </dialog>
 
-  <dialog id="settings" aria-label="Settings">
+  <dialog id="memory" class="glass" aria-label="Memory and files">
+    <div class="top"><h2>Memory</h2><button class="icon close" aria-label="Close memory"><svg><use href="#i-close"/></svg></button></div>
+    <div class="shelf">
+      <nav id="files" aria-label="Files"></nav>
+      <section>
+        <p id="file-note">Every model reads “About me”. You can change it here at any time.</p>
+        <label for="file-text" class="unseen">File</label>
+        <textarea id="file-text" spellcheck="false"></textarea>
+        <div class="actions">
+          <button id="file-save" class="main">Save</button>
+          <a id="file-download" download>Download</a>
+          <button id="file-remove">Remove</button>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="settings" class="glass" aria-label="Settings">
     <div class="top"><h2>Settings</h2><button class="icon close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
     <article>
-      <h3>Claude <span id="claude-state" class="tag">checking</span></h3>
+      <h3>Claude</h3>
       <p id="claude-detail"></p>
       <details><summary>Sign in or change account</summary>
         <p>Claude signs you in itself, so Cauta never sees that password or code. Run this on your Mac:</p>
@@ -92,20 +155,12 @@
         <p>Then start a new conversation.</p></details>
     </article>
     <article>
-      <h3>Gemini <span id="gemini-state" class="tag">checking</span></h3>
+      <h3>Gemini</h3>
       <p id="gemini-detail"></p>
       <details><summary>Sign in or change account</summary>
         <p>Google shows a link and then a code. Run this on your Mac:</p>
         <div class="copy"><code>ssh -t cauta@rasp5 '~/.local/bin/agy login --no-browser'</code><button>Copy</button></div></details>
     </article>
-    <article>
-      <h3><label for="voice">Voice on this device</label></h3>
-      <select id="voice" class="chip"></select>
-      <p id="voice-note"></p>
-    </article>
-    <article><h3>Raspberry Pi <span id="pi-state" class="tag">checking</span></h3><p id="pi-detail"></p></article>
-    <article><h3>Mac <span class="tag off">not connected</span></h3><p>Will run Shortcuts and open apps.</p></article>
-    <article><h3>Used today</h3><div id="usage"></div></article>
     <article><h3>Password</h3>
       <details><summary>Change it</summary><p>Run this on your Mac and type the new one:</p>
         <div class="copy"><code>ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.password'</code><button>Copy</button></div></details>

@@ -6,8 +6,10 @@ import hmac
 import json
 import logging
 import time
+from datetime import datetime
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import web
 
@@ -16,14 +18,15 @@ from core.backends import BackendError
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
 from core.camera import DIRECTIONS, Camera, CameraError
-from core.chooser import EFFORTS, MODELS, choose
+from core.chooser import EFFORTS, MODELS, Choice, choose, usual
+from core.keeper import Keeper
+from core.link import Link, LinkError
+from core.memory import Memory, MemoryProblem
 from core.password import SHORTEST, Guard, is_right_password, save_password
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
-from core.tools import Tools
-from core.voice import MAX_LENGTH as LONGEST_PIECE
-from core.voice import Voice, VoiceError
+from core.tools import Tools, clock
 
 WEB = Path(__file__).parent / "web"
 COOKIE = "cauta_token"
@@ -35,7 +38,13 @@ CLAUDE = web.AppKey("claude", Claude)
 GEMINI = web.AppKey("gemini", Gemini)
 CAMERA = web.AppKey("camera", Camera)
 TOOLS = web.AppKey("tools", Tools)
-VOICE = web.AppKey("voice", Voice)
+VOICE = web.AppKey("voice", Link)
+EARS = web.AppKey("ears", Link)
+MAC = web.AppKey("mac", Link)
+MEMORY = web.AppKey("memory", Memory)
+KEEPER = web.AppKey("keeper", Keeper)
+LONGEST_PIECE = 600  # characters of speech in one piece; the page sends a long answer in several
+SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at once
 GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
 LIVE_SECONDS = 0.08  # about 12 pictures a second
@@ -180,6 +189,9 @@ async def add_command(request: web.Request) -> web.Response:
     await send({"type": "started", "id": command_id, "node": decision.node})
     who, result = await carry_out(request.app, command_id, text, decision, send)
     store.add_result(command_id, who, decision.reason, result)
+    request.app[MEMORY].write_day(datetime.now().strftime("%Y-%m-%d"))
+    if decision.node == "model":
+        request.app[KEEPER].conversation_moved()
     camera = request.app[CAMERA].state()
     await send({"type": "done", "command": store.get(command_id), "camera": camera})
     return reply
@@ -195,7 +207,15 @@ async def carry_out(
         app[STORE].add_step(command_id, "pi", decision.action, (time.perf_counter() - start) * 1000)
         return "pi", result
     if decision.node == "mac":
-        return "mac", "Your Mac is not connected yet"
+        start = time.perf_counter()
+        try:
+            result = await use_mac(app[MAC], decision.action)
+        except LinkError as error:
+            if decision.action.startswith("open ") and app[MAC].connected:  # not an app: let a model try
+                return await ask_model(app, command_id, text, False, send)
+            return "mac", str(error)
+        app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
+        return "mac", result
     if decision.node == "camera":
         try:
             return "camera", await use_camera(app[CAMERA], decision.action, send)
@@ -204,6 +224,19 @@ async def carry_out(
     if decision.node == "model":
         return await ask_model(app, command_id, text, decision.action == "see", send)
     return "none", decision.reason
+
+
+async def use_mac(mac: Link, action: str) -> str:
+    """The quick commands, such as "open safari" or "volume 30"."""
+    what, _, detail = action.partition(" ")
+    job = {
+        "status": {"do": "status"},
+        "open": {"do": "open", "target": detail},
+        "media": {"do": "media", "action": detail},
+        "volume": {"do": "media", "action": "volume", "percent": detail},
+        "play": {"do": "browser", "action": "play", "words": detail},
+    }[what]
+    return (await mac.ask(job, 45))["text"]
 
 
 async def use_camera(camera: Camera, action: str, send: Send) -> str:
@@ -235,9 +268,20 @@ async def ask_model(
         text,
         store.setting("model", "auto"),
         store.setting("effort", "auto"),
-        store.setting("last_model"),
     )
-    who = choice.backend
+    who, tools = choice.backend, app[TOOLS]
+
+    async def tell(line: dict) -> None:
+        if line.get("web"):
+            tools.saw_web()
+        await send(line)
+
+    async def hand_over(model: str, why: str) -> None:
+        nonlocal choice
+        choice = Choice(model, usual(model, store.setting("effort", "auto")), why)
+        await app[CLAUDE].change(choice.model, choice.effort)
+        await send({"type": "choice", "backend": who, "model": model, "reason": why})
+
     try:
         extra = {}
         if with_photo and who == "claude":  # quicker than letting it use its tool; Gemini uses the tool
@@ -246,20 +290,28 @@ async def ask_model(
             store.add_step(command_id, "pi", "photo", (time.perf_counter() - start) * 1000)
             await send_photo(extra["photo"], send)
         await send({"type": "choice", "backend": who, "model": choice.model, "reason": choice.reason})
-        question = catch_up(store, who) + text
+        memory = app[MEMORY]
+        version, conversation = memory.version(), store.setting("conversation_after", "0")
+        known = store.setting(f"{who}_memory").split()  # which memory and conversation it has seen
+        question = catch_up(store, who) + f"({clock()}) {text}"
+        if known != [version, conversation]:
+            question = memory.briefing(new_conversation=known[1:] != [conversation]) + question
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]
-        app[TOOLS].tell = send  # its tools work only during this question
-        answer = await backend.ask(question, choice.model, choice.effort, send, **extra)
+        tools.tell, tools.question = tell, text  # its tools work only during this question
+        tools.stronger = hand_over if choice.may_hand_over else None
+        tools.full_control = store.setting("control", "ask") == "full"
+        answer = await backend.ask(question, choice.model, choice.effort, tell, **extra)
     except (BackendError, CameraError) as error:
         return who, str(error)
     finally:
-        app[TOOLS].tell = None
+        tools.tell = tools.stronger = None
     if answer.first_words_ms is not None:
         store.add_step(command_id, who, "first words", answer.first_words_ms)
     store.add_step(command_id, who, "whole answer", answer.total_ms)
     model = f"{answer.model}, {choice.effort} effort ({choice.reason})"
     store.add_usage(command_id, who, model, answer.tokens_in, answer.tokens_out)
     store.save_setting("last_model", choice.model)
+    store.save_setting(f"{who}_memory", f"{version} {conversation}")
     store.save_setting(f"{who}_knows_until", str(command_id))
     return who, answer.text
 
@@ -289,12 +341,15 @@ async def show_status(request: web.Request) -> web.Response:
             "model": store.setting("model", "auto"),
             "models": MODELS,
             "effort": store.setting("effort", "auto"),
+            "control": store.setting("control", "ask"),
             "efforts": EFFORTS,
             "conversation_after": int(store.setting("conversation_after", "0")),
             "used_today": store.used_today(),
             "pi_heat": pi_heat(),
             "camera": request.app[CAMERA].state(),
-            "voice": request.app[VOICE].mac is not None,
+            "voice": request.app[VOICE].connected,
+            "ears": request.app[EARS].connected,
+            "mac": request.app[MAC].connected,
         }
     )
 
@@ -302,7 +357,7 @@ async def show_status(request: web.Request) -> web.Response:
 async def save_choice(request: web.Request) -> web.Response:
     """Save the owner's model or effort. "auto" lets Cauta decide for each question."""
     name, value = request.match_info["name"], request.match_info["value"]
-    if value not in {"model": MODELS, "effort": EFFORTS}.get(name, ()):
+    if value not in {"model": MODELS, "effort": EFFORTS, "control": ("ask", "full")}.get(name, ()):
         raise web.HTTPBadRequest(text="Unknown choice")
     request.app[STORE].save_setting(name, value)
     return web.json_response({name: value})
@@ -361,10 +416,74 @@ async def speak(request: web.Request) -> web.Response:
     if not 1 <= len(text) <= LONGEST_PIECE:
         raise web.HTTPBadRequest(text=f"Send 1 to {LONGEST_PIECE} characters")
     try:
-        sound = await request.app[VOICE].say(text)
-    except VoiceError as error:
+        sound = base64.b64decode((await request.app[VOICE].ask({"text": text}, 60))["audio"])
+    except LinkError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
     return web.Response(body=sound, content_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+async def listen(request: web.Request) -> web.WebSocketResponse:
+    """The microphone line. Sound comes in from the page; words go back while the owner is speaking."""
+    # Another website could open this line with the owner's cookie, so the page's address must match.
+    if urlsplit(request.headers.get("Origin", "")).netloc != request.host:
+        raise web.HTTPForbidden(text="Wrong origin")
+    line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20)
+    await line.prepare(request)
+    ears = request.app[EARS]
+    try:
+        number, words = ears.open()
+    except LinkError as error:
+        await line.send_json({"error": str(error)})
+        await line.close()
+        return line
+
+    async def pass_on() -> None:
+        while True:
+            message = await words.get()
+            await line.send_json({name: value for name, value in message.items() if name != "id"})
+            if "error" in message:
+                await line.close()
+                return
+
+    passing = asyncio.create_task(pass_on())
+    try:
+        async for message in line:
+            if message.type == web.WSMsgType.BINARY:
+                ears.send(number, {"audio": base64.b64encode(message.data).decode()})
+    except LinkError:
+        pass
+    finally:
+        passing.cancel()
+        if ears.connected:
+            ears.send(number, {"end": True})
+        ears.close(number)
+    return line
+
+
+async def approve(request: web.Request) -> web.Response:
+    number, answer = int(request.match_info["number"]), request.match_info["answer"]
+    if not request.app[TOOLS].answer(number, answer == "yes"):
+        raise web.HTTPGone(text="That question is no longer open")
+    return web.json_response({"answer": answer})
+
+
+async def memory_files(request: web.Request) -> web.Response:
+    return web.json_response(request.app[MEMORY].list())
+
+
+async def memory_file(request: web.Request) -> web.Response:
+    """Read, save or remove one memory file."""
+    memory, name = request.app[MEMORY], request.query.get("name", "")
+    try:
+        if request.method == "PUT":
+            memory.write(name, await request.text())
+        elif request.method == "DELETE":
+            memory.remove(name)
+        else:
+            return web.Response(text=memory.read(name), headers={"Cache-Control": "no-store"})
+    except MemoryProblem as error:
+        raise web.HTTPBadRequest(text=str(error))
+    return web.json_response({"name": name})
 
 
 async def new_conversation(request: web.Request) -> web.Response:
@@ -382,42 +501,57 @@ async def new_conversation(request: web.Request) -> web.Response:
 async def warm_up(app: web.Application) -> None:
     """Open Claude Code now, so the first question does not wait for it to start."""
     await app[TOOLS].start()
-    await app[VOICE].start()
+    for link in (VOICE, EARS, MAC):
+        await app[link].start()
     await app[GEMINI].connect_tools(app[TOOLS].command)
     try:
         await app[CLAUDE].start()
     except BackendError as error:
         logging.warning("%s. Fixed commands still work.", error)
+    app[KEEPER].conversation_moved()  # note anything that was missed before a restart
 
 
 async def close_all(app: web.Application) -> None:
     await app[CLAUDE].stop()
     await app[TOOLS].stop()
-    await app[VOICE].stop()
+    app[KEEPER].stop()
+    for link in (VOICE, EARS, MAC):
+        await app[link].stop()
     await app[CAMERA].close()
     app[STORE].close()
 
 
+def keep_session(store: Store, who: str, name: str, session: str) -> None:
+    store.save_setting(name, session)
+    if not session:
+        store.save_setting(f"{who}_memory", "")  # a fresh session knows nothing yet
+
+
 def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Application:
-    app = web.Application(middlewares=[require_token])
+    app = web.Application(middlewares=[require_token], client_max_size=1024 * 1024)
     app[TOKEN] = token
     app[STORE] = Store(database)
     app[CAMERA] = Camera()
-    app[TOOLS] = Tools(app[CAMERA], database.parent / "tools.sock")
-    app[VOICE] = Voice(database.parent / "voice.sock")
+    home = database.parent
+    app[VOICE] = Link(home / "voice.sock", "The natural voice")
+    app[EARS] = Link(home / "ears.sock", "Speech recognition")
+    app[MAC] = Link(home / "mac.sock", "Your Mac")
+    app[MEMORY] = Memory(home / "memory", app[STORE])
+    app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper")
+    app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock")
     app[GUARD] = Guard()
     app[PASSWORD] = database.parent / "password"
     app[GEMINI] = Gemini(
         gemini,
         folder=database.parent / "gemini",
         session=app[STORE].setting("gemini_session"),
-        save_session=lambda session: app[STORE].save_setting("gemini_session", session),
+        save_session=lambda session: keep_session(app[STORE], "gemini", "gemini_session", session),
     )
     app[CLAUDE] = Claude(
         claude,
         folder=database.parent / "claude",
         session=app[STORE].setting("session"),
-        save_session=lambda session: app[STORE].save_setting("session", session),
+        save_session=lambda session: keep_session(app[STORE], "claude", "session", session),
         tools=app[TOOLS].command,
     )
     app.on_startup.append(warm_up)
@@ -435,6 +569,12 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", live_view)
     app.router.add_post("/voice", speak)
+    app.router.add_get("/listen", listen)
+    app.router.add_post(r"/approve/{number:\d+}/{answer:yes|no}", approve)
+    app.router.add_get("/memory", memory_files)
+    app.router.add_route("GET", "/memory/file", memory_file)
+    app.router.add_route("PUT", "/memory/file", memory_file)
+    app.router.add_route("DELETE", "/memory/file", memory_file)
     app.router.add_post("/new-conversation", new_conversation)
     app.router.add_static("/web", WEB)
     return app

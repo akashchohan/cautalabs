@@ -1,0 +1,310 @@
+"""Cauta's own Chrome window on this Mac: open pages, search, read, scroll, click and type.
+
+It uses a separate Chrome profile, so your normal Chrome, its logins and its history are not touched.
+Sign in once inside this window to any site Cauta should use. Chrome is steered through a private pipe
+(its own DevTools protocol), with no open port. Anything that sends, buys, posts or deletes needs a yes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote_plus, urlsplit
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+PROFILE = Path.home() / "Library/Application Support/Cauta/Chrome"
+RISKY = re.compile(
+    r"\b(send|post|publish|share|reply|comment|tweet|delete|remove|erase|discard|buy|pay|order|purchase|checkout|"
+    r"check out|subscribe|unsubscribe|donate|transfer|confirm|submit|book|reserve|accept|agree|allow|authori[sz]e|"
+    r"sign up|create account|register|log ?out|sign out|deactivate|cancel|apply|save changes|follow|invite)\b",
+    re.IGNORECASE,
+)
+FORBIDDEN = ("claude.ai", "antigravity.google")  # models may not steer other assistants by clicking
+
+# Runs in a world of its own inside the page, so the page cannot change what Cauta sees or counts.
+LOOK = r"""(() => {
+  const wanted = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[role=textbox],[role=searchbox],[role=combobox],[contenteditable=""],[contenteditable=true]';
+  const short = text => (text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const found = [], shown = [];
+  for (const e of document.querySelectorAll(wanted)) {
+    const r = e.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || e.disabled || e.type === 'hidden') continue;
+    const label = short(e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.innerText || e.placeholder || e.title || (e.type === 'submit' && e.value) || (e.querySelector('img') || {}).alt || e.name);
+    const kind = e.matches('input,textarea,[contenteditable],[role=textbox],[role=searchbox],[role=combobox]') && !['submit', 'button', 'checkbox', 'radio', 'image'].includes(e.type) ? 'box' : e.matches('a[href]') ? 'link' : e.tagName === 'SELECT' ? 'list' : 'button';
+    if (kind === 'link' && !label) continue;
+    found.push(e); shown.push({ kind, label });
+    if (found.length === 70) break;
+  }
+  window.cautaFound = found;
+  const main = document.querySelector('main, article, [role=main]');
+  const whole = document.body ? document.body.innerText : '';
+  const text = main && main.innerText.length > 400 ? main.innerText : whole;
+  const tall = document.documentElement.scrollHeight;
+  return { title: document.title, address: location.href, text: text.replace(/\n{3,}/g, '\n\n'), shown,
+           at: Math.round(100 * Math.min(1, (scrollY + innerHeight) / Math.max(1, tall))) };
+})()"""
+# What element number N is, just before touching it.
+CHECK = r"""(n => {
+  const e = (window.cautaFound || [])[n];
+  if (!e || !e.isConnected) return null;
+  e.scrollIntoView({ block: 'center', behavior: 'instant' });
+  const r = e.getBoundingClientRect(), form = e.closest('form');
+  const words = [e.getAttribute('aria-label'), e.innerText, e.title, e.value && e.type === 'submit' ? e.value : '', e.placeholder].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 200);
+  const hints = [e.type, e.name, e.id, e.autocomplete, e.placeholder, e.getAttribute('aria-label')].join(' ').toLowerCase();
+  const search = e.type === 'search' || /searchbox/.test(e.getAttribute('role') || '') || /\bsearch\b/.test(hints) || ['q', 'query', 'search_query'].includes(e.name) || !!(form && form.getAttribute('role') === 'search');
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, words, search, link: e.matches('a[href]') ? e.href : '',
+           sends: (e.type === 'submit' || (e.tagName === 'BUTTON' && !!form && e.type !== 'button')) && !(form && (form.getAttribute('role') === 'search' || form.querySelector('[type=search],[name=q],[name=search_query]'))),
+           secret: e.type === 'password' || /passw|one-time|otp|cc-|card ?num|cvc|cvv|iban|sort.?code|account.?num|passport|ssn/.test(hints) };
+})"""
+
+# Press "Reject all" if YouTube asks about cookies. True when a video is playing.
+START = r"""(() => {
+  const no = [...document.querySelectorAll('button')].find(b => /^reject( all|\b.*cookies)/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()) && b.checkVisibility());
+  if (no) { no.click(); return false; }
+  const video = document.querySelector('video');
+  if (!video) return false;
+  if (video.paused) { video.play().catch(() => {}); return false; }
+  return video.currentTime > 0;
+})()"""
+
+
+class NeedsYes(Exception):
+    """The owner must agree first. The message says what would happen."""
+
+
+class Browser:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.process = None
+        self.session = self.tab = ""
+        self.world = None
+
+    # ---- What Cauta can do ----
+
+    def do(self, job: dict) -> dict:
+        with self.lock:
+            action = job.get("action")
+            if action not in ("open", "search", "read", "scroll", "click", "type", "back", "play", "picture"):
+                raise ValueError("Unknown browser action")
+            self._start()
+            return getattr(self, f"_{action}")(job)
+
+    def _open(self, job: dict) -> dict:
+        address = job["address"]
+        if "://" not in address:
+            address = "https://" + address
+        page = urlsplit(address)
+        if page.scheme not in ("http", "https") or not page.hostname:
+            raise ValueError("That is not a web address")
+        self._go(address)
+        return self._read(job)
+
+    def _search(self, job: dict) -> dict:
+        self._go("https://www.google.com/search?q=" + quote_plus(job["words"]))
+        return self._read(job)
+
+    def _back(self, job: dict) -> dict:
+        self._run("history.back()")
+        self._settle()
+        return self._read(job)
+
+    def _scroll(self, job: dict) -> dict:
+        way = {"down": 0.85, "up": -0.85, "top": -1e6, "bottom": 1e6}[job.get("way") or "down"]
+        self._run(f"scrollBy({{top: innerHeight * {way}, behavior: 'smooth'}})")
+        time.sleep(0.6)
+        return self._read(job)
+
+    def _read(self, job: dict) -> dict:
+        page = self._run(LOOK)
+        start = 9000 * max(0, int(job.get("part") or 1) - 1)
+        items = "\n".join(f"[{i}] {item['kind']}: {item['label']}" for i, item in enumerate(page["shown"]))
+        more = " There is more text: read the next part." if len(page["text"]) > start + 9000 else ""
+        return {"text": f"PAGE {page['title']} | {page['address']} | seen to {page['at']}%.{more}\n"
+                        f"TEXT:\n{page['text'][start:start + 9000]}\n\nON SCREEN NOW:\n{items}"}  # fmt: skip
+
+    def _click(self, job: dict) -> dict:
+        thing = self._find(job)
+        self._allowed(thing["link"] or "https://ok")
+        label = thing["words"]
+        if thing["secret"]:
+            raise ValueError("Passwords, codes and card numbers are typed by the owner, never by Cauta")
+        # A plain link only moves to another page. A button may act, so its words decide.
+        acts = not thing["link"] or thing["link"].startswith("javascript:")
+        if not job.get("yes") and (RISKY.search(label) or (acts and (thing["sends"] or not label))):
+            raise NeedsYes(f"Press “{label or 'a button without a name'}” on {self._where()}")
+        before = self._pages()
+        self._press(thing)
+        self._settle()
+        if new := [tab for tab in self._pages() if tab not in before]:
+            self._attach(new[0])
+            self._settle()
+        return self._read(job)
+
+    def _type(self, job: dict) -> dict:
+        thing, words = self._find(job), str(job["words"])
+        if thing["secret"]:
+            raise ValueError("Passwords, codes and card numbers are typed by the owner, never by Cauta")
+        enter = bool(job.get("enter"))
+        if enter and not thing["search"] and not job.get("yes"):
+            raise NeedsYes(f"Type “{words[:300]}” and press Enter on {self._where()}")
+        self._press(thing)
+        self._run("document.execCommand('selectAll')")
+        self._call("Input.insertText", text=words)
+        if enter:
+            for kind in ("keyDown", "keyUp"):
+                self._call("Input.dispatchKeyEvent", type=kind, key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r" if kind == "keyDown" else "")
+            self._settle()
+        else:
+            time.sleep(0.3)
+        return self._read(job)
+
+    def _play(self, job: dict) -> dict:
+        """The first YouTube result for these words."""
+        self._go("https://www.youtube.com/results?search_query=" + quote_plus(job["words"]))
+        first = "(document.querySelector('ytd-video-renderer a#video-title') || {}).href || ''"
+        for _ in range(40):
+            if address := self._run(first):
+                break
+            self._run(START)
+            time.sleep(0.25)
+        else:
+            raise ValueError("YouTube showed no result for that")
+        self._go(address)
+        playing = 0
+        for _ in range(30):  # answer the cookie question, start it if needed, and wait until it really plays
+            playing = playing + 1 if self._run(START) else 0
+            if playing == 4:
+                break
+            time.sleep(0.3)
+        return {"text": f"Playing {self._run('document.title').removesuffix(' - YouTube')} on YouTube."}
+
+    def _picture(self, job: dict) -> dict:
+        shot = self._call("Page.captureScreenshot", format="jpeg", quality=60)
+        return {"text": f"This is {self._where()}.", "picture": shot["data"]}
+
+    def pause(self) -> bool:
+        """Pause or go on with a video in this window. False if there is none."""
+        with self.lock:
+            if not self.process or self.process.poll() is not None:
+                return False
+            return self._run("(v => v ? (v.paused ? v.play() : v.pause(), true) : false)(document.querySelector('video'))")
+
+    # ---- Inside ----
+
+    def _find(self, job: dict) -> dict:
+        thing = self._run(f"{CHECK}({int(job['number'])})")
+        if not thing:
+            raise ValueError("The page has changed. Read it again and use the new numbers")
+        return thing
+
+    def _where(self) -> str:
+        return self._run("location.hostname") or "this page"
+
+    def _allowed(self, address: str) -> None:
+        host = urlsplit(address).hostname or ""
+        if any(host == name or host.endswith("." + name) for name in FORBIDDEN):
+            raise ValueError("Cauta does not steer that site")
+
+    def _go(self, address: str) -> None:
+        self._allowed(address)
+        self._call("Page.navigate", url=address)
+        self._settle()
+
+    def _press(self, thing: dict) -> None:
+        for kind in ("mousePressed", "mouseReleased"):
+            self._call("Input.dispatchMouseEvent", type=kind, x=thing["x"], y=thing["y"], button="left", clickCount=1)
+
+    def _settle(self) -> None:
+        """Wait until the page can be read, at most 8 seconds."""
+        time.sleep(0.25)
+        self.world, end = None, time.monotonic() + 8
+        while time.monotonic() < end:
+            try:
+                if self._run("document.readyState !== 'loading' && !!document.body && document.body.innerText.length > 40"):
+                    return time.sleep(0.25)
+            except ValueError:
+                self.world = None
+            time.sleep(0.1)
+
+    def _run(self, words: str):
+        for last_try in (False, True):
+            if self.world is None:
+                frame = self._call("Page.getFrameTree")["frameTree"]["frame"]["id"]
+                self.world = self._call("Page.createIsolatedWorld", frameId=frame, worldName="cauta")["executionContextId"]
+            try:
+                answer = self._call("Runtime.evaluate", expression=words, contextId=self.world, returnByValue=True)
+                return answer["result"].get("value")
+            except ValueError:
+                self.world = None  # the page moved on by itself, so look at the new one
+                if last_try:
+                    raise
+
+    def _pages(self) -> list[str]:
+        tabs = self._call("Target.getTargets", session="")["targetInfos"]
+        return [tab["targetId"] for tab in tabs if tab["type"] == "page"]
+
+    def _attach(self, tab: str) -> None:
+        self.tab, self.world = tab, None
+        self.session = self._call("Target.attachToTarget", session="", targetId=tab, flatten=True)["sessionId"]
+        self._call("Page.enable")
+        self._call("Target.activateTarget", session="", targetId=tab)
+
+    def _start(self) -> None:
+        if self.process and self.process.poll() is None:
+            pages = self._pages()
+            if self.tab not in pages:  # the owner closed it
+                self._attach(pages[0] if pages else self._call("Target.createTarget", session="", url="about:blank")["targetId"])
+            return
+        if not Path(CHROME).exists():
+            raise ValueError("Google Chrome is not installed on the Mac")
+        PROFILE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        to_chrome, self.writing = os.pipe()
+        self.reading, from_chrome = os.pipe()
+        for end in (to_chrome, from_chrome):
+            os.set_inheritable(end, True)
+        # Chrome listens on 3 and answers on 4.
+        self.process = subprocess.Popen(
+            ["/bin/bash", "-c", f'exec "$0" "$@" 3<&{to_chrome} 4>&{from_chrome}', CHROME,
+             "--remote-debugging-pipe", f"--user-data-dir={PROFILE}", "--no-first-run", "--no-default-browser-check",
+             "--autoplay-policy=no-user-gesture-required", "--window-size=1280,900", "about:blank"],
+            pass_fds=(to_chrome, from_chrome), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+        os.close(to_chrome)
+        os.close(from_chrome)
+        self.count, self.answers, self.arrived = 0, {}, threading.Condition()
+        threading.Thread(target=self._listen, args=(self.reading,), daemon=True).start()
+        for _ in range(50):
+            if pages := self._pages():
+                break
+            time.sleep(0.1)
+        self._attach(pages[0] if pages else self._call("Target.createTarget", session="", url="about:blank")["targetId"])
+
+    def _listen(self, reading: int) -> None:
+        half = b""
+        while data := os.read(reading, 1 << 16):
+            *whole, half = (half + data).split(b"\0")
+            for message in map(json.loads, whole):
+                if "id" in message:
+                    with self.arrived:
+                        self.answers[message["id"]] = message
+                        self.arrived.notify_all()
+        os.close(reading)
+
+    def _call(self, method: str, session: str | None = None, **details):
+        self.count += 1
+        number, session = self.count, self.session if session is None else session
+        message = {"id": number, "method": method, "params": details, **({"sessionId": session} if session else {})}
+        os.write(self.writing, json.dumps(message).encode() + b"\0")
+        with self.arrived:
+            if not self.arrived.wait_for(lambda: number in self.answers, 20):
+                raise ValueError("The browser did not answer")
+            answer = self.answers.pop(number)
+        if "error" in answer:
+            raise ValueError(f"Browser: {answer['error'].get('message', '')[:150]}")
+        return answer["result"]

@@ -1,5 +1,6 @@
 """The store: every command is written down before anything acts on it."""
 
+import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,7 +36,17 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS steps_by_command ON steps(command_id);
+-- A word index over everything said, so old conversations can be found again.
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(question, answer, tokenize = 'porter unicode61');
 """
+
+
+TURN = (
+    "SELECT commands.text, received_at, results.text AS answer,"
+    " COALESCE(usage.model, results.node) AS who FROM commands"
+    " JOIN results ON results.command_id = commands.id"
+    " LEFT JOIN usage ON usage.command_id = commands.id"
+)
 
 
 class Store:
@@ -48,6 +59,12 @@ class Store:
         self.db.execute("PRAGMA synchronous = FULL")
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
+        with self.db:  # add anything that is not in the word index yet
+            self.db.execute(
+                "INSERT INTO words (rowid, question, answer) SELECT commands.id, commands.text, results.text"
+                " FROM results JOIN commands ON commands.id = results.command_id"
+                " WHERE commands.id NOT IN (SELECT rowid FROM words)"
+            )
 
     def add_command(self, text: str) -> int:
         received_at = datetime.now(UTC).isoformat(timespec="milliseconds")
@@ -70,6 +87,10 @@ class Store:
             self.db.execute(
                 "INSERT INTO results (command_id, node, reason, text) VALUES (?, ?, ?, ?)",
                 (command_id, node, reason, text),
+            )
+            self.db.execute(
+                "INSERT INTO words (rowid, question, answer) SELECT id, text, ? FROM commands WHERE id = ?",
+                (text, command_id),
             )
 
     def add_usage(
@@ -114,6 +135,37 @@ class Store:
             (command_id, limit),
         )
         return [tuple(row) for row in rows][::-1]
+
+    def next_turns(self, command_id: int, limit: int) -> list[tuple[int, str, str]]:
+        """The first questions a model answered after this one, with their numbers."""
+        return self.db.execute(
+            "SELECT commands.id, commands.text, results.text FROM usage"
+            " JOIN commands ON commands.id = usage.command_id"
+            " JOIN results ON results.command_id = usage.command_id"
+            " WHERE commands.id > ? ORDER BY commands.id LIMIT ?",
+            (command_id, limit),
+        ).fetchall()
+
+    def search(self, words: str, limit: int = 8) -> list[dict]:
+        """The past turns that fit these words best."""
+        wanted = " OR ".join(f'"{word}"' for word in re.findall(r"\w+", words)[:12])
+        if not wanted:
+            return []
+        rows = self.db.execute(
+            f"{TURN} JOIN words ON words.rowid = commands.id WHERE words MATCH ? ORDER BY bm25(words) LIMIT ?",
+            (wanted, limit),
+        )
+        return [dict(row) for row in rows]
+
+    def days(self) -> list[str]:
+        rows = self.db.execute("SELECT DISTINCT date(received_at, 'localtime') FROM commands")
+        return [row[0] for row in rows]
+
+    def turns_on(self, day: str) -> list[dict]:
+        rows = self.db.execute(
+            f"{TURN} WHERE date(received_at, 'localtime') = ? ORDER BY commands.id", (day,)
+        )
+        return [dict(row) for row in rows]
 
     def recent(self, limit: int = 50) -> list[dict]:
         """The newest commands first, each with its steps in the order they happened."""

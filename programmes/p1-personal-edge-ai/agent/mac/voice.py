@@ -59,7 +59,7 @@ def serve(model) -> None:
         def listen() -> None:
             for words in line.stdout:
                 job = json.loads(words)
-                skipped.add(job["skip"]) if "skip" in job else jobs.put(job)
+                skipped.add(job["id"]) if "skip" in job else jobs.put(job)
             jobs.put(None)
 
         threading.Thread(target=listen, daemon=True).start()
@@ -71,7 +71,7 @@ def serve(model) -> None:
                 answer = {"audio": base64.b64encode(speak(model, job["text"])).decode()}
             except Exception:
                 logging.exception("Could not say a sentence")
-                answer = {"error": True}
+                answer = {"error": "The voice could not say that"}
             logging.info("%d characters in %.1f s", len(job["text"]), time.perf_counter() - start)
             try:
                 line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")

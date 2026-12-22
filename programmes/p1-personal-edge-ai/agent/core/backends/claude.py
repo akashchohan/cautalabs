@@ -10,16 +10,14 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from core.backends import LONGEST_SECONDS, SPEAKING, Answer, BackendError, Tell, clean_environment
+from core.backends import LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
 
 INSTRUCTIONS = (
     "You are answering through Cauta, a personal assistant. "
     "Use plain words, with the answer first. " + SPEAKING +
     "You can search the web, and do so for anything recent. After a search, end with a line "
     "'Sources:' and a list of markdown links to the pages you used. "
-    "You can see through the user's camera and turn it with your camera tools, and make it follow "
-    "them. Use them only when the user's request needs it. "
-    "You cannot run commands or open files yet; if asked to, say so."
+    + TOOLS_HELP
 )
 OPTIONS = [
     "-p",
@@ -98,11 +96,9 @@ class Claude:
         self, text: str, model: str, effort: str, tell: Tell, photo: bytes | None = None
     ) -> Answer:
         async with self.one_at_a_time:
-            if (model, effort) != (self.model, self.effort):
-                await self.stop()  # it opens again below, in the same conversation
-                self.model, self.effort = model, effort
             try:
                 async with asyncio.timeout(LONGEST_SECONDS):
+                    await self.change(model, effort)
                     await self.start()
                     try:
                         return await self._ask(text, tell, photo)
@@ -121,18 +117,32 @@ class Claude:
                 await self.stop()  # or the next question would get this one's answer
                 raise
 
+    async def change(self, model: str, effort: str) -> None:
+        """Change model or effort in a few milliseconds, even in the middle of an answer."""
+        if self.process and self.process.returncode is None:
+            if effort != self.effort and "max" in (effort, self.effort):
+                await self.stop()  # this level can only be chosen at the start; it opens again by itself
+            else:
+                if effort != self.effort:
+                    await self._control(subtype="apply_flag_settings", settings={"effortLevel": effort})
+                if model != self.model:
+                    await self._control(subtype="set_model", model=model)
+        self.model, self.effort = model, effort
+
+    async def _control(self, **request) -> None:
+        await self._say({"type": "control_request", "request_id": "change", "request": request})
+
     async def _ask(self, text: str, tell: Tell, photo: bytes | None) -> Answer:
         start = time.perf_counter()
         first_words = None
+        said = ""  # everything it wrote, also what it said before using a tool
         model = "unknown"
         content = [{"type": "text", "text": text}]
         if photo:
             data = base64.b64encode(photo).decode()
             source = {"type": "base64", "media_type": "image/jpeg", "data": data}
             content.insert(0, {"type": "image", "source": source})
-        message = {"type": "user", "message": {"role": "user", "content": content}}
-        self.process.stdin.write(json.dumps(message).encode() + b"\n")
-        await self.process.stdin.drain()
+        await self._say({"type": "user", "message": {"role": "user", "content": content}})
 
         async for line in self.process.stdout:
             event = json.loads(line)
@@ -141,16 +151,23 @@ class Claude:
                 model = event.get("model", model)
                 self._use_session(event.get("session_id", self.session))
             elif kind == "stream_event":
+                if event["event"].get("type") == "message_start":
+                    model = event["event"]["message"].get("model", model)
+                block = event["event"].get("content_block", {})
+                if block.get("type") == "text" and said:
+                    said += "\n\n"
+                    await tell({"type": "words", "text": "\n\n"})
                 delta = event["event"].get("delta", {})
                 if delta.get("type") == "text_delta":
                     if first_words is None:
                         first_words = (time.perf_counter() - start) * 1000
+                    said += delta["text"]
                     await tell({"type": "words", "text": delta["text"]})
             elif kind == "assistant":
                 for part in event["message"]["content"]:
                     if part["type"] == "tool_use" and part["name"] == "WebSearch":
                         query = part["input"].get("query", "")
-                        await tell({"type": "working", "text": f"Searching the web for: {query}"})
+                        await tell({"type": "working", "text": f"Searching the web for: {query}", "web": True})
             elif kind == "result":
                 if "No conversation found" in " ".join(event.get("errors", [])):
                     raise CannotResume
@@ -158,7 +175,7 @@ class Claude:
                     raise BackendError(f"Claude: {event.get('result') or event.get('subtype')}")
                 usage = event.get("usage", {})
                 return Answer(
-                    text=event.get("result", ""),
+                    text=said.strip() or event.get("result", ""),
                     model=model,
                     first_words_ms=first_words,
                     total_ms=(time.perf_counter() - start) * 1000,
@@ -173,8 +190,42 @@ class Claude:
             raise CannotResume
         raise BackendError("Claude Code stopped before answering. Is it still signed in?")
 
+    async def _say(self, message: dict) -> None:
+        self.process.stdin.write(json.dumps(message).encode() + b"\n")
+        await self.process.stdin.drain()
+
     async def stop(self) -> None:
         process, self.process = self.process, None
         if process and process.returncode is None:
             process.kill()
             await process.wait()
+
+
+async def one_shot(program: Path, folder: Path, job: str, model: str = "haiku") -> str:
+    """One job in a session of its own, without tools and without being remembered."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        process = await asyncio.create_subprocess_exec(
+            program, "-p", "--output-format", "json", "--model", model, "--effort", "low", "--tools", "",
+            "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
+            "--no-session-persistence",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            cwd=folder,
+            env=clean_environment(),
+        )  # fmt: skip
+    except OSError as error:
+        raise BackendError("Claude Code did not start") from error
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(job.encode()), LONGEST_SECONDS)
+        report = json.loads(output)
+    except (TimeoutError, ValueError) as error:
+        raise BackendError("Claude did not finish the job") from error
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if report.get("is_error"):
+        raise BackendError("Claude could not do the job")
+    return report.get("result", "")

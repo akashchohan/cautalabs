@@ -7,7 +7,8 @@ from dataclasses import dataclass
 #   what you type: (which machine does it, the name of the action there)
 KNOWN = {
     "uptime": ("pi", "uptime"),
-    "hello mac": ("mac", "hello"),
+    "hello mac": ("mac", "status"),
+    "mac status": ("mac", "status"),
     "look left": ("camera", "left"),
     "look right": ("camera", "right"),
     "look up": ("camera", "up"),
@@ -34,6 +35,23 @@ TURN = re.compile(
 )
 
 
+# Quick things on the Mac, done at once without a model.
+OPEN = re.compile(r"(?:please )?(?:open|launch|start) (?:up )?(?:the )?(?:app )?([\w .+&-]{2,40}?)(?: app)?(?: on my mac)?(?: please)?")
+VOLUME = re.compile(r"(?:set |turn )?(?:the )?volume (?:to |at )?(\d{1,3})(?: ?%| percent)?")
+PLAY = re.compile(r"play (?:the song |some |me )?(.{2,80}?) (?:on|from) youtube|play (?:the song|some) (.{2,80})")
+SOUND = {
+    "mute": "mute",
+    "unmute": "unmute",
+    "pause": "play_pause",
+    "pause the music": "play_pause",
+    "play music": "play_pause",
+    "play the music": "play_pause",
+    "next song": "next",
+    "next track": "next",
+    "previous song": "previous",
+}
+
+
 @dataclass(frozen=True)
 class Route:
     node: str  # "pi", "mac", "camera", "model", or "none" if there is nothing to do
@@ -43,12 +61,21 @@ class Route:
 
 def route(text: str) -> Route:
     """Look at what was typed and decide who does it."""
-    tidy = text.strip().lower().rstrip("?.!")  # "  Uptime " becomes "uptime"
+    # "  Hey Cauta, uptime! " becomes "uptime"
+    tidy = re.sub(r"^(hey |ok |okay )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip().lower().rstrip("?.!"))
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
     if turn := TURN.fullmatch(tidy):
         return Route("camera", f"{turn[1]} {turn[2]}", "The words give a direction and an angle")
+    if tidy in SOUND:
+        return Route("mac", f"media {SOUND[tidy]}", "A quick sound command for the Mac")
+    if volume := VOLUME.fullmatch(tidy):
+        return Route("mac", f"volume {volume[1]}", "A quick sound command for the Mac")
+    if play := PLAY.fullmatch(tidy):
+        return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")
+    if app := OPEN.fullmatch(tidy):
+        return Route("mac", f"open {app[1]}", "You asked to open something on the Mac")
     if not tidy:
         return Route("none", "", "Nothing was typed")
     if tidy.startswith(SEE):

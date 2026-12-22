@@ -9,12 +9,14 @@ ssh "$DESKTOP_USER" 'mkdir -p ~/.local/share/icons ~/.local/share/applications &
 ssh "$DESKTOP_USER" 'bash -s' <<'REMOTE'
 set -e
 # On the Pi its own name points at itself, not at Tailscale, so the icon uses the address.
+# Browsers allow a microphone only on secure pages. The last option trusts this one address, which
+# never leaves the Pi here.
 cat > ~/.local/share/applications/cauta.desktop <<ICON
 [Desktop Entry]
 Type=Application
 Name=Cauta
 Comment=Open Cauta
-Exec=chromium --app=http://$(tailscale ip -4):8420 --start-maximized --autoplay-policy=no-user-gesture-required
+Exec=chromium --app=http://$(tailscale ip -4):8420 --start-maximized --autoplay-policy=no-user-gesture-required --unsafely-treat-insecure-origin-as-secure=http://$(tailscale ip -4):8420
 Icon=$HOME/.local/share/icons/cauta.svg
 Categories=Utility;
 Terminal=false

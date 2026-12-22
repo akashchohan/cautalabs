@@ -9,9 +9,9 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from core.backends import LONGEST_SECONDS, SPEAKING, Answer, BackendError, Tell, clean_environment
+from core.backends import LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
 
-# Web search and Cauta's own camera tools are allowed. Files and programs are refused. Anything
+# Web search and Cauta's own tools are allowed. Files and programs are refused. Anything
 # not named here needs a yes, and without a person to ask, Antigravity refuses it.
 HOME = Path.home()
 OWN = HOME / ".gemini/antigravity-cli"  # it saves each camera photo under brain/ and opens it there
@@ -29,8 +29,7 @@ NAMES = {"helium": "gemini-helium", "hydrogen": "gemini-4-hydrogen"}  # from `ag
 STYLE = (
     "(You are answering through Cauta, a personal assistant. Use plain words, with the answer "
     "first. " + SPEAKING + "If you searched the web, end with a line 'Sources:' and markdown links. "
-    "The cauta tools let you see through the user's camera, turn it, and make it follow them. "
-    "Use them only when the user's request needs it.)\n\n"
+    + TOOLS_HELP + ")\n\n"
 )
 
 
@@ -109,7 +108,7 @@ class Gemini:
                     first_words = (time.perf_counter() - start) * 1000
                 await tell({"type": "words", "text": words})
             elif "search" in step.get("step_type", "") and step.get("state") == "ACTIVE":
-                await tell({"type": "working", "text": "Gemini is searching the web"})
+                await tell({"type": "working", "text": "Gemini is searching the web", "web": True})
             if result := event.get("result"):
                 if result.get("status") != "SUCCESS":
                     raise BackendError(f"Gemini: {result.get('error') or 'it could not answer'}")

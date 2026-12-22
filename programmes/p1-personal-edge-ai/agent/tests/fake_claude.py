@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -15,6 +16,12 @@ if sys.argv[1:] == ["auth", "status"]:
     say(loggedIn=True, subscriptionType="test", loginExpiresAt=None, email="private@example.com")
     sys.exit()
 
+if "--no-session-persistence" in sys.argv:  # the memory keeper
+    job = sys.stdin.read()
+    facts = [{"section": "People", "fact": "My sister is called Mina."}] if "Mina" in job else []
+    say(result="Here: " + json.dumps({"add": facts, "remove": [], "now": "Planning a trip."}))
+    sys.exit()
+
 effort = sys.argv[sys.argv.index("--effort") + 1]
 model = sys.argv[sys.argv.index("--model") + 1]
 resumed = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else None
@@ -22,15 +29,25 @@ if resumed == "gone":
     say(type="result", is_error=True, errors=["No conversation found with session ID: gone"])
     sys.exit(1)
 
-for count, line in enumerate(sys.stdin, start=1):
-    content = json.loads(line)["message"]["content"]
-    text = content[-1]["text"]
+count = 0
+for line in sys.stdin:
+    message = json.loads(line)
+    if message["type"] == "control_request":
+        model = message["request"].get("model", model)
+        effort = message["request"].get("settings", {}).get("effortLevel", effort)
+        continue
+    content = message["message"]["content"]
+    whole = content[-1]["text"]
+    text = re.sub(r"\(It is [^)]*\) ", "", whole.rpartition("The user now says:\n")[2])
+    count += 1
     kinds = "+".join(part["type"] for part in content)
     if text == "crash":
         sys.exit(1)
     if text == "slow":
         time.sleep(3)
     answer = " ".join(os.environ) if text == "environment" else f"answer {count} to: {text}"
+    if text == "what were you told":
+        answer = whole
     if text == "options":
         answer = f"{model} {effort}, " + (f"resumed {resumed}" if resumed else "new")
     if len(content) > 1:

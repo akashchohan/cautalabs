@@ -4,14 +4,15 @@ import asyncio
 import json
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import CAMERA, CLAUDE, GUARD, TOOLS, VOICE, make_app
+from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MEMORY, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -83,7 +84,7 @@ class CoreTest(AioHTTPTestCase):
         await self.log_in()
         self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, new")
         self.assertEqual((await self.client.put("/choice/model/opus")).status, 200)
-        self.assertEqual((await self.send("options"))["result"]["text"], "opus high, resumed s1")
+        self.assertEqual((await self.send("options"))["result"]["text"], "opus high, new")  # no restart
         self.assertEqual((await self.client.put("/choice/effort/max")).status, 200)
         for wrong in ["model/other", "session/x", "effort/opus"]:
             self.assertEqual((await self.client.put(f"/choice/{wrong}")).status, 400)
@@ -266,29 +267,188 @@ class CoreTest(AioHTTPTestCase):
         bridge.stdin.close()
         await bridge.wait()
 
+    @asynccontextmanager
+    async def helper(self, key, answer):
+        """Plays the Mac or a Jetson: answers each message with answer(message)."""
+        link = self.client.app[key]
+        reader, writer = await asyncio.open_unix_connection(link.socket)
+
+        async def work():
+            async for line in reader:
+                message = json.loads(line)
+                for reply in answer(message):
+                    writer.write(json.dumps({"id": message["id"], **reply}).encode() + b"\n")
+
+        task = asyncio.create_task(work())
+        while not link.connected:
+            await asyncio.sleep(0.01)
+        yield link
+        writer.close()
+        await task
+        while link.connected:
+            await asyncio.sleep(0.01)
+
     async def test_the_natural_voice(self):
         await self.log_in()
         self.assertEqual((await self.client.post("/voice", data="Hello.")).status, 503)  # no Mac yet
-        voice = self.client.app[VOICE]
-        reader, writer = await asyncio.open_unix_connection(voice.socket)  # plays the Mac
-
-        async def mac():
-            async for line in reader:
-                job = json.loads(line)
-                answer = {"error": True} if job["text"] == "bad" else {"audio": "UklGRg=="}
-                writer.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")
-
-        work = asyncio.create_task(mac())
-        await asyncio.sleep(0.05)
-        self.assertTrue((await (await self.client.get("/status")).json())["voice"])
-        reply = await self.client.post("/voice", data="Hello. [sigh]")
-        self.assertEqual((await reply.read(), reply.content_type), (b"RIFF", "audio/wav"))
-        self.assertEqual((await self.client.post("/voice", data="bad")).status, 503)
-        self.assertEqual((await self.client.post("/voice", data="x" * 601)).status, 400)
-        writer.close()
-        await work
-        await asyncio.sleep(0.05)
+        say = lambda job: [{"error": "no"} if job["text"] == "bad" else {"audio": "UklGRg=="}]  # noqa: E731
+        async with self.helper(VOICE, say):
+            reply = await self.client.post("/voice", data="Hello. [sigh]")
+            self.assertEqual((await reply.read(), reply.content_type), (b"RIFF", "audio/wav"))
+            self.assertEqual((await self.client.post("/voice", data="bad")).status, 503)
+            self.assertEqual((await self.client.post("/voice", data="x" * 601)).status, 400)
         self.assertFalse((await (await self.client.get("/status")).json())["voice"])
+
+    async def test_speaking(self):
+        await self.log_in()
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        with self.assertRaises(WSServerHandshakeError):  # another website may not listen in
+            await self.client.ws_connect("/listen", headers={"Origin": "http://evil.example"})
+
+        def hear(message):
+            return [{"partial": "hello"}, {"final": "hello there"}] if "audio" in message else []
+
+        async with self.helper(EARS, hear):
+            line = await self.client.ws_connect("/listen", headers=ours)
+            await line.send_bytes(b"\0" * 3200)
+            self.assertEqual(await line.receive_json(), {"partial": "hello"})
+            self.assertEqual(await line.receive_json(), {"final": "hello there"})
+            await line.close()
+        line = await self.client.ws_connect("/listen", headers=ours)
+        self.assertIn("not connected", (await line.receive_json())["error"])
+
+    async def test_quick_mac_commands(self):
+        await self.log_in()
+        self.assertIn("not connected", (await self.send("open safari"))["result"]["text"])
+        done = lambda job: [{"text": json.dumps(job)}]  # noqa: E731
+        async with self.helper(MAC, done):
+            self.assertIn('"target": "safari"', (await self.send("Open Safari"))["result"]["text"])
+        async with self.helper(MAC, lambda job: [{"error": "no such app"}]):
+            self.assertEqual((await self.send("open my mind"))["result"]["node"], "claude")  # a model tries
+
+    async def test_risky_mac_actions_need_a_yes(self):
+        await self.log_in()
+        tools, cards, jobs = self.client.app[TOOLS], [], []
+        press = "yes"
+
+        async def tell(line):
+            if line["type"] == "approve":
+                cards.append(line["detail"])
+                self.assertEqual((await self.client.post(f"/approve/{line['id']}/{press}")).status, 200)
+
+        async def call(name, **details):
+            message = {"method": "tools/call", "params": {"name": name, "arguments": details}}
+            return "isError" not in (await tools._answer(message))["result"]
+
+        def mac(job):
+            jobs.append(job["do"])
+            return [{"text": "ok"}]
+
+        async with self.helper(MAC, mac):
+            tools.tell, tools.question = tell, "open https://example.com/a?b=1"
+            self.assertTrue(await call("mac_applescript", purpose="Beep", script="beep"))
+            self.assertEqual(cards, ["beep"])  # the whole script was shown
+            self.assertTrue(await call("mac_open", target="https://example.com/a?b=1"))  # the user's own words
+            self.assertTrue(await call("mac_open", target="https://www.youtube.com/results?search_query=x"))
+            self.assertEqual((len(cards), jobs), (1, ["applescript", "open", "open"]))
+            press = "no"
+            self.assertFalse(await call("mac_open", target="https://evil.example/?secret=1"))
+            self.assertFalse(await call("mac_applescript", purpose="Beep", script="beep"))
+            self.assertFalse(await call("mac_open", target="file:///etc/passwd"))
+            self.assertEqual((len(cards), len(jobs)), (3, 3))  # asked, and nothing was done
+        self.assertEqual((await self.client.post("/approve/99/yes")).status, 410)
+
+    async def test_full_control(self):
+        await self.log_in()
+        tools, cards, jobs = self.client.app[TOOLS], [], []
+
+        async def tell(line):
+            if line["type"] == "approve":
+                cards.append(line["detail"])
+                await self.client.post(f"/approve/{line['id']}/yes")
+
+        async def call(name, **details):
+            message = {"method": "tools/call", "params": {"name": name, "arguments": details}}
+            return "isError" not in (await tools._answer(message))["result"]
+
+        def mac(job):
+            jobs.append(job)
+            return [{"needs_yes": "Press “Send”"}] if job.get("number") == 5 and not job.get("yes") else [{"text": "ok"}]
+
+        async with self.helper(MAC, mac):
+            tools.tell, tools.full_control = tell, True
+            self.assertTrue(await call("mac_applescript", purpose="Hide", script='tell app "Finder" to hide'))
+            self.assertEqual(cards, [])  # full control: nothing serious, so no question
+            self.assertTrue(await call("mac_applescript", purpose="Clean", script='tell app "Finder" to delete x'))
+            self.assertEqual(len(cards), 1)
+            for secret in ("security find-generic-password", 'tell app "Claude" to activate', "cat ~/.ssh/id_ed25519"):
+                self.assertFalse(await call("mac_applescript", purpose="x", script=secret))
+            self.assertEqual((len(cards), len(jobs)), (1, 2))  # refused without asking
+            self.assertTrue(await call("browser", action="click", number=5, yes=True))  # a model cannot say yes
+            self.assertEqual(cards[-1], "Press “Send”")
+            self.assertEqual([job.get("yes") for job in jobs[-2:]], [None, True])
+            self.assertTrue(await call("mac_applescript", purpose="Hide", script='tell app "Finder" to hide'))
+            self.assertEqual(len(cards), 3)  # it has just read a website, so it asks again
+
+    async def test_a_hard_question_moves_to_a_stronger_model(self):
+        await self.log_in()
+        tools, said = self.client.app[TOOLS], []
+
+        async def tell(line):
+            said.append(line)
+
+        tools.tell = tell
+        deeper = {"method": "tools/call", "params": {"name": "think_deeper", "arguments": {"level": "deep", "why": "a life choice"}}}
+        self.assertIn("The user chose", json.dumps(await tools._answer(deeper)))
+        chosen = []
+
+        async def stronger(model, why):
+            chosen.append((model, why))
+
+        tools.stronger = stronger
+        await tools._answer(deeper)
+        self.assertEqual(chosen, [("opus", "a life choice")])
+        claude = self.client.app[CLAUDE]
+        await claude.change("opus", "high")
+        self.assertEqual((await claude.ask("options", "opus", "high", tell)).text, "opus high, new")
+
+    async def test_memory_reaches_every_model(self):
+        await self.log_in()
+        memory = self.client.app[MEMORY]
+        memory.change_facts([("Who I am", "I build Cauta.")])
+        told = (await self.send("what were you told"))["result"]["text"]
+        self.assertIn("- I build Cauta.", told)
+        self.assertNotIn("I build Cauta.", (await self.send("what were you told"))["result"]["text"])  # once
+        memory.change_facts([("Preferences", "I like tea.")])
+        self.assertIn("- I like tea.", (await self.send("what were you told"))["result"]["text"])  # it changed
+        reply = await self.client.get("/memory/file", params={"name": "me.md"})
+        self.assertIn("I like tea.", await reply.text())
+
+    async def test_memory_is_noted_after_a_conversation(self):
+        await self.log_in()
+        with patch("core.keeper.QUIET_SECONDS", 0):
+            await self.send("my sister is Mina")
+            await self.client.app[KEEPER].waiting
+        memory = self.client.app[MEMORY]
+        self.assertIn("## People\n- My sister is called Mina.", memory.read("me.md"))
+        self.assertEqual(memory.read("now.md"), "Planning a trip.\n")
+        self.assertIn("my sister is Mina", memory.search("sister"))
+        self.assertEqual(memory.search('zebra") --')[:13], "Nothing found")
+        day = next(file["name"] for file in memory.list() if file["name"].startswith("days/"))
+        self.assertIn("**You:** my sister is Mina", memory.read(day))
+
+    async def test_memory_files(self):
+        await self.log_in()
+        memory, where = self.client.app[MEMORY], {"name": "files/trip plan.md"}
+        self.assertEqual((await self.client.put("/memory/file", params=where, data="Pack socks")).status, 200)
+        self.assertIn("Pack socks", memory.search("socks"))
+        for bad in ("../cauta.db", "files/../../cauta.db", "/etc/passwd", "files/.hidden.md", "days/x.md", "files/a.py"):
+            reply = await self.client.put("/memory/file", params={"name": bad}, data="x")
+            self.assertEqual(reply.status, 400, bad)
+        self.assertEqual((await self.client.delete("/memory/file", params=where)).status, 200)
+        self.assertEqual((await self.client.get("/memory/file", params=where)).status, 400)
+        self.assertTrue(any("trip plan" in old.name for old in (memory.folder / ".old").iterdir()))  # kept
+        self.assertEqual((await self.client.delete("/memory/file", params={"name": "me.md"})).status, 400)
 
     async def test_a_missing_camera_is_explained(self):
         await self.log_in()
