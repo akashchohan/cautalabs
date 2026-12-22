@@ -9,6 +9,8 @@ StartLimitIntervalSec=0
 
 [Service]
 User=cauta
+# Lets the service, and only the service, use the camera and sound.
+SupplementaryGroups=video audio
 WorkingDirectory=/home/cauta/cauta
 # Address and token. Only root can open this file; systemd reads it and passes them on.
 EnvironmentFile=/etc/cauta/env

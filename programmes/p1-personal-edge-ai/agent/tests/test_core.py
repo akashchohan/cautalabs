@@ -20,13 +20,13 @@ class CoreTest(AioHTTPTestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.database = Path(self.folder.name) / "private" / "test.db"
-        return make_app(GOOD, self.database, FAKE_CLAUDE)
+        return make_app(GOOD, self.database, FAKE_CLAUDE, Path("/nowhere"))
 
     async def log_in(self):
         await self.client.post("/login", data={"token": GOOD})
 
     async def test_nothing_works_without_the_token(self):
-        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/model/opus"), ("POST", "/new-conversation"), ("GET", "/web/app.js")]:
+        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera"), ("POST", "/new-conversation"), ("GET", "/web/app.js")]:
             reply = await self.client.request(method, path)
             self.assertEqual(reply.status, 401, path)
         reply = await self.client.post("/login", data={"token": "wrong"})
@@ -71,16 +71,18 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual(names, ["save", "first words", "whole answer"])
         self.assertEqual((first["usage"]["tokens_in"], first["usage"]["tokens_out"]), (111, 5))
         self.assertEqual((await self.send("two"))["result"]["text"], "answer 2 to: two")
-        self.assertEqual([line["type"] for line in self.lines], ["started", "words", "done"])
+        self.assertEqual([line["type"] for line in self.lines], ["started", "choice", "words", "done"])
 
     async def test_model_and_conversation_are_kept(self):
         await self.log_in()
-        self.assertEqual((await self.send("options"))["result"]["text"], "sonnet, new")
-        self.assertEqual((await self.client.put("/model/opus")).status, 200)
-        self.assertEqual((await self.send("options"))["result"]["text"], "opus, resumed s1")
-        self.assertEqual((await self.client.put("/model/other")).status, 400)
+        self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, new")
+        self.assertEqual((await self.client.put("/choice/model/opus")).status, 200)
+        self.assertEqual((await self.send("options"))["result"]["text"], "opus high, resumed s1")
+        self.assertEqual((await self.client.put("/choice/effort/max")).status, 200)
+        for wrong in ["model/other", "session/x", "effort/opus"]:
+            self.assertEqual((await self.client.put(f"/choice/{wrong}")).status, 400)
         self.assertEqual((await self.client.post("/new-conversation")).status, 200)
-        self.assertEqual((await self.send("options"))["result"]["text"], "opus, new")
+        self.assertEqual((await self.send("options"))["result"]["text"], "opus max, new")
         store = Store(self.database)
         self.addCleanup(store.close)
         self.assertEqual((store.setting("model"), store.setting("session")), ("opus", "s1"))
@@ -89,7 +91,7 @@ class CoreTest(AioHTTPTestCase):
         await self.log_in()
         self.client.app[CLAUDE].session = "gone"
         await self.client.app[CLAUDE].stop()
-        self.assertEqual((await self.send("options"))["result"]["text"], "sonnet, new")
+        self.assertEqual((await self.send("options"))["result"]["text"], "haiku low, new")
 
     async def test_status_reports_facts_without_personal_details(self):
         await self.log_in()
@@ -117,6 +119,23 @@ class CoreTest(AioHTTPTestCase):
         with patch.dict("os.environ", {"CAUTA_TOKEN": GOOD}):
             await self.send("crash")
             self.assertNotIn("CAUTA", (await self.send("environment"))["result"]["text"])
+
+    async def test_camera(self):
+        await self.log_in()
+        moves = []
+
+        async def fake_run(*command):
+            moves.append(command[-1])
+            return b"pan_absolute: 530000" if "--get" in command[-1] else b"JPEG"
+
+        with patch("core.camera._run", fake_run), patch("core.camera.asyncio.sleep"):
+            await self.send("look right")
+            self.assertIn("--set-ctrl=pan_absolute=540000", moves)  # stops at its limit
+            self.assertEqual(self.lines[1], {"type": "photo", "data": "SlBFRw=="})
+            seen = await self.send("What do you see?")
+            self.assertEqual(seen["result"]["text"], "got image+text")
+            self.assertEqual((await self.client.post("/camera?move=up")).status, 200)
+            self.assertEqual((await self.client.post("/camera?move=away")).status, 400)
 
     async def test_bad_commands_are_refused_and_not_saved(self):
         await self.log_in()

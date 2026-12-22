@@ -24,14 +24,29 @@ function setState(state, words) {
 
 /* ---- Showing the conversation ---- */
 
-// Shows **bold**, `code` and code blocks. Everything else stays as it was typed.
+const LINK = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/; // only web addresses become links
+function link(words, address, className = "") {
+  const element = make("a", className, words);
+  Object.assign(element, { href: address, target: "_blank", rel: "noreferrer" });
+  return element;
+}
+
+// Splits an answer into its words and the web pages listed under "Sources:".
+function split(text) {
+  const [words, list = ""] = text.split(/\n+\**Sources:?\**:?\s*\n/);
+  const sources = [...list.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g)].map(m => [m[1], m[2]]);
+  return sources.length ? { words, sources } : { words: text, sources };
+}
+
+// Shows **bold**, `code`, links and code blocks. Everything else stays as it was typed.
 function write(element, text) {
   element.replaceChildren();
   text.split(/```[^\n]*\n([\s\S]*?)(?:```|$)/).forEach((part, i) => {
     if (i % 2) return element.append(make("pre", "", part.trimEnd()));
-    for (const piece of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)) {
+    for (const piece of part.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/)) {
       if (/^`[^`]+`$/.test(piece)) element.append(make("code", "", piece.slice(1, -1)));
       else if (/^\*\*[^*]+\*\*$/.test(piece)) element.append(make("strong", "", piece.slice(2, -2)));
+      else if (LINK.test(piece)) element.append(link(...piece.match(LINK).slice(1)));
       else element.append(piece);
     }
   });
@@ -48,7 +63,19 @@ function addTurn(asked) {
 function finishTurn(turn, command, trip) {
   const [, answer, times] = turn.children;
   turn.classList.toggle("cloud", command.result?.node === "claude");
-  write(answer, command.result?.text ?? "Saved before Cauta could act on commands.");
+  const picture = answer.querySelector("img");
+  const { words: answerWords, sources } = split(command.result?.text ?? "Saved before Cauta could act on commands.");
+  write(answer, answerWords);
+  if (picture) answer.prepend(picture);
+  if (sources.length) {
+    const cards = make("div", "sources");
+    for (const [title, address] of sources) {
+      const card = link(title, address, "source");
+      card.append(make("small", "", new URL(address).hostname.replace(/^www\./, "")));
+      cards.append(card);
+    }
+    answer.append(cards);
+  }
 
   const took = Object.fromEntries(command.steps.map(step => [step.name, step.ms]));
   const pieces = [];
@@ -85,7 +112,7 @@ async function send(text) {
   byId("send").disabled = true;
   setState("home", "Working");
   hush();
-  let soFar = "", finished = false;
+  let soFar = "", finished = false, picture = null;
   try {
     const reply = await ask("/commands", {
       method: "POST",
@@ -103,14 +130,25 @@ async function send(text) {
         if (line.type === "started" && line.node === "claude") {
           turn.classList.add("cloud");
           setState("cloud", "Claude is thinking, in the cloud");
+        } else if (line.type === "choice") {
+          setState("cloud", `Asking Claude ${line.model[0].toUpperCase() + line.model.slice(1)}: ${line.reason}`);
+        } else if (line.type === "working") {
+          setState("cloud", line.text);
+        } else if (line.type === "photo") {
+          picture = make("img");
+          Object.assign(picture, { src: `data:image/jpeg;base64,${line.data}`, alt: "Photo from Cauta's camera" });
+          answer.replaceChildren(picture);
         } else if (line.type === "words") {
           soFar += line.text;
-          write(answer, soFar);
-          sayNewSentences(soFar);
+          write(answer, split(soFar).words);
+          if (picture) answer.prepend(picture);
+          sayNewSentences(split(soFar).words);
         } else if (line.type === "done") {
           finished = true;
           finishTurn(turn, line.command, performance.now() - start);
-          sayNewSentences(line.command.result.text, true);
+          const { words, sources } = split(line.command.result.text);
+          sayNewSentences(words, true);
+          if (sources.length) sayAlso("I've put the results on your screen.");
         }
       }
       toBottom();
@@ -170,6 +208,11 @@ function sayNewSentences(text, isLast = false) {
   speechSynthesis.speak(speech);
 }
 
+function sayAlso(words) {
+  said = 0;
+  sayNewSentences(words, true);
+}
+
 function listVoices() {
   const voices = canSpeak ? speechSynthesis.getVoices().filter(voice => voice.localService) : [];
   const mine = navigator.language.slice(0, 2);
@@ -200,7 +243,14 @@ listVoices();
 
 /* ---- Settings panel ---- */
 
-const about = { haiku: "quickest", sonnet: "everyday", opus: "hardest" };
+const about = { auto: "Cauta decides", haiku: "quickest", sonnet: "everyday", opus: "hardest questions" };
+
+function fill(id, values, chosen) {
+  if (document.activeElement === byId(id)) return; // do not change it while it is being used
+  byId(id).replaceChildren(...values.map(value =>
+    new Option(value[0].toUpperCase() + value.slice(1) + (id === "model" ? `, ${about[value]}` : ""), value, false, value === chosen)));
+  if (id === "model") byId(id).append(Object.assign(new Option("Fable, needs extra paid credits"), { disabled: true }));
+}
 
 function tag(id, words, kind = "") {
   byId(id).textContent = words;
@@ -214,16 +264,12 @@ async function showStatus() {
     tag("claude-state", claude.state, claude.state === "ready" ? "" : "bad");
     byId("claude-detail").textContent = claude.state !== "ready" ? "Cauta can only run fixed commands."
       : `${claude.plan ?? "Unknown"} plan` + (claude.ends ? `, sign in again by ${new Date(claude.ends).toLocaleDateString([], { dateStyle: "medium" })}` : "");
-    if (!byId("models").querySelector("label")) {
-      for (const model of status.models) {
-        const input = make("input");
-        Object.assign(input, { type: "radio", name: "model", value: model });
-        const label = make("label");
-        label.append(input, model[0].toUpperCase() + model.slice(1), make("small", "", about[model]));
-        byId("models").append(label);
-      }
-    }
-    byId("models").querySelector(`[value="${status.model}"]`).checked = true;
+    fill("model", status.models, status.model);
+    fill("effort", status.efforts, status.effort);
+    const gemini = status.gemini.state;
+    tag("gemini-state", gemini, gemini === "signed in" ? "" : "off");
+    byId("gemini-detail").textContent = gemini === "signed in" ? "Signed in. Cauta can't use it for answers yet."
+      : gemini === "signed out" ? "Installed. Sign in to go on." : "Google's Antigravity program isn't answering.";
     tag("pi-state", "online");
     byId("pi-detail").textContent = status.pi_heat ? `Running Cauta at ${status.pi_heat} °C.` : "Running Cauta.";
     byId("usage").replaceChildren(...(status.used_today.length
@@ -236,15 +282,37 @@ async function showStatus() {
   }
 }
 
-byId("models").addEventListener("change", async event => {
+for (const name of ["model", "effort"]) {
+  byId(name).addEventListener("change", async event => {
+    try {
+      await ask(`/choice/${name}/${event.target.value}`, { method: "PUT" });
+      byId("state").textContent = "Saved. It counts from your next question.";
+    } catch (error) {
+      byId("state").textContent = error.message;
+      showStatus();
+    }
+  });
+}
+
+/* ---- Camera ---- */
+
+let viewUrl = "";
+document.querySelectorAll("[data-move]").forEach(button => button.addEventListener("click", async () => {
+  const buttons = document.querySelectorAll("[data-move]");
+  buttons.forEach(one => (one.disabled = true));
+  byId("view-note").textContent = "Looking…";
   try {
-    await ask(`/model/${event.target.value}`, { method: "PUT" });
-    byId("state").textContent = `Now using ${event.target.value}`;
+    const move = button.dataset.move;
+    const reply = await ask(`/camera${move && `?move=${move}`}`, { method: "POST" });
+    URL.revokeObjectURL(viewUrl);
+    byId("view").src = viewUrl = URL.createObjectURL(await reply.blob());
+    byId("view").hidden = false;
+    byId("view-note").textContent = `Taken at ${new Date().toLocaleTimeString()}. Not saved.`;
   } catch (error) {
-    byId("state").textContent = error.message;
-    showStatus();
+    byId("view-note").textContent = error.message;
   }
-});
+  buttons.forEach(one => (one.disabled = false));
+}));
 
 const divider = () => make("div", "divider", "New conversation");
 byId("new").addEventListener("click", async () => {

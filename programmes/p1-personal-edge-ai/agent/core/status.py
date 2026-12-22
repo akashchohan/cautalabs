@@ -7,30 +7,39 @@ from pathlib import Path
 
 HEAT = Path("/sys/class/thermal/thermal_zone0/temp")
 KEEP_SECONDS = 60
-_sign_in: tuple[float, dict] | None = None
+_kept: dict[str, tuple[float, dict]] = {}
 
 
-async def claude_sign_in(program: Path) -> dict:
-    """Ask Claude Code itself whether it is signed in. Its login file is never opened."""
-    global _sign_in
-    if _sign_in and time.monotonic() - _sign_in[0] < KEEP_SECONDS:
-        return _sign_in[1]
+async def _ask(program: Path, *words: str) -> tuple[int, bytes] | None:
+    """Run a program briefly. None means it is not installed or did not answer."""
     try:
         process = await asyncio.create_subprocess_exec(
-            program, "auth", "status",
+            program, *words,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )  # fmt: skip
     except OSError:
-        return {"state": "not installed"}
+        return None
     try:
         output, _ = await asyncio.wait_for(process.communicate(), 10)
-        report = json.loads(output)
-    except (TimeoutError, ValueError):
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        return None
+    return process.returncode, output
+
+
+async def claude_sign_in(program: Path) -> dict:
+    """Ask Claude Code itself whether it is signed in. Its login file is never opened."""
+    if "claude" in _kept and time.monotonic() - _kept["claude"][0] < KEEP_SECONDS:
+        return _kept["claude"][1]
+    answer = await _ask(program, "auth", "status")
+    if answer is None:
+        return {"state": "not installed"}
+    try:
+        report = json.loads(answer[1])
+    except ValueError:
         return {"state": "unknown"}
     # The report also holds an email address and team name. Those are left out on purpose.
     found = {
@@ -38,7 +47,18 @@ async def claude_sign_in(program: Path) -> dict:
         "plan": report.get("subscriptionType"),
         "ends": report.get("loginExpiresAt"),
     }
-    _sign_in = (time.monotonic(), found)
+    _kept["claude"] = (time.monotonic(), found)
+    return found
+
+
+async def gemini_sign_in(program: Path) -> dict:
+    if "gemini" in _kept and time.monotonic() - _kept["gemini"][0] < KEEP_SECONDS:
+        return _kept["gemini"][1]
+    answer = await _ask(program, "login", "--status")
+    if answer is None:
+        return {"state": "not installed"}
+    found = {"state": "signed in" if answer[0] == 0 else "signed out"}
+    _kept["gemini"] = (time.monotonic(), found)
     return found
 
 

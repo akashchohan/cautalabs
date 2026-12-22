@@ -15,6 +15,7 @@ if sys.argv[1:] == ["auth", "status"]:
     say(loggedIn=True, subscriptionType="test", loginExpiresAt=None, email="private@example.com")
     sys.exit()
 
+effort = sys.argv[sys.argv.index("--effort") + 1]
 model = sys.argv[sys.argv.index("--model") + 1]
 resumed = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else None
 if resumed == "gone":
@@ -22,14 +23,18 @@ if resumed == "gone":
     sys.exit(1)
 
 for count, line in enumerate(sys.stdin, start=1):
-    text = json.loads(line)["message"]["content"]
+    content = json.loads(line)["message"]["content"]
+    text = content[-1]["text"]
+    kinds = "+".join(part["type"] for part in content)
     if text == "crash":
         sys.exit(1)
     if text == "slow":
         time.sleep(3)
     answer = " ".join(os.environ) if text == "environment" else f"answer {count} to: {text}"
     if text == "options":
-        answer = f"{model}, " + (f"resumed {resumed}" if resumed else "new")
+        answer = f"{model} {effort}, " + (f"resumed {resumed}" if resumed else "new")
+    if len(content) > 1:
+        answer = f"got {kinds}"
     failed = text == "error"
     say(type="system", subtype="init", model="fake", session_id="s1")
     delta = {"type": "text_delta", "text": answer}

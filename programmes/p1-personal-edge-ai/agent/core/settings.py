@@ -20,6 +20,7 @@ class Settings:
     token: str = field(repr=False)  # keeps the token out of logs and error messages
     database: Path
     claude: Path  # the Claude Code program
+    gemini: Path  # the Antigravity program
 
 
 def read_settings() -> Settings:
@@ -36,4 +37,5 @@ def read_settings() -> Settings:
     if len(token) < 32:
         raise SystemExit("CAUTA_TOKEN is missing or shorter than 32 characters; not starting.")
     claude = Path(os.environ.get("CAUTA_CLAUDE", Path.home() / ".local/bin/claude"))
-    return Settings(host, port, token, database, claude)
+    gemini = Path(os.environ.get("CAUTA_GEMINI", Path.home() / ".local/bin/agy"))
+    return Settings(host, port, token, database, claude, gemini)

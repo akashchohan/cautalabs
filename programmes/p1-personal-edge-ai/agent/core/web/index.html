@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <title>Cauta</title>
+  <link rel="icon" href="/web/icon.svg">
   <link rel="stylesheet" href="/web/style.css">
   <script src="/web/app.js" defer></script>
 </head>
@@ -25,8 +26,8 @@
       <p>Ask a question, or give a command.</p>
       <div class="ideas">
         <button>uptime</button>
-        <button>Explain what a Raspberry Pi can do</button>
-        <button>Help me plan tomorrow</button>
+        <button>What do you see?</button>
+        <button>Search the web for today's top science news</button>
       </div>
     </section>
     <div id="log"></div>
@@ -45,7 +46,11 @@
       <article>
         <h3>Claude <span id="claude-state" class="tag">checking</span></h3>
         <p id="claude-detail"></p>
-        <fieldset id="models"><legend>Model</legend></fieldset>
+        <label for="model">Model</label>
+        <select id="model"></select>
+        <label for="effort">Effort</label>
+        <select id="effort"></select>
+        <p>Auto picks both for each question. More effort is slower and uses more of your plan.</p>
         <details>
           <summary>Sign in or change account</summary>
           <p>You sign in through Claude itself, so Cauta never sees your password or code. Run this on your Mac:</p>
@@ -54,8 +59,25 @@
         </details>
       </article>
       <article>
-        <h3>Gemini <span class="tag off">not connected</span></h3>
-        <p>Comes through Google's Antigravity program, which isn't installed on the Pi yet.</p>
+        <h3>Gemini <span id="gemini-state" class="tag off">checking</span></h3>
+        <p id="gemini-detail"></p>
+        <details>
+          <summary>Sign in with Google</summary>
+          <p>Google shows a link and then a code. Run this on your Mac:</p>
+          <div class="copy"><code>ssh -t cauta@rasp5 '~/.local/bin/agy login --no-browser'</code><button>Copy</button></div>
+        </details>
+      </article>
+    </section>
+
+    <section>
+      <h2>Camera</h2>
+      <article>
+        <img id="view" alt="Latest camera photo" hidden>
+        <div class="pad">
+          <button data-move="left">Left</button><button data-move="up">Up</button><button data-move="down">Down</button><button data-move="right">Right</button>
+          <button data-move="out">Zoom out</button><button data-move="centre">Centre</button><button data-move="in">Zoom in</button><button data-move="">Look</button>
+        </div>
+        <p id="view-note">Takes one photo when you ask. Photos here stay on your devices.</p>
       </article>
     </section>
 
@@ -69,7 +91,7 @@
       </article>
       <article>
         <h3>Talking to Cauta <span class="tag off">not set up</span></h3>
-        <p>Needs the speakers' sound adapter on the Pi and speech programs on the Jetsons.</p>
+        <p>Needs speech programs on the Pi or the Jetsons.</p>
       </article>
     </section>
 
