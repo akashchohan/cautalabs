@@ -54,9 +54,9 @@ class Screen:
                 self._act(action, job)
             time.sleep(0.45)  # let the app show the result
             try:
-                return {"text": f"Done.\n{self._see()}"}
+                return {"text": f"Sent. Check below that it had the effect you wanted; if not, look again or try another way.\n{self._see()}"}
             except ValueError as problem:  # it was done, even if what is in front now may not be looked at
-                return {"text": f"Done, do not repeat it. But the new view cannot be shown: {problem}"}
+                return {"text": f"Sent, do not repeat it. But the new view cannot be shown: {problem}"}
 
     def may(self, ask: bool = False) -> dict:
         """Which permissions the owner has given. With ask, macOS shows its own questions."""

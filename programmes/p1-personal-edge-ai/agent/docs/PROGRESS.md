@@ -114,6 +114,7 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 - It must be built for macOS 15 (`-target`). Without that, macOS marked it as unsupported and hid it in System Settings.
 - It looks only when a task needs it, and stops when the author moves the mouse.
 - Never: password boxes and password apps, macOS permission windows, Claude, Antigravity, and Cauta's own page, so it cannot press its own Yes. Terminal and System Settings always need a Yes; so do buttons that delete, pay or send.
+- While a password box is selected it sends no keys at all, also not ⌘W.
 - Known limit: any program running as the author could start Cauta Hands and use its permissions.
 - A model can press a wrong button. It sees the result after each step; in the Calculator test it noticed and corrected itself.
 
@@ -143,7 +144,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 | Orpheus: Tara, Leah, Leo, Dan | 3.5 GB, Apache 2.0 | not measured yet | not measured yet | Download running on 2026-12-22; it appears in the list once complete. Set its level in `LEVEL` after measuring |
 | Drama 3, three speakers | 24 GB, free for personal use | 0.3 to 0.75 s once loaded | 1.4 | Many moods; needs 16 s to load |
 
-Measured directly on the Mac. The levels in `LEVEL` (`mac/voice.py`) bring every voice to about -16 LUFS; before, speech was about 8 dB too quiet. Try one: `voice.py --try vox-2 out.wav "text"` in `mac/`. Mistral's Voxtral 3.1 (21 December 2026) has a speaking model, but it is offered only through Mistral's servers, for $13 per million characters, so it is not in. An older Voxtral TTS can be downloaded, for non-commercial use only.
+Measured directly on the Mac. The levels in `LEVEL` (`mac/voice.py`) bring every voice to about -16 LUFS; before, speech was about 8 dB too quiet. Try one: `voice.py --try vox-2 out.wav "text"` in `mac/`. Voxtral 3.1 was looked at and left out on 2026-12-22 (author's decision): only through Mistral's servers, not local.
 
 Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB on disk, checksums verified) on the Mac, through `mlx-audio`. It has no voice of its own: the three speakers follow short clips in `~/Library/Application Support/Cauta/voices`, which the model made itself, so no real person is copied. Not in git; without them the voice changes from sentence to sentence. Free for personal use, and commercially under $500k revenue.
 
