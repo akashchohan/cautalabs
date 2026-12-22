@@ -50,8 +50,8 @@ MOODS = {
     "gentle": "gentle, quiet, close", "serious": "serious, calm", "excited": "excited, talking a little faster",
 }  # fmt: skip
 USUAL = "relaxed, warm, talking to a friend"
-BIG_ONE_LEAVES = 15 * 60  # seconds without use, then the 24 GB voice leaves the memory
-AWAKE_SECONDS, STAYS_AWAKE = 40, 60 * 60  # macOS puts a model's memory to sleep after a few quiet minutes
+LEAVES = 5 * 60  # seconds without use, then the voice leaves the memory. The next talk loads it again
+AWAKE_SECONDS = 40  # until then: macOS puts a model's memory to sleep after a few quiet minutes
 
 
 def tidy(text: str, sounds: dict[str, str]) -> str:
@@ -212,37 +212,34 @@ LEVEL = {"turbo": 3.1, "vox": 2.25, "vox-2": 2.8, "orpheus": 1.5, "orpheus-1": 2
 
 
 class Voices:
-    """Loads a voice when it is needed. The small ones stay together; the big one takes 24 GB, so it stays alone."""
+    """Loads a voice when it is needed. Only one is ever in memory: the old one leaves before the next one comes."""
 
     def __init__(self):
-        self.loaded = {}
+        self.name, self.voice = "", None
+        mx.set_cache_limit(512 * 1024 * 1024)  # MLX would otherwise keep several GB of used memory for later
 
     def get(self, name: str):
-        kind = KINDS[name]
-        if name not in self.loaded:
+        if name != self.name:
+            self.rest()
             start = time.perf_counter()
-            if name == "drama" or "drama" in self.loaded:
-                self.loaded.clear()
-            gc.collect()
-            mx.clear_cache()
-            self.loaded[name] = kind()
+            self.voice = KINDS[name]()
+            self.name = name
             for _ in range(2):  # the first ones are slow, so do them now
-                list(self.loaded[name].pieces("I am ready when you are.", "1"))
-            logging.info("%s is ready after %.0f s", name, time.perf_counter() - start)
-        self.newest = name
-        return self.loaded[name]
+                list(self.voice.pieces("I am ready when you are.", "1"))
+            logging.info("%s is ready after %.0f s, %.1f GB", name, time.perf_counter() - start, mx.get_active_memory() / 1e9)
+        return self.voice
 
     def rest(self) -> None:
-        """The big voice gives its 24 GB back when nobody has used it for a while."""
-        if "drama" in self.loaded:
-            self.loaded.clear()
+        """Give all the memory back."""
+        if self.voice:
+            logging.info("%s leaves the memory", self.name)
+            self.name, self.voice = "", None
             gc.collect()
             mx.clear_cache()
-            logging.info("drama left the memory")
 
     def stay_awake(self) -> None:
-        if voice := self.loaded.get(getattr(self, "newest", "")):
-            next(voice.pieces("Mm.", "1"), None)
+        if self.voice:
+            next(self.voice.pieces("Mm.", "1"), None)
 
 
 def is_here(name: str) -> bool:
@@ -289,12 +286,8 @@ def serve(voices: Voices, usual: str) -> None:
         while True:
             try:
                 *_, job = jobs.get(timeout=AWAKE_SECONDS)
-            except queue.Empty:  # a tiny word nobody hears keeps it awake for an hour after you last used it
-                quiet = time.monotonic() - used
-                if quiet > BIG_ONE_LEAVES:
-                    voices.rest()
-                if quiet < STAYS_AWAKE:
-                    voices.stay_awake()
+            except queue.Empty:  # a tiny word nobody hears keeps it awake, until it leaves
+                voices.rest() if time.monotonic() - used > LEAVES else voices.stay_awake()
                 continue
             if job is None:
                 break
@@ -313,6 +306,9 @@ def serve(voices: Voices, usual: str) -> None:
                 send(number, error="That voice is not on this Mac")
                 continue
             if number in skipped:
+                continue
+            if job.get("later") and voices.name not in ("", name):  # small phrases never bring an old voice back
+                send(number, end=True)
                 continue
             start, first, seconds = time.perf_counter(), 0.0, 0.0
             try:
@@ -359,6 +355,5 @@ if __name__ == "__main__":
             kind, _, who = sys.argv[2].partition("-")
             try_it(everyone.get(kind), name, words, who or "1", level(kind, who))
     else:
-        everyone.get(best)
-        logging.info("The voice is ready")
+        logging.info("The voice is ready, and loads when you start to talk")
         serve(everyone, best)

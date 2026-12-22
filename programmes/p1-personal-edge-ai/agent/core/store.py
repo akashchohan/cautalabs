@@ -202,7 +202,7 @@ class Store:
     def conversations(self, words: str = "") -> list[dict]:
         """Newest first. With words, only those where they were said."""
         rows = self.db.execute(
-            "SELECT conversations.id, title, touched_at, count(commands.id) AS turns, min(commands.id) AS first"
+            "SELECT conversations.id, title, touched_at, state, count(commands.id) AS turns, min(commands.id) AS first"
             " FROM conversations JOIN commands ON conversation_id = conversations.id"
             " WHERE NOT hidden GROUP BY conversations.id ORDER BY touched_at DESC LIMIT 200"
         ).fetchall()
@@ -212,7 +212,7 @@ class Store:
         found = []
         for row in rows:
             title = row["title"] or self.db.execute("SELECT text FROM commands WHERE id = ?", (row["first"],)).fetchone()[0]
-            found.append({"id": row["id"], "title": title[:80], "touched_at": row["touched_at"], "turns": row["turns"]})
+            found.append({"id": row["id"], "title": title[:80], "touched_at": row["touched_at"], "turns": row["turns"], "summary": json.loads(row["state"]).get("summary", "")})
         return found
 
     def is_conversation(self, number: int) -> bool:

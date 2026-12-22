@@ -42,6 +42,7 @@ function mood() {
   }
 }
 function showWelcome(on) {
+  if (on) byId("newest").hidden = true;
   byId("welcome").hidden = !on;
   placeRing();
 }
@@ -85,8 +86,29 @@ function write(element, text) {
   element.replaceChildren();
   text = unspoken(text);
   text.split(/```[^\n]*\n([\s\S]*?)(?:```|$)/).forEach((part, i) => {
-    if (i % 2) element.append(make("pre", "", part.trimEnd())); else writeLines(element, part);
+    if (i % 2) element.append(code(part.trimEnd())); else writeLines(element, part);
   });
+}
+function code(text) {
+  const frame = make("div", "code"), copy = make("button", "", "Copy");
+  copy.type = "button";
+  copy.addEventListener("click", () => copyText(text, copy));
+  frame.append(make("pre", "", text), copy);
+  return frame;
+}
+// Browsers allow navigator.clipboard only at safe addresses. Elsewhere this uses the older way.
+async function copyText(text, button) {
+  const label = button.querySelector("span") ?? button;
+  try {
+    await navigator.clipboard.writeText(text);
+    label.textContent = "Copied";
+  } catch {
+    const box = document.body.appendChild(make("textarea", "unseen", text));
+    box.select();
+    label.textContent = document.execCommand("copy") ? "Copied" : "Press ⌘C";
+    box.remove();
+  }
+  setTimeout(() => (label.textContent = "Copy"), 1500);
 }
 const BLOCKS = [
   [/^#{1,6}\s+(.*)$/, () => "h4"],
@@ -108,7 +130,11 @@ function writeLines(element, part) {
       if (name === "ol") open.start = parseInt(line);
       element.append(open);
     }
-    if (name === "ul" || name === "ol") writeWords(open.appendChild(make("li")), words);
+    if (name === "ul" || name === "ol") {
+      const item = open.appendChild(make("li")), deep = Math.min(4, Math.floor(line.search(/\S/) / 2));
+      if (deep) item.style.marginLeft = `${deep * 1.2}rem`;
+      writeWords(item, words);
+    }
     else if (name === "table") {
       const row = open.appendChild(make("tr"));
       for (const cell of words.split("|")) writeWords(row.appendChild(make(open.children.length > 1 ? "td" : "th")), cell.trim());
@@ -119,9 +145,10 @@ function writeLines(element, part) {
   }
 }
 function writeWords(element, words) {
-  for (const piece of words.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/)) {
+  for (const piece of words.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/)) {
     if (/^`[^`]+`$/.test(piece)) element.append(make("code", "", piece.slice(1, -1)));
     else if (/^\*\*[^*]+\*\*$/.test(piece)) element.append(make("strong", "", piece.slice(2, -2)));
+    else if (/^\*[^*]+\*$/.test(piece)) element.append(make("em", "", piece.slice(1, -1)));
     else if (LINK.test(piece)) element.append(link(...piece.match(LINK).slice(1)));
     else element.append(piece);
   }
@@ -219,16 +246,17 @@ function answerTools(turn, command) {
     speak.querySelector("use").setAttribute("href", on ? "#i-stop" : "#i-sound");
     speak.lastChild.textContent = on ? "Stop" : "Speak";
   };
-  const copy = tool("i-copy", "Copy", async () => {
-    await navigator.clipboard?.writeText(unspoken(command.result.text)).then(() => (copy.lastChild.textContent = "Copied"), () => {});
-    setTimeout(() => (copy.lastChild.textContent = "Copy"), 1500);
-  });
-  row.append(speak);
-  if (navigator.clipboard) row.append(copy); // browsers offer it only at safe addresses
+  const copy = tool("i-copy", "Copy", () => copyText(unspoken(command.result.text), copy));
+  row.append(speak, copy);
   row.append(tool("i-again", "Again", () => busy || sendNext(command.text, false, null, turn), "again"));
   return row;
 }
 
+document.querySelector("main").addEventListener("scroll", event => {
+  const { scrollTop, scrollHeight, clientHeight } = event.target;
+  byId("newest").hidden = !byId("welcome").hidden || scrollHeight - scrollTop - clientHeight < 400;
+}, { passive: true });
+byId("newest").addEventListener("click", () => toBottom());
 const toBottom = () => document.querySelector("main").scrollTo({ top: 1e9, behavior: "smooth" });
 
 /* ---- Sending ---- */
@@ -423,10 +451,10 @@ const HUMAN = [ // name, choice, what to expect
   ["Simple", NATURAL, "Chatterbox Turbo. The quickest. 3 GB"],
   ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. Slower to start. 3 GB"],
   ["VoxCPM2, man", "natural-vox-2", "Studio sound, natural pauses. Slower to start. 3 GB"],
-  ["Orpheus, Tara", "natural-orpheus-1", "Made for human speech, laughs and sighs. 4 GB"],
-  ["Orpheus, Leah", "natural-orpheus-2", "Made for human speech, laughs and sighs. 4 GB"],
-  ["Orpheus, Leo", "natural-orpheus-3", "Made for human speech, laughs and sighs. 4 GB"],
-  ["Orpheus, Dan", "natural-orpheus-4", "Made for human speech, laughs and sighs. 4 GB"],
+  ["Orpheus, Tara", "natural-orpheus-1", "Made for human speech, laughs and sighs. 3 GB"],
+  ["Orpheus, Leah", "natural-orpheus-2", "Made for human speech, laughs and sighs. 3 GB"],
+  ["Orpheus, Leo", "natural-orpheus-3", "Made for human speech, laughs and sighs. 3 GB"],
+  ["Orpheus, Dan", "natural-orpheus-4", "Made for human speech, laughs and sighs. 3 GB"],
   ["Drama, bright", "natural-drama-1", "Many moods. Heavy: 24 GB"],
   ["Drama, warm", "natural-drama-2", "Many moods. Heavy: 24 GB"],
   ["Drama, deep", "natural-drama-3", "Many moods. Heavy: 24 GB"],
@@ -549,7 +577,8 @@ function sayNaturally(words) {
 
 // Speech arrives in pieces, and plays while the rest is still being made on the Mac.
 function makeSpeech(words, signal, later = "", choice = byId("voice").value) { // later: anything you wait for goes first
-  const speech = { pieces: [], over: false, error: null, wake() {}, asked: performance.now(), first: 0, took: 0, seconds: 0 };
+  const slow = /orpheus|drama/.test(choice); // barely quicker than speech, so it needs more in reserve
+  const speech = { slow, pieces: [], over: false, error: null, wake() {}, asked: performance.now(), first: 0, took: 0, seconds: 0 };
   const [voice, speaker = ""] = choice.split("-").slice(1);
   (async () => {
     const reply = await fetch(`/voice?voice=${voice ?? ""}&speaker=${speaker}${later}`, { method: "POST", body: words, signal });
@@ -593,7 +622,8 @@ async function playSpeech(speech, signal) {
     source.buffer = audio.createBuffer(1, wave.length, rate);
     source.buffer.copyToChannel(wave, 0);
     source.connect(volume);
-    at = Math.max(at, audio.currentTime + (i ? 0.05 : 0.12)); // a little in reserve, so it does not stutter
+    // A little in reserve at the start. If it runs dry, wait once for a bigger one instead of stuttering.
+    if (at < audio.currentTime + 0.01) at = audio.currentTime + (i ? 0.4 : speech.slow ? 0.5 : 0.12);
     source.start(at);
     at += source.buffer.duration;
     last = new Promise(done => source.addEventListener("ended", done));
@@ -816,7 +846,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   justOpened = !waiting; // you pressed the button, so the first sentence is for Cauta
   mute(false);
   setState("idle", hint());
-  preparePhrases();
+  if (!waiting) preparePhrases(); // waiting for the name must not load a voice
   mic.port.onmessage = ({ data }) => {
     if (!playing) ring.loud = busy || muted || waiting ? 0 : Math.min(1, data.loud * 8);
     if (line.readyState === WebSocket.OPEN && !onCall && !muted) line.send(data.sound); // also while it speaks, so you can interrupt
@@ -1559,6 +1589,8 @@ async function listChats() {
     if (dayName(chat.touched_at) !== day) rows.push(make("h3", "", day = dayName(chat.touched_at)));
     const row = make("div", "chat"), go = make("button", "", chat.title), name = make("button", "icon"), away = make("button", "icon");
     go.append(make("small", "", `${chat.turns} ${chat.turns === 1 ? "message" : "messages"}, ${new Date(chat.touched_at).toLocaleTimeString([], { timeStyle: "short" })}`));
+    if (chat.summary) go.append(make("small", "about", chat.summary));
+    go.title = chat.summary;
     row.setAttribute("aria-current", chat.id === open);
     go.addEventListener("click", () => openChat(chat.id));
     const change = body => ask(`/conversations/${chat.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

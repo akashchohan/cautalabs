@@ -14,7 +14,7 @@ from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, MEMORY, TOOLS, VOICE, make_app
+from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, MEMORY, STORE, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -701,6 +701,25 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual(memory.search('zebra") --')[:13], "Nothing found")
         day = next(file["name"] for file in memory.list() if file["name"].startswith("days/"))
         self.assertIn("**You:** my sister is Mina", memory.read(day))
+
+    async def test_a_summary_stands_in_for_older_messages(self):
+        await self.log_in()
+        store, keeper = self.client.app[STORE], self.client.app[KEEPER]
+        for number in range(7):
+            await self.send(f"Mina fact {number}")
+        await keeper.work()
+        [chat] = (await (await self.client.get("/conversations")).json())["list"]
+        self.assertEqual((chat["title"], chat["summary"]), ("Sister", "About Mina."))
+        told = (await self.send("ask gemini something"))["result"]["text"]  # a model that joins late
+        self.assertIn("Summary: About Mina.", told)
+        self.assertNotIn("Mina fact 0", told)
+        await self.client.put(f"/conversations/{store.conversation()}", json={"title": "My family"})
+        await self.send("Mina again")
+        await keeper.work()
+        self.assertEqual(store.conversations()[0]["title"], "My family")  # the owner's own name stays
+        await self.client.post("/conversations")
+        told = (await self.send("what were you told"))["result"]["text"]
+        self.assertIn("The end of the previous conversation:\n\nAbout Mina.\nUser: Mina again", told)
 
     async def test_names_in_the_memory_help_the_ears(self):
         memory = self.client.app[MEMORY]

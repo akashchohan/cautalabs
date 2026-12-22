@@ -2,7 +2,7 @@
 
 **Cauta** is a personal agent that runs all day on a Raspberry Pi 5. You type (later speak, later silent speech); the Pi and the Mac act; risky steps need a yes; replies can be spoken.
 
-**To continue, read only `docs/PROGRESS.md`.** Open these when a task needs them: `DESIGN.md` (architecture, vendor terms), `README.md` (layers L0 to L6), `../../../DECISIONS.md` (D-009 to D-022), `../wear/CLAUDE.md` (pendant message format).
+**To continue, read only `docs/PROGRESS.md`.** Open these when a task needs them: `docs/NOTES.md` (details by topic), `DESIGN.md` (architecture, vendor terms), `README.md` (layers L0 to L6), `../../../DECISIONS.md` (D-009 to D-022), `../wear/CLAUDE.md` (pendant message format).
 
 ## How to work
 

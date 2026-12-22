@@ -53,7 +53,9 @@ KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
-LONG_CONVERSATION = 120_000  # tokens; a longer one is summarised in a quiet moment, which keeps answers fast
+# Tokens. A longer conversation is summarised in a quiet moment: every step of an answer reads all of it again, and most
+# of it is old web pages and screens. Gemini reports all steps of an answer together, so its limit is higher.
+LONG_CONVERSATION, LONG_FOR_GEMINI = 40_000, 120_000
 LONGEST_PIECE = 600  # characters of speech in one piece; the page sends a long answer in several
 SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at once
 GUARD = web.AppKey("guard", Guard)
@@ -420,16 +422,19 @@ def catch_up(store: Store, who: str) -> str:
     if not missed:
         return ""
     lines = [f"User: {q[:1000]}\nAssistant: {a[:1500]}" for q, a in missed]
+    if len(missed) == 6 and (summary := store.fact("summary")):  # there was more than these six
+        lines.insert(0, f"Summary: {summary}")
     return "Earlier in this conversation, with another assistant:\n" + "\n".join(lines) + "\n\nNow: "
 
 
 def ending_before(store: Store) -> str:
-    """The last few turns of the conversation before this one."""
+    """What the conversation before this one was about, and how it ended."""
     others = [found for found in store.conversations() if found["id"] != store.conversation()]
     if not others:
         return ""
-    turns = store.turns_after(0, 3, others[0]["id"])
-    return "\n".join(f"User: {q[:600]}\nAssistant: {a[:600]}" for q, a in turns)
+    summary = others[0]["summary"]
+    turns = store.turns_after(0, 1 if summary else 3, others[0]["id"])
+    return "\n".join([summary] * bool(summary) + [f"User: {q[:600]}\nAssistant: {a[:600]}" for q, a in turns])
 
 
 async def list_commands(request: web.Request) -> web.Response:
@@ -794,6 +799,7 @@ async def change_conversation(request: web.Request) -> web.Response:
     store, number, wish = request.app[STORE], int(request.match_info["number"]), await request.json()
     if title := " ".join(str(wish.get("title") or "").split()):
         store.change_conversation(number, title=title[:60])
+        store.save_fact("named", "yes", number)  # the keeper leaves this name alone
     if wish.get("hidden") is True:
         store.change_conversation(number, hidden=1)
         if store.conversation() == number:
@@ -840,7 +846,7 @@ async def shorten(app: web.Application) -> None:
         app[CONTEXT].update(await app[CLAUDE].context())
     last = app[STORE].recent(1)
     usage = last[0]["usage"] if last else None
-    if usage and usage["backend"] == "gemini" and usage["tokens_in"] > LONG_CONVERSATION:
+    if usage and usage["backend"] == "gemini" and usage["tokens_in"] > LONG_FOR_GEMINI:
         keep_session(app[STORE], "gemini", "")  # it starts again with the memory, the note and the last turns
         app[STORE].save_fact("gemini_knows_until", "0")
         await app[GEMINI].open("")

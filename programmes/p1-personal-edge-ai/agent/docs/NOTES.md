@@ -1,0 +1,125 @@
+# Cauta: details, by topic
+
+Open this only when a task touches the topic. The handover is `PROGRESS.md`.
+
+## Listening
+
+Open the voice window with ⌘J (Ctrl+J), or press the ring. It can stay on top of other apps (Chrome's small window) and can start with the page (sound menu).
+
+**Wake by name.** With "Wake when I say “Cauta”" on (sound menu, the usual setting), any open Cauta page listens for the name, without a click, once the browser has microphone permission. Only one page listens at a time. While it waits, sound goes to the Pi and the Mac only, and sentences without the name are dropped. After 60 quiet seconds in a talk it goes back to waiting.
+
+**Talking over Cauta.** It stops in about 0.2 to 0.6 s and answers what you said instead. While it speaks, the last second of sound is compared with the owner's voice every 0.2 s, and "stop", "wait" and similar words count from any voice at the microphone. Weak spot: a lone "Stop" under a loud speaker is sometimes missed (3 of 8 in rehearsal with Turbo, 6 of 8 with VoxCPM2); "Cauta, stop" or a few words work better. Rehearsed with computer voices only.
+
+| Mode | What it does |
+| --- | --- |
+| Smart (usual) | The page decides first: the name "Cauta", a talk just now, or a sentence that sounds like a request. In doubt the sentence goes to Claude Haiku, which may answer exactly `[ignore]`. Then nothing is shown or kept, **but that sentence did go to the cloud** |
+| After "Cauta" | Without the name nothing leaves the author's machines |
+| Everything | Answers every sentence |
+
+A spoken yes counts only from the learned voice; until the author has taught it, Yes must be pressed. The rule for the model is `OVERHEARD` in `core/app.py`.
+
+## Control
+
+The author asked for full control on 2026-12-22, so it is on; "Ask me first" is in the menu at the top right.
+
+- The author's rule of 2026-12-22: do everything at once, ask only before deleting. Cauta also asks before paying (added for safety).
+- Sending and posting go through at once when the author's own words asked for it. They need a Yes when Cauta read a website in the last 10 minutes and the words did not ask for it, because a page can hide instructions. Pi commands then run without internet.
+- `CLAUDE.md` still has the older rule "send, delete, buy and post always need a yes". The author should choose one.
+- Never: typing into password, code or card boxes; claude.ai, the Claude app or Antigravity; Keychain and SSH keys.
+- Volume: some screens do not let the Mac change their volume. Then Cauta changes Spotify, Music or its own browser instead, and says so.
+- The browser is a separate Chrome window. The author signs in there once to the sites Cauta should use. Web addresses open there, not in Safari, unless the author asks for their own browser. Its open tabs go with every question, so "click that story" and "close the BBC tab" mean the right one.
+
+## Screen
+
+`/Applications/Cauta Hands.app` (source `mac/hands/hands.swift`) reads the screen through macOS Accessibility and moves the real cursor; `mac/screen.py` holds the rules. The author gave it both permissions (Accessibility, Screen & System Audio Recording) on 2026-12-22.
+
+- **Do not rebuild it without need** (`mac/hands/build.sh`): macOS then forgets the permissions and the author must switch them on again. The build skips an unchanged source.
+- It must be built for macOS 15 (`-target`). Without that, macOS marked it as unsupported and hid it in System Settings.
+- It looks only when a task needs it, and stops when the author moves the mouse.
+- Never: password boxes and password apps, macOS permission windows, Claude, Antigravity, and Cauta's own page, so it cannot press its own Yes. Terminal and System Settings always need a Yes; so do buttons that delete, pay or send.
+- While a password box is selected it sends no keys at all, also not ⌘W.
+- Known limit: any program running as the author could start Cauta Hands and use its permissions.
+- A model can press a wrong button. It sees the result after each step; in the Calculator test it noticed and corrected itself.
+
+## Lessons that cost time
+
+- **Claude Code:** do not use `--bare`; it does not work with a subscription login. Options that take several values swallow the text after them.
+- **Gemini's login:** outside SSH, `agy` looks for a desktop keyring. `clean_environment()` sets an undocumented switch, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`. Check it when `agy` updates.
+- **Gemini's files:** it saves camera photos as files, so it may read only its own `brain` folder. Private folders are denied by name. Google documents that anything unlisted is refused without a person to ask; that part has not been tested.
+- **Camera:** it turns and follows only while it is switched on. The camera's own "pan" counts the opposite way to the picture. While following, a manual move must switch following off first.
+- **Camera motors** (`core/gimbal.py`): the standard zoom and tilt commands jerk, so it uses the camera's own channel (`/dev/hidraw*`), found by reading its replies. A command gets lost now and then, so `Camera._arrive` looks and sends it again. Never send its firmware or reset messages.
+- **Pages that fill late:** the BBC page read as empty until `_settle` in `mac/browser.py` waited for the page to stand still.
+- **Pi desktop:** after a user switch, the top bar or wallpaper was missing. The likely cause is the Pi's own starter script giving up when the login screen's session ends.
+
+## Voice
+
+| Voice | Size, licence | First sound | Speed | Notes |
+| --- | --- | --- | --- | --- |
+| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 1.1 s | 3.2 times real time | Performs sighs and chuckles |
+| VoxCPM2, woman and man | 3.2 GB | 1.7 s | 2.1 to 2.3 | Makes its own pauses; it does not perform [sigh] or [chuckle] |
+| Orpheus: Tara, Leah, Leo, Dan | 2.2 GB, Apache 2.0 | 0.35 to 0.9 s | 1.05 to 1.25, slower while other programs use the graphics chip | Performs sighs and chuckles; Tara speaks slowly |
+| Drama 3, three speakers | 24 GB, free for personal use | 0.4 s once loaded | 1.0 to 1.4 | Many moods; needs 15 to 26 s to load |
+
+Measured directly on the Mac. The levels in `LEVEL` (`mac/voice.py`) bring every voice to about -16 LUFS; before, speech was about 8 dB too quiet. Try one: `voice.py --try vox-2 out.wav "text"` in `mac/`. Voxtral 3.1 was looked at and left out on 2026-12-22 (author's decision): only through Mistral's servers, not local.
+
+Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB on disk, checksums verified) on the Mac, through `mlx-audio`. It has no voice of its own: the three speakers follow short clips in `~/Library/Application Support/Cauta/voices`, which the model made itself, so no real person is copied. Not in git; without them the voice changes from sentence to sentence. Free for personal use, and commercially under $500k revenue.
+
+The voice copies the *manner* of its clip, not only its sound. The first clips were flat readings, so it sounded robotic; the lively ones replaced them on 2026-12-22 and the old ones are in `voices/before/` (copy them back and restart the voice to undo).
+
+The models write sounds and moods such as [breath], [sigh], [chuckle] or [curious]. The rule is `SPEAKING` in `core/backends/__init__.py`; `SOUNDS` and `MOODS` in `mac/voice.py` translate them. They are performed, not read out, and hidden in the page.
+
+**Only one voice is in memory at a time** (author's wish, 2026-12-22, after 25 + 24 + 3 GB were loaded together). The old one leaves before the next loads, and after 5 unused minutes (`LEAVES`) the last one leaves too. Nothing loads at login. When a talk begins, the chosen voice loads again: Turbo 2 s, VoxCPM2 4 s, Orpheus 5 to 6 s, Drama 15 to 26 s. Measured with the small ones: 2.7 to 3.6 GB while loaded, 0.25 GB afterwards. Never test a big voice while the running program may hold one. Until it leaves, `stay_awake` keeps macOS from putting it to sleep, which once made the first sentence take 8.8 s.
+
+Orpheus runs through its own loop in `mac/voice.py`: it is shrunk from 8 to 4 bits when it loads, and needs the two marks in `BEGIN` before the sound; without them it rambled.
+
+**The graphics chip is shared.** The page's animated background once took 28 to 42% of it and slowed every voice, so the background now stands still. Two copies of Drama at once (a test beside the running one) fill the memory and the Mac starts swapping.
+
+Ideas not tried yet for Drama: its sound decoder at half precision (about 1 GB less), its largest part at 3 bits (about 4.5 GB less; the sound must be compared by ear).
+
+The usual voice is `best` at the end of `mac/voice.py`. 
+
+Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) writes the words while you speak. On the Mac, Qwen3-ASR 1.7B (Apache 2.0) reads the sentence again during the pause, with a short list of names from the memory; its text counts unless it differs too much, because in silence it recites the names. The Jetson has only the first one. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
+
+## Measured (single tries)
+
+| What | Time |
+| --- | --- |
+| Browser to Pi and back | 2.5 ms |
+| Saving a command | 3.9 to 5.0 ms |
+| Claude Sonnet, first words | 0.6 to 1.6 s |
+| Gemini Helium, web search answer | 7.2 s |
+| Claude Haiku: turn the camera, look, answer | 8.7 s |
+| Gemini Helium: look, answer | 14.1 s |
+| Changing Claude's model in an open conversation | 0.003 s (a restart took about 1 s) |
+| Last spoken word to finished text, on the Mac | middle 0.55 s, slowest tenth 1.4 s (92 computer-voice sentences; Jetson before: 0.9 to 1.1 s) |
+| Word errors, 48 commands with names, four computer voices | fast model alone 11.8%, now 2.6%; with people talking behind 17.5%, now 5.6%. Some of the names were on the list, so expect less in real use |
+| The careful reader's extra delay | none measured (0.53 s with and without) |
+| Voice check, 24 people, 2 s of speech | misses the owner 1%, lets a stranger in 1.7% |
+| Stopping an answer | 0.01 s |
+| Summarising a short conversation | 0.5 s |
+| Camera: photo 2560x1440 / closer look | 1.1 s / 2.1 s |
+| Camera: photo when it was off | 0.6 s |
+| Camera: 30 random turns | none missed, middle 1.1 s |
+| Joystick: starts / stands still after letting go | about 0.4 s / 0.3 to 0.7 s |
+| Spoken question: text sent to first sound | 1.5 s for a greeting, 2.3 to 3.0 s for others |
+| A sentence it decides to ignore | 0.6 s |
+| Voice after a quiet minute | 0.7 s |
+| Greeting, first words | 0.6 s |
+| Browser: open Wikipedia, click a link, read, answer | 5.2 s |
+| Browser: open BBC News, read the headline | 4.6 s |
+| Quick Mac command (open an app), no model | 0.1 s |
+| Noting facts after a conversation (in the background) | 4.3 s |
+| Voice: first sound, measured on the Pi | 0.31 to 0.75 s; 1.3 to 1.5 s for the first sentence of a newly chosen speaker |
+| Voice: speed | 1.4 times real time, no gaps |
+| Mac memory | hearing about 3.5 GB, always on; voice 0.25 GB when unused, 2.7 to 3.6 GB with a small one, about 24 GB with Drama 3 |
+
+## Privacy
+
+- Photos are not saved by Cauta. A photo a model looks at goes to that company, and its program keeps a copy in `/home/cauta/.claude` or `.gemini`. The page always shows it too.
+- In Smart listening a sentence near the microphone can go to Claude although it was not meant for Cauta. "After Cauta" prevents this.
+- While it waits for its name, sound goes to the Pi and the Mac only.
+- Models can use the camera only while answering a message. The live view stays between the Pi and the browser.
+- The memory files are sent to whichever company's model answers. Facts are noted by Claude Haiku, which is told never to store passwords or codes.
+- Sound from the microphone goes to the Pi and to the Mac or Jetson only. Only sentences really sent to Cauta are saved, on the Pi (switch in the sound menu). The last 90 s are held in memory, not on disk.
+- When you switch between Claude and Gemini, the new one gets up to 6 recent questions and answers.
+- Speech is made on the Mac and never sent to the cloud.

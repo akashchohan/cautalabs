@@ -19,7 +19,7 @@ if sys.argv[1:] == ["auth", "status"]:
 if "--no-session-persistence" in sys.argv:  # the memory keeper
     job = sys.stdin.read()
     facts = [{"section": "People", "fact": "My sister is called Mina."}] if "Mina" in job else []
-    say(result="Here: " + json.dumps({"add": facts, "remove": [], "now": "Planning a trip."}))
+    say(result="Here: " + json.dumps({"add": facts, "remove": [], "now": "Planning a trip.", "title": "Sister", "summary": "About Mina."}))
     sys.exit()
 
 effort = sys.argv[sys.argv.index("--effort") + 1]
