@@ -23,6 +23,7 @@ from core.backends.gemini import Gemini
 from core.bulb import BulbError, Light
 from core.camera import DIRECTIONS, Camera, CameraError
 from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
+from core.diary import CHOICES, Diary
 from core.gimbal import HEARING, GimbalError
 from core.keeper import Keeper
 from core.link import Link, LinkError
@@ -57,6 +58,7 @@ MAC = web.AppKey("mac", Link)
 MEMORY = web.AppKey("memory", Memory)
 KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
+DIARY = web.AppKey("diary", Diary)
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, waits or talks
 MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
@@ -385,7 +387,8 @@ async def glance(request: web.Request) -> web.Response:
 
     town = app[STORE].setting("town")
     sky, lamp = await asyncio.gather(sky_over(town) if town else asyncio.sleep(0), light(), return_exceptions=True)
-    facts = {"weather": sky, "lamp": lamp, "reminder": next(iter(app[REMINDERS].coming()), None)}
+    today = round(app[DIARY].minutes(datetime.now().date().isoformat())) if app[DIARY].choice != "off" else 0
+    facts = {"weather": sky, "lamp": lamp, "reminder": next(iter(app[REMINDERS].coming()), None), "diary": {"minutes": today} if today >= 5 else None}
     return web.json_response({name: fact for name, fact in facts.items() if isinstance(fact, dict)})
 
 
@@ -454,7 +457,8 @@ async def ask_model(
         tabs = "" if overheard is not None else await open_tabs(app)
         question = catch_up(store, who) + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{text}"
         if known != version:
-            question = memory.briefing(new_conversation=not known, before=ending_before(store)) + question
+            days = "" if known else app[DIARY].recent()
+            question = memory.briefing(new_conversation=not known, before=ending_before(store), days=days) + question
         backend = app[CLAUDE] if who == "claude" else app[GEMINI]
         tools.tell, tools.question = tell, text  # its tools work only during this question
         tools.stronger = hand_over if choice.may_hand_over else None
@@ -587,6 +591,8 @@ async def show_status(request: web.Request) -> web.Response:
             "reach": store.setting("reach", "room"),
             "keep_voice": store.setting("keep_voice", "yes"),
             "lend": store.setting("lend", "no"),
+            "diary": request.app[DIARY].choice,
+            "diary_drive": store.setting("diary_drive", "no"),
             "light": request.app[LIGHT].known,
             "recordings": request.app[RECORDINGS].count(),
             "mac": request.app[MAC].connected,
@@ -599,7 +605,7 @@ async def save_choice(request: web.Request) -> web.Response:
     name, value = request.match_info["name"], request.match_info["value"]
     model = request.app[STORE].setting("model", "auto")
     efforts = OFFERED.get(model, EFFORTS)
-    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no"), "lend": ("yes", "no"), "reach": tuple(HEARING)}.get(name, ()):
+    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no"), "lend": ("yes", "no"), "diary": CHOICES, "diary_drive": ("yes", "no"), "reach": tuple(HEARING)}.get(name, ()):
         raise web.HTTPBadRequest(text="Unknown choice")
     # Each model remembers its own effort.
     request.app[STORE].save_setting(f"effort_{model}" if name == "effort" else name, value)
@@ -1029,6 +1035,22 @@ async def list_reminders(request: web.Request) -> web.Response:
     return web.json_response(request.app[REMINDERS].coming())
 
 
+async def think_about_day(app: web.Application, day: str, page: str) -> None:
+    try:
+        app[DIARY].add_thought(day, await app[KEEPER].think_about(page))
+    except (BackendError, ValueError, KeyError, TypeError, AttributeError) as error:
+        logging.warning("Nobody thought about the day: %s", type(error).__name__)
+
+
+async def forget_diary(request: web.Request) -> web.Response:
+    """The last hour, or whatever is asked: gone from the list and from the day's page."""
+    try:
+        hours = min(24.0, max(0.0, float(request.query.get("hours", "1"))))
+    except ValueError:
+        raise web.HTTPBadRequest(text="Send a number of hours")
+    return web.json_response({"gone": request.app[DIARY].forget(hours)})
+
+
 async def remove_reminder(request: web.Request) -> web.Response:
     request.app[REMINDERS].remove(int(request.match_info["number"]))
     return web.json_response(request.app[REMINDERS].coming())
@@ -1047,6 +1069,8 @@ async def approve(request: web.Request) -> web.Response:
 
 
 async def memory_files(request: web.Request) -> web.Response:
+    if request.app[DIARY].choice != "off":
+        request.app[DIARY].write(datetime.now().date().isoformat())  # today is always in the list, up to this minute
     return web.json_response(request.app[MEMORY].list())
 
 
@@ -1161,6 +1185,7 @@ async def warm_up(app: web.Application) -> None:
     except BackendError as error:
         logging.warning("%s. Fixed commands still work.", error)
     app[REMINDERS].task = asyncio.create_task(app[REMINDERS].run())
+    app[DIARY].task = asyncio.create_task(app[DIARY].run())
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
     if app[STORE].setting("lend", "no") == "yes":
         app[LENDING]["task"] = asyncio.create_task(lend_webcam(app))
@@ -1171,6 +1196,7 @@ async def close_all(app: web.Application) -> None:
     await app[TOOLS].stop()
     app[KEEPER].stop()
     app[REMINDERS].task.cancel()
+    app[DIARY].task.cancel()
     if lending := app[LENDING].get("task"):
         lending.cancel()
     for link in (VOICE, EARS, MAC_EARS, MAC):
@@ -1211,6 +1237,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[PAGES] = {}
     app.on_shutdown.append(say_goodbye)
     app[REMINDERS] = app[TOOLS].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
+    app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
     app[GUARD] = Guard()
     app[PASSWORD] = database.parent / "password"
     app[GEMINI] = Gemini(
@@ -1267,6 +1294,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_put("/page", page_choices)
     app.router.add_put("/owner", save_owner)
     app.router.add_get("/reminders", list_reminders)
+    app.router.add_delete("/diary", forget_diary)
     app.router.add_delete(r"/reminders/{number:\d+}", remove_reminder)
     app.router.add_static("/web", WEB)
     return app

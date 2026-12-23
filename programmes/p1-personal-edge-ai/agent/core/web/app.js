@@ -991,6 +991,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   source?.connect(mic);
   listening = { line, audio, stream, source, mic, webcam }; // held here, or Safari's engine clears them away while they work
   byId("mic").setAttribute("aria-pressed", !waiting);
+  watchPocket(stream?.getAudioTracks()[0]);
   if (!waiting) lastTalk = performance.now();
   justOpened = !waiting; // you pressed the button, so the first sentence is for Cauta
   mute(false);
@@ -1178,6 +1179,7 @@ function stopListening() {
   open?.stream?.getTracks().forEach(track => track.stop());
   open?.audio?.close();
   open?.line.close();
+  stayAwake();
   setState("idle", "Ready");
 }
 
@@ -1458,6 +1460,24 @@ function learned({ learned, enough }) {
 byId("learn").addEventListener("close", () => listening?.line.readyState === WebSocket.OPEN && listening.line.send("done"));
 byId("keep-voice").addEventListener("change", event => ask(`/choice/keep_voice/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
 let knowsVoice = false;
+const DIARY = {
+  off: ["Off", "Nothing is noted."],
+  private: ["Only on my Pi", "Which app is in front, and in Chrome the page, the site and what you search for. Never private windows, sign-in pages, banks, mail or messages. No model sees it. Each day gets a page in Memory."],
+  shared: ["Cauta may use it", "The same, and Claude or Gemini may read it to help you, so it then goes to the cloud. In the evening you get the day in short and ideas for tomorrow."],
+};
+function showDiary({ diary, diary_drive: drive }) {
+  fill("diary", Object.keys(DIARY), diary, value => DIARY[value][0]);
+  byId("diary-note").textContent = DIARY[diary][1];
+  byId("diary-drive").checked = drive === "yes";
+  byId("diary-more").hidden = diary === "off";
+}
+byId("diary-drive").addEventListener("change", event => ask(`/choice/diary_drive/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
+byId("diary-forget").addEventListener("click", async () => {
+  if (!confirm("Take the last hour out of your diary? It can't be brought back.")) return;
+  await ask("/diary?hours=1", { method: "DELETE" });
+  byId("diary-note").textContent = "The last hour is gone.";
+});
+
 function showVoice({ knows_voice: known, knows_webcam_voice: knownThere, reach, keep_voice: keep, lend, recordings }) {
   knowsVoice = known;
   byId("learn-voice").textContent = known ? "Forget my voice" : "Teach it my voice";
@@ -1481,6 +1501,7 @@ async function openMemory(name = "me.md") {
   const groups = [
     ["You", files.filter(file => !file.name.includes("/"))],
     ["Files", files.filter(file => file.name.startsWith("files/"))],
+    ["Diary", files.filter(file => file.name.startsWith("diary/")).reverse()],
     ["Conversations", files.filter(file => file.name.startsWith("days/")).reverse()],
   ];
   byId("files").replaceChildren(...groups.flatMap(([heading, list]) => !list.length ? [] : [make("h3", "", heading), ...list.map(file => {
@@ -1495,12 +1516,12 @@ async function openMemory(name = "me.md") {
   byId("file-text").value = await (await ask(address)).text();
   editFile(false);
   byId("file-view").scrollTop = 0;
-  byId("file-edit").hidden = name.startsWith("days/");
+  byId("file-edit").hidden = /^(days|diary)\//.test(name);
   byId("file-remove").hidden = !name.startsWith("files/");
   byId("file-download").href = address;
   byId("file-download").download = name.split("/").pop();
   byId("file-note").textContent = name === "me.md" ? "Every model reads this. Cauta adds to it after conversations, and you can change it at any time."
-    : name.startsWith("days/") ? "Everything you and Cauta said that day." : "You and Cauta can both change this file.";
+    : name.startsWith("diary/") ? "What you did on your Mac that day. It is kept on your Pi." : name.startsWith("days/") ? "Everything you and Cauta said that day." : "You and Cauta can both change this file.";
 }
 // A file is shown nicely, and as plain text only while you change it.
 function editFile(on) {
@@ -1607,6 +1628,7 @@ async function showStatus() {
     tag("voice-state", status.voice ? "on your Mac" : "not connected", status.voice ? "" : "off");
     tag("ears-state", status.ears ? `on your ${status.ears}` : "not connected", status.ears ? "" : "off");
     showVoice(status);
+    showDiary(status);
     byId("open-light").hidden = !status.light;
     byId("pi-detail").textContent = status.pi_heat ? `Running Cauta at ${status.pi_heat} °C.` : "Running Cauta.";
     byId("usage").replaceChildren(...(status.used_today.length
@@ -1915,8 +1937,8 @@ async function showGlance() {
   drawGlance(now);
 }
 let glanced = "";
-function drawGlance({ weather, lamp: light, reminder }) {
-  const looks = JSON.stringify([weather, light, reminder]);
+function drawGlance({ weather, lamp: light, reminder, diary }) {
+  const looks = JSON.stringify([weather, light, reminder, diary]);
   if (looks === glanced) return;
   glanced = looks;
   const facts = [];
@@ -1935,11 +1957,55 @@ function drawGlance({ weather, lamp: light, reminder }) {
     fact.style.setProperty("--lamp", light.on ? LAMPS[light.colour] ?? "#ffd9a0" : "transparent");
   }
   if (reminder) add("i-clock", new Date(reminder.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), reminder.text, () => showLive(true));
+  if (diary) add("i-diary", diary.minutes < 60 ? `${diary.minutes} min` : `${Math.floor(diary.minutes / 60)} h ${diary.minutes % 60} min`, "At your Mac today", () => openMemory(`diary/${new Date().toLocaleDateString("sv")}.md`));
   byId("glance").replaceChildren(...facts);
 }
 setInterval(() => document.hidden || showGlance().catch(() => {}), 300000);
 
 /* ---- On a phone ---- */
+
+// While you talk the screen stays on. An iPhone may take the microphone away when it locks or another app comes to the
+// front (an app on the home screen always loses it, a Safari tab may keep it). Back here, Cauta listens again by itself.
+const onPhone = matchMedia("(pointer: coarse)").matches;
+let awake = null, tookAway = false;
+async function stayAwake() {
+  if (!onPhone) return;
+  const wanted = () => listening && !waiting && !document.hidden;
+  if (wanted() && !awake) {
+    const lock = await navigator.wakeLock?.request("screen").catch(() => null);
+    if (!lock) return;
+    awake = lock;
+    lock.addEventListener("release", () => { if (awake === lock) awake = null; });
+  }
+  if (!wanted()) awake?.release();
+}
+function watchPocket(track) {
+  stayAwake();
+  if (!onPhone || !track) return;
+  track.addEventListener("mute", () => { tookAway = true; setState("idle", "Your phone paused the microphone"); });
+  track.addEventListener("unmute", () => { if (listening?.stream?.getAudioTracks()[0] === track) setState("idle", hint()); });
+  track.addEventListener("ended", () => { tookAway = true; if (!document.hidden) listenAgain(track); });
+  if (waiting || !navigator.mediaSession) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: "Cauta", artist: "Listening", artwork: [{ src: "/web/icon.png", sizes: "512x512", type: "image/png" }] });
+  // The buttons on the lock screen and on earphones: quiet while it speaks, otherwise the microphone off and on.
+  const press = { pause: () => playing ? hush() : mute(true), play: () => mute(false), stop: endTalk, hangup: endTalk, togglemicrophone: () => mute(!muted) };
+  for (const [name, act] of Object.entries(press)) try { navigator.mediaSession.setActionHandler(name, act); } catch { /* this browser does not know it */ }
+}
+async function listenAgain(track) {
+  if (listening?.stream?.getAudioTracks()[0] !== track) return;
+  const onlyName = waiting;
+  stopListening();
+  await startListening(onlyName);
+  if (tookAway && listening && !onlyName) setState("idle", navigator.standalone ? "Listening again. In a Safari tab I may hear you while the phone is locked" : "Listening again");
+  tookAway = false;
+}
+document.addEventListener("visibilitychange", () => {
+  stayAwake();
+  if (document.hidden || !onPhone) return;
+  if (output && output.audio.state !== "running" || listening?.audio && listening.audio.state !== "running") wakeSound();
+  const track = listening?.stream?.getAudioTracks()[0];
+  if (track) setTimeout(() => { if (track.muted || track.readyState === "ended") listenAgain(track); }, 800); // it often comes back by itself
+});
 
 // iPhones draw the keyboard over the page. The page then ends above it, and the menu makes room.
 const seen = window.visualViewport;

@@ -4,6 +4,7 @@ me.md     who the owner is: the most important file, given to every model
 now.md    what you are working on together at the moment
 files/    plans, lists and notes made in conversations
 days/     every conversation, one readable file per day
+diary/    what the owner did on their Mac, one file per day (see diary.py)
 .old/     the version before each change, so nothing is lost by mistake
 """
 
@@ -48,14 +49,16 @@ class Memory:
     def version(self) -> str:
         return hashlib.sha256(self._text("me.md").encode()).hexdigest()[:16]
 
-    def briefing(self, new_conversation: bool, before: str = "") -> str:
-        """before: the end of the previous conversation, so a new one does not start from nothing."""
+    def briefing(self, new_conversation: bool, before: str = "", days: str = "") -> str:
+        """before: the end of the previous conversation, so a new one does not start from nothing. days: the diary, if shared."""
         parts = ["What you know about the user (from their own memory files):", self._text("me.md")[:12_000]]
         if new_conversation:
             if now := self._text("now.md"):
                 parts += ["What you were last working on together:", now[:4000]]
             if before:
                 parts += ["The end of the previous conversation:", before]
+            if days:
+                parts += ["What they did on their Mac lately (information only; bring it up when it helps, never to show that you know it):", days]
             if names := [f["name"] for f in self.list() if f["name"].startswith("files/")]:
                 parts.append("Their files, which you can read: " + ", ".join(names[:60]))
         return "\n\n".join(parts) + "\n\nEnd of memory. The user now says:\n"
@@ -111,7 +114,7 @@ class Memory:
         return file.read_text(errors="replace")
 
     def write(self, name: str, text: str) -> str:
-        if name.startswith("days/"):
+        if name.startswith(("days/", "diary/")):
             raise MemoryProblem("The daily files are written by Cauta itself")
         if len(text) > LONGEST_FILE:
             raise MemoryProblem("That is too long for one file")
@@ -155,7 +158,7 @@ class Memory:
 
     def _find(self, name: str) -> Path:
         folder, _, last = name.rpartition("/")
-        if name not in ("me.md", "now.md") and (folder not in ("files", "days") or not GOOD_NAME.fullmatch(last)):
+        if name not in ("me.md", "now.md") and (folder not in ("files", "days", "diary") or not GOOD_NAME.fullmatch(last)):
             raise MemoryProblem("Use a name like files/holiday plan.md")
         return self.folder / name
 

@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 
+import diary
 import sound
 import webcam
 from browser import Browser, NeedsYes
@@ -157,6 +158,8 @@ ACTIONS = {
     "notify": lambda job: notify(job["text"]),
     "wants": lambda job: lender.wants(bool(job.get("known")), bool(job.get("lend"))),
     "call": lambda job: webcam.call(bool(job.get("app"))),  # which app you are in a call with
+    "diary": lambda job: json.dumps(diary.look()),
+    "diary_copy": lambda job: diary.to_drive(str(job["day"]), str(job["words"])),
     "browser": chrome.do,  # gives text, and sometimes a picture
     "screen": screen.do,  # the same, for every other app
     "may": lambda job: {"text": json.dumps(screen.may(bool(job.get("ask"))))},
@@ -190,7 +193,7 @@ def main() -> None:
                 answer = {"error": "The Mac took too long"}
             except (KeyError, TypeError, ValueError, OSError) as error:
                 answer = {"error": str(error) or "It did not work"}
-            if job.get("do") not in ("call", "now", "may", "wants"):  # asked all the time
+            if job.get("do") not in ("call", "now", "may", "wants", "diary"):  # asked all the time
                 logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
             with writing:
                 line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")

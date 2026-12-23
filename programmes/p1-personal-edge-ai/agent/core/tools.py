@@ -76,8 +76,8 @@ TOOLS = {
         ["words"],
     ),
     "read_file": (
-        "Read one of the user's files, or a whole day of conversation.",
-        {"name": ("string", "such as files/plan.md, days/2026-12-22.md, me.md or now.md")},
+        "Read one of the user's files, a whole day of conversation (days/), or the diary of what they did on their Mac that day (diary/).",
+        {"name": ("string", "such as files/plan.md, days/2026-12-22.md, diary/2026-12-22.md, me.md or now.md")},
         ["name"],
     ),
     "write_file": (
@@ -433,6 +433,10 @@ class Tools:
 
     async def _read_file(self, name: str) -> str:
         await self._working(f"Reading {name}")
+        if name.startswith("diary/"):
+            if self.memory.store.setting("diary", "off") != "shared":
+                raise MemoryProblem("The user keeps the diary to themselves. They can share it with you in Settings, under Your diary")
+            self.saw_web()  # page titles come from websites
         return self.memory.read(name)[:30_000]
 
     async def _write_file(self, name: str, text: str) -> str:

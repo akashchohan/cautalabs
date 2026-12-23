@@ -20,6 +20,7 @@
   <svg hidden>
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/></symbol>
+    <symbol id="i-diary" viewBox="0 0 24 24"><path d="M7 4h11v16H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4v16M12.500 9h3M12.500 12.500h3"/></symbol>
     <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -250,6 +251,15 @@
     <article>
       <h3>Appearance</h3>
       <div id="theme" class="segments" role="radiogroup" aria-label="Appearance"></div>
+    </article>
+    <article>
+      <h3>Your diary</h3>
+      <div id="diary" class="segments" role="radiogroup" aria-label="Your diary"></div>
+      <p id="diary-note"></p>
+      <div id="diary-more" hidden>
+        <label class="switch"><span>Also put each day in my Google Drive</span><input type="checkbox" id="diary-drive" role="switch"></label>
+        <div class="actions"><button id="diary-forget">Forget the last hour</button></div>
+      </div>
     </article>
     <article>
       <h3>Your Mac's screen</h3>

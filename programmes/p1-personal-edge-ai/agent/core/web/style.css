@@ -123,6 +123,7 @@ option, optgroup { background: var(--solid); }
 .wide { background: var(--tone); border-radius: .9rem; padding: .55rem; margin-top: .7rem; }
 .wide:hover { background: var(--tone-2); }
 .switch { display: flex; justify-content: space-between; align-items: center; cursor: pointer; margin: 0 !important; }
+#diary-more { margin-top: .9rem; } #diary-more .actions { margin-top: .8rem; }
 .switch input { appearance: none; width: 2.9rem; height: 1.7rem; border-radius: 1rem; background: var(--tone-2); position: relative; margin: 0; cursor: pointer; transition: background .25s; }
 .switch input::after { content: ""; position: absolute; inset: .22rem auto .22rem .22rem; aspect-ratio: 1; border-radius: 50%; background: #fff; transition: translate .45s var(--spring); }
 .switch input:checked { background: var(--home); box-shadow: 0 0 .9rem color-mix(in srgb, var(--home) 45%, transparent); }
@@ -457,7 +458,7 @@ body.pip #talk-pin, body.pip #talk-small { display: none; }
   dialog:not(#camera)::before, #live::before { content: ""; display: block; width: 2.4rem; height: .3rem; border-radius: 1rem; background: var(--tone-2); margin: -.4rem auto .6rem; }
   #live::before { margin: .6rem auto -.4rem; }
   .top { touch-action: none; }
-  .steer { flex-direction: column; } .shelf { grid-template: minmax(0, 10rem) minmax(0, 1fr) / 1fr; }
+  .steer { flex-direction: column; } .shelf { grid-template: minmax(0, 27dvh) minmax(0, 1fr) / 1fr; }
   /* Talking: only the ring and the words, over the whole screen. */
   #talk { inset: 0; width: auto; height: 100dvh; max-height: none; align-self: stretch; border: 0; border-radius: 0; z-index: 8; padding: calc(.8rem + var(--top)) 1.3rem calc(1.2rem + var(--bottom)); align-content: space-between; --glass: var(--page); -webkit-backdrop-filter: none; backdrop-filter: none; animation: fade .3s; }
   #talk-stage { width: min(68vw, 38dvh); margin: 0; }
