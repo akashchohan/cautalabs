@@ -37,6 +37,9 @@ final class Ear {
         }
     }
 
+    /// For the Pi, so the page and Cauta's answers know it too.
+    var short: String { state == .off ? "" : state == .near ? "connected" : "not near" }
+
     /// How much louder the board makes the voice: each step doubles it.
     func gain(_ step: Int) { news["gain"] = "\(step)"; radio.order("G\(step)") }
 

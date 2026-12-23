@@ -51,6 +51,10 @@
     <symbol id="i-cloudy" viewBox="0 0 24 24"><path d="M7 18.500a4 4 0 0 1-.500-8 6 6 0 0 1 11.500 1.500 3.300 3.300 0 0 1-.500 6.500z"/></symbol>
     <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 14.500a4 4 0 0 1-.500-8A6 6 0 0 1 18 8a3.300 3.300 0 0 1-.500 6.500M8.500 17.500l-1 3M12.500 17.500l-1 3M16.500 17.500l-1 3"/></symbol>
     <symbol id="i-name" viewBox="-19 -181 1166 300" overflow="visible"><path d="M169.5 -71.9A100 100 0 1 0 169.5 71.9M453.5 0A100 100 0 1 0 453.5 .1M453.5 -100V100M537.5 -100V14A86 86 0 0 0 709.5 14M709.5 -100V100M818.9 -162V100M772.9 -100H864.9M1128.4 0A100 100 0 1 0 1128.4 .1M1128.4 -100V100"/></symbol>
+    <symbol id="i-glasses" viewBox="0 0 24 24"><circle cx="6.800" cy="13.500" r="3.800"/><circle cx="17.200" cy="13.500" r="3.800"/><path d="M10.600 13a1.600 1.600 0 0 1 2.800 0M3.200 12.500L4.500 7M20.800 12.500L19.500 7"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.600"/><path d="M11 17.800h2"/></symbol>
+    <symbol id="i-mac" viewBox="0 0 24 24"><rect x="4.500" y="5" width="15" height="10.500" rx="2"/><path d="M2.500 19h19"/></symbol>
+    <symbol id="i-pi" viewBox="0 0 24 24"><rect x="6.500" y="6.500" width="11" height="11" rx="2.200"/><path d="M10 3.500v3M14 3.500v3M10 17.500v3M14 17.500v3M3.500 10h3M3.500 14h3M17.500 10h3M17.500 14h3"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   </svg>
   <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -250,6 +254,10 @@
 
   <dialog id="settings" class="glass" aria-label="Settings">
     <div class="top"><h2>Settings</h2><button class="icon close" aria-label="Close settings"><svg><use href="#i-close"/></svg></button></div>
+    <article id="devices-card" hidden>
+      <h3>Your devices</h3>
+      <div id="devices"></div>
+    </article>
     <article>
       <h3>You</h3>
       <label class="field">Your name<input id="your-name" maxlength="40" autocomplete="off" placeholder="What Cauta calls you"></label>

@@ -92,6 +92,7 @@ final class Cauta {
     @ObservationIgnored private var clock: Task<Void, Never>?
 
     private init() {
+        _ = Ear.shared // it connects by itself when it is near
         signedIn = pi.isSignedIn
         UIDevice.current.isBatteryMonitoringEnabled = true
         stays = UserDefaults.standard.object(forKey: "stays") as? Bool ?? true
@@ -159,6 +160,9 @@ final class Cauta {
         if let weather = day["weather"] as? [String: Any], let now = weather["now"] as? Double { parts.append("\(Int(now.rounded()))°, \(weather["sky"] as? String ?? "")") }
         if let next = day["reminder"] as? [String: Any], let text = next["text"] as? String, let due = (next["due"] as? String).flatMap({ Reminders.time($0) }) {
             parts.append("\(text)  ·  \(due.formatted(Calendar.current.isDateInToday(due) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))")
+        }
+        if let glasses = Device.list(try? await pi.ask("devices")).first(where: { $0.kind == "glasses" }), let percent = glasses.percent {
+            parts.append(["Glasses \(percent)%", glasses.about].filter { !$0.isEmpty }.joined(separator: ", "))
         }
         glance = parts.joined(separator: "\n")
     }

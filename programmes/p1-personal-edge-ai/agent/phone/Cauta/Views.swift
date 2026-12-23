@@ -203,8 +203,9 @@ struct Home: View {
     private var talk: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                ForEach(Array(cauta.turns.enumerated()), id: \.element.id) { number, turn in
-                    if number == 0 || !Calendar.current.isDate(turn.time, inSameDayAs: cauta.turns[number - 1].time) { Text(day(turn.time)).font(.cauta(.footnote)).foregroundStyle(Color.soft).padding(.horizontal, 14).padding(.vertical, 7).background(.primary.opacity(0.06), in: Capsule()).frame(maxWidth: .infinity) }
+                let turns = cauta.turns // the same list for every row: one that leaves the page must not look into a newer, shorter one
+                ForEach(Array(turns.enumerated()), id: \.element.id) { number, turn in
+                    if number == 0 || !Calendar.current.isDate(turn.time, inSameDayAs: turns[number - 1].time) { Text(day(turn.time)).font(.cauta(.footnote)).foregroundStyle(Color.soft).padding(.horizontal, 14).padding(.vertical, 7).background(.primary.opacity(0.06), in: Capsule()).frame(maxWidth: .infinity) }
                     TurnView(turn: turn, newest: turn.id == cauta.turns.last?.id).equatable()
                 }
             }.padding(.horizontal, 14).padding(.vertical, 14)

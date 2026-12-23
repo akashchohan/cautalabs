@@ -24,7 +24,7 @@ enum Hands {
             case "add_event": return ["text": try await add(words, at: job["when"] as? String ?? "", minutes: job["minutes"] as? Double ?? 60)]
             case "battery":
                 let phone = UIDevice.current
-                return ["text": "\(Int(phone.batteryLevel * 100))%\(phone.batteryState == .unplugged ? "" : ", charging")\(ProcessInfo.processInfo.isLowPowerModeEnabled ? ", Low Power Mode" : "")"]
+                return ["text": "\(Int(phone.batteryLevel * 100))%\(phone.batteryState == .unplugged ? "" : ", charging")\(ProcessInfo.processInfo.isLowPowerModeEnabled ? ", Low Power Mode" : "")", "ear": await Ear.shared.short]
             case "copy": UIPasteboard.general.string = words; return ["text": "It is on the iPhone's clipboard."]
             default: throw Problem(words: "This version of the app cannot do that yet")
             }

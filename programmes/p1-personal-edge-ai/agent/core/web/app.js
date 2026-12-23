@@ -1992,7 +1992,7 @@ byId("chat-words").addEventListener("input", listChats);
 placeChats();
 
 byId("open-settings").addEventListener("click", () => showPeople().catch(() => {}));
-byId("open-settings").addEventListener("click", () => { byId("settings").showModal(); showStatus(); showScreen(); });
+byId("open-settings").addEventListener("click", () => { byId("settings").showModal(); showStatus(); showScreen(); showDevices().catch(() => {}); });
 document.querySelectorAll("dialog").forEach(dialog => {
   dialog.querySelector(".close").addEventListener("click", () => dialog.close());
   dialog.addEventListener("click", event => event.target === dialog && dialog.close()); // the dark area around it
@@ -2010,13 +2010,35 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
 async function showGlance() {
   if (byId("welcome").hidden) return;
   drawGlance(JSON.parse(localStorage.getItem("glance") ?? "{}")); // at once, as it was last time
-  const now = await (await ask("/glance")).json();
+  const [now, devices] = await Promise.all(["/glance", "/devices"].map(async path => (await ask(path)).json()));
+  now.batteries = devices.filter(one => one.percent != null);
   localStorage.setItem("glance", JSON.stringify(now));
   drawGlance(now);
 }
+// Your devices, with their batteries. The start page shows only what has a battery.
+function howIs(one) {
+  const until = one.until && new Date(one.until * 1000), hours = until && (until - Date.now()) / 3600000;
+  return [one.charging ? "charging" : until && hours > 0 ? hours > 20 ? "lasts more than a day" : `until about ${until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "",
+    one.at && Date.now() / 1000 - one.at > 1200 ? `at ${new Date(one.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "", one.about].filter(Boolean).join(", ");
+}
+async function showDevices() {
+  const list = await (await ask("/devices")).json();
+  byId("devices").replaceChildren(...list.map(one => {
+    const row = make("div", "device");
+    row.innerHTML = `<svg><use href="#i-${{ ear: "mic" }[one.kind] ?? one.kind}"/></svg><b></b><span></span><small></small>`;
+    row.children[1].textContent = one.name;
+    row.children[2].textContent = one.percent != null ? `${one.percent}%` : "";
+    row.children[3].textContent = howIs(one);
+    if (one.percent != null) { row.style.setProperty("--much", `${one.percent}%`); row.append(make("i", one.percent <= 20 && !one.charging ? "low" : "")); }
+    else row.classList.toggle("away", one.on === false || !("on" in one));
+    return row;
+  }));
+  byId("devices-card").hidden = !list.length;
+}
+
 let glanced = "";
-function drawGlance({ weather, lamp: light, reminder, diary, idea }) {
-  const looks = JSON.stringify([weather, light, reminder, diary, idea]);
+function drawGlance({ weather, lamp: light, reminder, diary, idea, batteries = [] }) {
+  const looks = JSON.stringify([weather, light, reminder, diary, idea, batteries]);
   if (looks === glanced) return;
   glanced = looks;
   const facts = [];
@@ -2034,6 +2056,7 @@ function drawGlance({ weather, lamp: light, reminder, diary, idea }) {
     const fact = add("i-light", light.on ? title(light.colour || "On") : "Light off", light.on ? `${light.brightness}%` : "Tap to switch on", async () => { await lamp({ on: !light.on }); showGlance(); });
     fact.style.setProperty("--lamp", light.on ? LAMPS[light.colour] ?? "#ffd9a0" : "transparent");
   }
+  for (const one of batteries) add(`i-${one.kind}`, `${one.percent}%`, [one.name, howIs(one)].filter(Boolean).join(", "), () => byId("open-settings").click());
   if (reminder) add("i-clock", new Date(reminder.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), reminder.text, () => showLive(true));
   if (diary) add("i-diary", diary.minutes < 60 ? `${diary.minutes} min` : `${Math.floor(diary.minutes / 60)} h ${diary.minutes % 60} min`, "At your Mac today", () => openMemory(`diary/${new Date().toLocaleDateString("sv")}.md`));
   if (idea) add("i-work", "For today", idea.text, () => busy || sendNext(`You suggested for today: ${idea.text} Help me with that.`));

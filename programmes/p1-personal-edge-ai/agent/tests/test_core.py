@@ -613,6 +613,20 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual((await ask("POST", "/note", json={"why": "battery", "battery": 58, "lit": 12}))[0], 200)
         self.assertIn('"battery": 58', (app[RECORDINGS].folder.parent / "glasses-battery.log").read_text())
         self.assertEqual((app[RECORDINGS].folder.parent / "glasses.log").read_text(), kept)
+        with patch.object(phone, "ask", AsyncMock(return_value={"text": "82%", "ear": "connected"})):
+            mine_all = await (await self.client.get("/devices", cookies={"cauta_token": GOOD})).json()
+        self.assertEqual([(one["name"], one.get("percent"), one.get("on")) for one in mine_all][:3], [("Glasses", 58, None), ("iPhone", 82, None), ("Cauta Ear", None, True)])
+        with patch("core.app.announce", AsyncMock()) as told:
+            for percent in (21, 20, 19):
+                await ask("POST", "/note", json={"why": "battery", "battery": percent, "charging": False})
+            await asyncio.sleep(0.01)
+            told.assert_called_once()
+            self.assertIn("20%", told.call_args[0][1]["text"])
+            (app[RECORDINGS].folder.parent / "glasses-battery.log").write_text("")
+            await ask("POST", "/note", json={"why": "battery", "battery": 58})
+        app[TOOLS].tell = AsyncMock()
+        self.assertIn("Glasses: 58%\niPhone: 82%\nCauta Ear: connected", await app[TOOLS]._devices())
+        phone.battery = None
         with patch.object(phone, "ask", AsyncMock(return_value={"text": "55%"})):  # opening the app is enough
             async with self.client.get("/news?page=phone-1", cookies={"cauta_token": GOOD}):
                 await asyncio.sleep(0.05)

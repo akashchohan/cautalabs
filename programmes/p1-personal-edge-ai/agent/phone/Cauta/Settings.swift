@@ -26,12 +26,17 @@ struct SettingsView: View {
     @State private var all = false
     @State private var note = ""
     @State private var sample = Sample()
+    @State private var devices: [Device] = []
 
     var body: some View {
         @Bindable var cauta = cauta
         NavigationStack {
             List {
                 Group {
+                Section {
+                    ForEach([Device.phone] + devices) { DeviceRow(device: $0) }
+                    EarRows()
+                } header: { head("Your devices") }
                 Section {
                     ForEach(Speaker.all) { speaker in
                         HStack(spacing: 14) {
@@ -73,6 +78,10 @@ struct SettingsView: View {
         .task {
             loud = Double(cauta.choices["loud"] ?? "") ?? 1
             pace = Double(cauta.choices["pace"] ?? "") ?? 1
+            let pi = cauta.pi
+            async let mine = try? pi.ask("devices")
+            let list = Device.list(await mine)
+            withAnimation(.silk) { devices = list }
             guard let now = try? await cauta.pi.ask("status") as? [String: Any] else { note = "Your Pi doesn't answer. Is Tailscale switched on?"; return }
             status = now
             name = now["name"] as? String ?? ""

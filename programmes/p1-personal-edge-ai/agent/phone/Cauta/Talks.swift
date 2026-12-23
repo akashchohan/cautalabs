@@ -256,9 +256,10 @@ struct TalksView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if talks.lines.isEmpty, talks.partial.isEmpty { Text("What is said appears here in English, whoever speaks.\nTell the others that you record.").font(.read).foregroundStyle(Color.soft).multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 30) }
-                    ForEach(Array(talks.lines.enumerated()), id: \.offset) { number, line in
+                    let lines = talks.lines
+                    ForEach(Array(lines.enumerated()), id: \.offset) { number, line in
                         VStack(alignment: .leading, spacing: 4) {
-                            if number == 0 || talks.lines[number - 1].who != line.who { Text(line.who).font(.small).foregroundStyle(Color.brand[1]) }
+                            if number == 0 || lines[number - 1].who != line.who { Text(line.who).font(.small).foregroundStyle(Color.brand[1]) }
                             Text(line.words).font(.read)
                             if !line.original.isEmpty { Text(line.original).font(.cauta(.callout, .regular)).foregroundStyle(Color.soft) }
                         }.transition(.opacity.combined(with: .move(edge: .bottom)))

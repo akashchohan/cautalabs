@@ -18,6 +18,7 @@ class Phone:
         self.numbers = itertools.count(1)
         self.waiting: dict[int, asyncio.Future] = {}
         self.battery: dict | None = None  # the last one it told, with the time
+        self.ear = ""  # the small Bluetooth microphone, as the iPhone sees it
 
     async def ask(self, job: dict, seconds: float = 20) -> dict:
         number, answer = next(self.numbers), asyncio.get_running_loop().create_future()

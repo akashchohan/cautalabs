@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from core import glasses
+from core import devices, glasses
 from core.actions import run_on_pi
 from core.backends import MANNER, BackendError, unmarked
 from core.backends.claude import Claude
@@ -169,11 +169,32 @@ async def phone_battery(app: web.Application) -> dict | None:
         phone.battery = {"percent": percent, "at": now}
     else:
         with contextlib.suppress(PhoneError):
-            if percent := re.match(r"(\d+)%", (await phone.ask({"do": "battery"}, 2)).get("text", "")):
-                phone.battery = {"percent": int(percent[1]), "at": now}
+            said = await phone.ask({"do": "battery"}, 2)
+            phone.ear = str(said.get("ear") or "")[:20]
+            if percent := re.match(r"(\d+)%", said.get("text", "")):
+                phone.battery = {"percent": int(percent[1]), "at": now, "charging": "charging" in said["text"]}
     if not phone.battery or (age := now - phone.battery["at"]) > 3 * 3600:
         return None
     return {**phone.battery, "old": age > 20 * 60}
+
+
+async def my_devices(app: web.Application) -> list[dict]:
+    """Everything Cauta runs on or through, and how it is."""
+    phone, ears = await phone_battery(app), "Mac" if app[MAC_EARS].connected else "Jetson" if app[EARS].connected else ""
+    glasses_now = devices.glasses_battery(app[RECORDINGS].folder.parent / "glasses-battery.log")
+    mac = [words for words, there in (("acts for you", app[MAC].connected), ("listens", ears == "Mac"), ("speaks", app[VOICE].connected)) if there]
+    found = [
+        {"kind": "glasses", "name": "Glasses", **glasses_now} if glasses_now else None,
+        {"kind": "phone", "name": "iPhone", **phone} if phone else {"kind": "phone", "name": "iPhone", "about": "its app is closed"},
+        {"kind": "ear", "name": "Cauta Ear", "about": app[PHONE].ear, "on": app[PHONE].ear == "connected"} if app[PHONE].ear else None,
+        {"kind": "mac", "name": "Mac", "on": bool(mac), "about": ", ".join(mac) or "not connected"},
+        {"kind": "pi", "name": "Raspberry Pi", "on": True, "about": f"{heat} °C" if (heat := pi_heat()) else "runs Cauta"},
+    ]
+    return [one for one in found if one]
+
+
+async def show_devices(request: web.Request) -> web.Response:
+    return web.json_response(await my_devices(request.app))
 
 
 async def glasses_home(request: web.Request) -> web.Response:
@@ -195,10 +216,16 @@ async def glasses_music(request: web.Request) -> web.Response:
         raise web.HTTPServiceUnavailable(text=str(error)) from None
 
 
+LOW = 20  # percent
+
+
 async def glasses_note(request: web.Request) -> web.Response:
     said = dict(await request.json())
-    name = "glasses-battery.log" if said.get("why") == "battery" else "glasses.log"
-    glasses.keep_note(request.app[RECORDINGS].folder.parent / name, said)
+    file = request.app[RECORDINGS].folder.parent / ("glasses-battery.log" if said.get("why") == "battery" else "glasses.log")
+    before = devices.glasses_battery(file) if said.get("why") == "battery" else None
+    glasses.keep_note(file, said)
+    if before and before["percent"] > LOW >= said.get("battery", 100) and not said.get("charging"):  # once, on the way down
+        asyncio.create_task(announce(request.app, {"id": 0, "text": f"Your glasses are at {said['battery']}%. Time to charge them."}))
     return web.json_response({})
 
 
@@ -1634,6 +1661,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[FACES] = app[TOOLS].faces = Faces(home / "faces", home / "models")
     app[PHONE] = app[TOOLS].phone = Phone(lambda job: tell_phone(app, job))
     app[REMOTE] = app[TOOLS].remote = Remote()
+    app[TOOLS].devices = lambda: my_devices(app)
     app[BACKUP] = Backup(app[STORE], app[MEMORY], app[MAC], home / "backup")
     app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
     app[GUARD] = Guard()
@@ -1664,6 +1692,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/status", show_status)
     app.router.add_put("/choice/{name}/{value}", save_choice)
     app.router.add_get("/glance", glance)
+    app.router.add_get("/devices", show_devices)
     app.router.add_get("/light", light_panel)
     app.router.add_put("/light", light_panel)
     app.router.add_post("/camera/aim", aim_camera)

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from core.backends import Tell
 from core.bulb import COLOURS, WHITES, BulbError, Light
 from core.camera import PARTS, Camera, CameraError
+from core.devices import in_words
 from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
 from core.faces import FaceProblem, Faces
@@ -113,6 +114,7 @@ TOOLS = {
         {"place": ("string", "one town, without the country"), "country": ("string", "only when you know it, such as United Kingdom")},
         ["place"],
     ),
+    "devices": ("Batteries and state of the user's glasses, iPhone, Bluetooth microphone, Mac and Pi, and how long the glasses will last.", {}, []),
     "mac_status": ("Front app, open apps, battery, volume and Shortcuts on the user's Mac.", {}, []),
     "mac_shortcut": (
         "Run one of the user's Shortcuts by its exact name.",
@@ -287,6 +289,7 @@ class Tools:
         self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
         self.reminders: Reminders | None = None
         self.show = None  # what the owner's glasses show
+        self.devices: Callable[[], Awaitable[list[dict]]] | None = None
         self.tell: Tell | None = None  # set only while a question is being answered
         self.question = ""  # what the user said
         self.full_control = False  # the owner's setting: act without asking, except for serious things
@@ -541,6 +544,10 @@ class Tools:
         if action in ("microphone", "speaker") and words:
             await self.tell({"type": "sound", "kind": action, "words": words})  # the page hears and speaks through it too
         return done
+
+    async def _devices(self) -> str:
+        await self._working("Checking your devices")
+        return in_words(await self.devices()) if self.devices else "Not known."
 
     async def _mac_status(self) -> str:
         await self._working("Checking your Mac")
