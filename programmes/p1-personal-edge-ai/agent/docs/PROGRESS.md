@@ -45,7 +45,7 @@ Last updated: 2026-12-23
 | Voice clips of what the author said to Cauta | Saved on the Pi. "Delete that recording" removes the newest. The copy to Google Drive is not set up: it needs the author's sign-in |
 | Reminders and timers, also repeating | Working. Simple ones need no model (4 ms). Shown on open pages and as a Mac notification; missed ones are shown later |
 | Jetsons | `cauta@jetson` runs the ears (`jetson/`), at every start. `pjetson@jetson2` is free. Both: Orin Nano Super, 8 GB, JetPack 6.2 |
-| New look: glass, menus, Live panel, moving ring, microphone and speaker choice | Working on the Mac and phone size. Not yet seen on the Pi's own screen |
+| New look: glass, menus, Live panel, moving ring, microphone and speaker choice | Working on the Mac and phone size, renewed in the night of 2026-12-23. Not yet seen on the Pi's own screen |
 
 ## How it fits together
 
@@ -64,7 +64,7 @@ page (any device) --Tailscale--> core/app.py on the Pi --> core/router.py
 | --- | --- |
 | Running copy of the code | `/home/cauta/cauta` |
 | Conversations, settings, password fingerprint, private sockets | `/home/cauta/.local/share/cauta/` (no backup yet) |
-| Memory: `me.md`, `now.md`, `files/`, `days/`, older versions in `.old/` | `/home/cauta/.local/share/cauta/memory/`, also in the page under Memory |
+| Memory: `me.md`, `now.md`, `files/`, `days/`, `diary/`, older versions in `.old/` | `/home/cauta/.local/share/cauta/memory/`, also in the page under Memory |
 | Voice clips by day, `words.jsonl` with their text, `voice-print.json` to recognise the owner | `/home/cauta/.local/share/cauta/recordings/` |
 | Copy of the database and memory from before the conversations change | `/home/cauta/backup/` |
 | Ears on the Mac: programs and models | `~/Library/Application Support/Cauta/ears-python` and `…/ears` |
@@ -110,6 +110,23 @@ Open Cauta: `http://localhost:8420` on the Mac (needed for the microphone; works
 The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and the downloaded voice.
 
 ## Next
+
+**2026-12-23, night (the author slept; all of this is installed on the Pi, the Mac and the Jetson, tested by programs, not yet in the real room):**
+- **The loop is gone.** Cauta heard its own copy of the author's voice as commands. Now it takes its own sound out of the microphone (`jetson/echo.py`), and while it speaks only "stop / wait / pause", its name, or somebody clearly talking over it count. Rehearsed through the whole chain with a pretend room: 8 of 8 interruptions caught after about 0.6 s, none by itself in 105 s. **First thing to try with the author:** interrupt it in the real room.
+- **Feelings in the author's own voice** (happy, gentle, serious, surprised): the real recording first, then the feeling. The first sound now comes after 0.35 s (plain) or 0.45 s (with a feeling).
+- **New look and phone version:** start page with weather, light, next reminder and diary; answers appear evenly at 60 pictures a second; windows rise from below on a phone. The look before it: `git tag look-before-2026-12-23`. To go back: `git checkout look-before-2026-12-23 -- core/web` and `./deploy.sh`. The weather needs "Your town" in Settings.
+- **Diary** (`core/diary.py`, `mac/diary.py`): which app is in front, and in Chrome the page, site and search words, every 20 s; a page for each day in Memory. Setting `diary`: off, private (now), shared (models may read it, and write "In short" and "For tomorrow" at 21:00). A copy in Google Drive is a switch in Settings, off.
+- **Phone in the pocket:** the screen stays on while talking and it listens again after a lock or another app. An app on the home screen loses the microphone when the phone locks; a Safari tab may keep it (bugs.webkit.org 226620). Only a native app is dependable.
+
+**Needs the author, in this order:**
+1. https for the iPhone's microphone: `ssh -t rasp5@rasp5 'sudo tailscale serve --bg http://100.x.y.z:8420'` with the Pi's own Tailscale address (check the syntax in Tailscale's documentation first). The Pi's name then appears in public certificate lists.
+2. Try interrupting in the real room; record the voice again with `docs/VOICE-RECORDING.md`.
+3. Diary: may the models use it, the Drive copy, and which mail account (sign-in by the author, reading only).
+4. The iPhone app: Xcode (the author downloads it), then a free Apple account (7 days for each installation) or the Developer Program (99 dollars a year).
+5. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
+6. Push to GitHub after a check of every outgoing commit.
+
+**The clone, step by step:** (a) better recordings; (b) the diary and the memory teach it what the author does; (c) it drafts replies in the author's style, and the author sends them; (d) it answers calls: it says at once that it is the author's AI assistant, promises nothing, pays nothing, and writes a summary for the author; (e) the face, last. Calls need a phone line a program can answer (a number from a provider, or the Mac's own call apps), because iPhones do not let apps answer normal calls.
 
 **2026-12-23, 01:55:** deep voice, buddy personality, live weather (`core/weather.py`), "okay" and "bye" (all in `NOTES.md`, Voice). Installed. Then, at the author's wish, the copy of their own voice became the usual voice ("My voice"), with protection against taking itself for the owner. To try in a real talk: interrupting it, and a spoken yes.
 

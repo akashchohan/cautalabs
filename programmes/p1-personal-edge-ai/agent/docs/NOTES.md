@@ -30,6 +30,12 @@ A spoken yes counts only from the learned voice; until the author has taught it,
 
 **Who may wake it:** three prints count: practice sentences, the webcam's, and everyday sentences (`print_used`; a sentence at least 0.45 like the first print moves it by 1%). A sentence that says the name needs only 0.2 instead of 0.3 or 0.4, but a spoken "yes" to a question still needs 0.3. People who sound alike and know the name can wake it; tested only against computer voices.
 
+**Its own voice taken out** (2026-12-23, `jetson/echo.py`). The page sends every piece it plays (`played <at> <now> <sound>`, only with the webcam's microphone). The ears find how late the room gives it back, learn the room's echo (a Wiener filter over some seconds) and subtract it: 10 to 19 dB. What is left tells whether somebody speaks:
+- More left than usual for 0.2 s: the page turns itself down, and the careful reader looks for "stop", "wait", "pause" or the name. 0.9 s of talk with at least three words counts too.
+- If what is left still resembles what was played (more than 0.5), a speaker or a head moved. Then it learns the room again, in about 3 s, and nobody is suspected.
+- With the owner's own voice as Cauta's voice the ears are closed otherwise: nothing is written down, checked or learned until the echo is over. That ended the loop.
+- Measured with a pretend room and real recordings: 8 of 8 interruptions, 0.5 to 0.8 s; in a harder test at -10 dB 6 of 8, and the two missed were a soft "Cauta". By itself in 105 s: none. Another person who talks loudly over Cauta interrupts it as well, because a voice print is not reliable on what is left.
+
 ## Cauta.app
 - **Moving the window:** the page fills the window and takes every click, also under the clear title bar. So `DragStrip` (`mac/app/Drag.swift`) covers the top 40 points, and the page sends "drag" from empty places in the header and the menu. Nothing clickable may lie in those 40 (`.in-app` rules in `style.css`).
 
@@ -149,6 +155,20 @@ The usual voice is a choice of the page, kept on the Pi (`natural-vox-3`).
 
 Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) writes the words while you speak. On the Mac, Qwen3-ASR 1.7B (Apache 2.0) reads the sentence again during the pause, with a short list of names from the memory; its text counts unless it differs too much, because in silence it recites the names. The Jetson has only the first one. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
 
+**Feelings in the owner's voice** (2026-12-23). `vox-me-<mood>.wav` was made by the model from the real recording; the best of 36 tries was chosen by the voice check. The real recording always comes first and the feeling second: likeness 0.66 to 0.72, as good as without a feeling (0.65). With the feeling alone it was 0.58 to 0.65. A recording is read once and remembered (`Vox.read`), which saves 0.07 to 0.1 s for every sentence. How to record better ones: `VOICE-RECORDING.md`.
+
+## Diary
+
+`mac/diary.py` tells what is in front when the Pi asks (every 20 s): the app, and for a tab of Chrome its title, site and search words. Never the whole address. Nothing from private windows, sign-in pages, banks, health, mail or messages (`SECRET`): there only the app's name is noted. After 2 minutes without a key or movement nothing is noted. Safari's pages are not noted, because it does not tell whether a window is private.
+
+`core/diary.py` keeps it in the table `seen` and writes `memory/diary/<day>.md` by counting, without a model. "private": no model can read it (`read_file` refuses, `search_memory` does not look there). "shared": a new conversation starts with the last two days, without page titles, because websites write those; at 21:00 Haiku adds "In short" and "For tomorrow" (4 s), and yesterday's first idea is on the start page. "Forget the last hour" removes it for good.
+
+Not built: iPhone (its apps do not tell what you use; a Shortcuts automation could report chosen apps once https works), e-mail (needs the author's sign-in), sound recordings of the day.
+
+## Phone
+
+A home-screen app and a tab need https for the microphone. While talking the screen stays on (`stayAwake`). When the phone takes the microphone away and you come back, `listenAgain` opens it anew. Earphone and lock-screen buttons: pause makes it quiet or mutes, play unmutes. Tested in Chrome only.
+
 ## Measured (single tries)
 
 | What | Time |
@@ -175,6 +195,9 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) wri
 | A sentence it decides to ignore | 0.6 s |
 | Voice after a quiet minute | 0.7 s |
 | Greeting, first words | 0.6 s |
+| Five everyday questions on the Pi, first words (2026-12-23) | Sonnet medium 0.72 s, Sonnet low 0.63 s, Haiku medium 1.36 s |
+| The author's own voice, first sound | 0.35 s, with a feeling 0.45 s (before 0.49 and 0.6 s) |
+| A long answer appearing in the page | 374 pictures at 60 a second, none late |
 | First words when a task needs tools | 0.6 to 0.8 s, because the model says what it is about to do (before: 7.5 to 10 s of silence) |
 | Browser: open Wikipedia, click a link, read, answer | 5.2 s |
 | Browser: open BBC News, read the headline | 4.6 s |
@@ -186,6 +209,7 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) wri
 
 ## Privacy
 
+- The diary stays on the Pi and no model sees it, unless the author chooses "Cauta may use it". The copy in Google Drive is a separate switch, off.
 - Photos are not saved by Cauta. A photo a model looks at goes to that company, and its program keeps a copy in `/home/cauta/.claude` or `.gemini`. The page always shows it too.
 - In Smart listening a sentence near the microphone can go to Claude although it was not meant for Cauta. "After Cauta" prevents this.
 - While it waits for its name, sound goes to the Pi and the Mac only.
