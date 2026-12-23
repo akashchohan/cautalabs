@@ -122,9 +122,9 @@ select { appearance: none; width: 100%; background: var(--well); border: 1px sol
 option, optgroup { background: var(--solid); }
 .wide { background: var(--tone); border-radius: .9rem; padding: .55rem; margin-top: .7rem; }
 .wide:hover { background: var(--tone-2); }
-.switch { display: flex; justify-content: space-between; align-items: center; cursor: pointer; margin: 0 !important; }
+.switch { display: flex; justify-content: space-between; align-items: center; gap: 1rem; cursor: pointer; margin: 0 !important; }
 #diary-more { margin-top: .9rem; } #diary-more .actions { margin-top: .8rem; }
-.switch input { appearance: none; width: 2.9rem; height: 1.7rem; border-radius: 1rem; background: var(--tone-2); position: relative; margin: 0; cursor: pointer; transition: background .25s; }
+.switch input { appearance: none; flex: none; width: 2.9rem; height: 1.7rem; border-radius: 1rem; background: light-dark(#00000026, #ffffff40); position: relative; margin: 0; cursor: pointer; transition: background .25s; }
 .switch input::after { content: ""; position: absolute; inset: .22rem auto .22rem .22rem; aspect-ratio: 1; border-radius: 50%; background: #fff; transition: translate .45s var(--spring); }
 .switch input:checked { background: var(--home); box-shadow: 0 0 .9rem color-mix(in srgb, var(--home) 45%, transparent); }
 .switch input:checked::after { translate: 1.2rem; }
