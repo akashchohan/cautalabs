@@ -2,9 +2,11 @@
 
 import asyncio
 import itertools
+import time
 from collections.abc import Callable
 
 ACTIONS = ("look", "open", "shortcut", "location", "calendar", "add_event", "battery", "copy", "music")
+CALL_SECONDS = 180  # the app says "still in a call" every minute; if iOS puts it to sleep, the call counts as over
 AWAY = "The iPhone app is not open. The user opens Cauta on the iPhone, then it works"
 
 
@@ -18,7 +20,15 @@ class Phone:
         self.numbers = itertools.count(1)
         self.waiting: dict[int, asyncio.Future] = {}
         self.battery: dict | None = None  # the last one it told, with the time
+        self.call_until = 0.0
         self.ear = ""  # the small Bluetooth microphone, as the iPhone sees it
+
+    @property
+    def in_call(self) -> bool:
+        return time.monotonic() < self.call_until
+
+    def tell_call(self, on: bool) -> None:
+        self.call_until = time.monotonic() + CALL_SECONDS if on else 0.0
 
     async def ask(self, job: dict, seconds: float = 20) -> dict:
         number, answer = next(self.numbers), asyncio.get_running_loop().create_future()

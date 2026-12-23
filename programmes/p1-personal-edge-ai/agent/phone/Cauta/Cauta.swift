@@ -44,6 +44,7 @@ final class Cauta {
     var muted = false
     var talking = false // the voice window is open
     var looking = false // the camera is open
+    var sight: Turn? // the last answer in the camera view. It stays until you close it or ask again
     var trouble = ""
     private(set) var glance = "" // the weather and what comes next, in one line
     private(set) var listens = false
@@ -78,6 +79,8 @@ final class Cauta {
     @ObservationIgnored private var answered = ""
     @ObservationIgnored private var spokenLately: [String] = [] // its own words, so it does not answer itself
     @ObservationIgnored private var fromButton = false
+    @ObservationIgnored private var notForMe = 0 // sentences in a row that were not meant for it
+    @ObservationIgnored private let calls = Calls()
     @ObservationIgnored private var starting = false
     @ObservationIgnored private var refused = ""
     @ObservationIgnored private var tookSpeaking = ""
@@ -112,6 +115,7 @@ final class Cauta {
 
     func open() async {
         guard signedIn else { return }
+        calls.tell()
         follow()
         Task { await lookAhead() }
         do {
@@ -261,6 +265,9 @@ final class Cauta {
         setNote("Ready")
         Live.shared.end()
     }
+
+    /// A call begins on this phone, so Cauta stops listening. The ring starts it again.
+    func hangUp() { if listens { endTalk(); setNote("You're in a call, so I'm not listening") } }
 
     func toggleMute() {
         muted.toggle()
@@ -441,7 +448,7 @@ final class Cauta {
         if Rules.fits(Rules.noted, text), !busy, !answered.hasSuffix("?") { lastTalk = .now; return setNote("Listening") }
         let goesOn = !sentText.isEmpty && ((busy && Date.now.timeIntervalSince(sentAt) < 2.5) || (broke && cutInAt.timeIntervalSince(sentAt) < 3.5))
         if goesOn { cutAt = "" }
-        if broke || (goesOn && sentOverheard == nil) { unsure = nil }
+        if goesOn && sentOverheard == nil { unsure = nil } // talking over it is not enough: you may go on with a call
         fromButton = false
         cutInAt = .distantPast
         if unsure == nil { lastTalk = .now }
@@ -546,12 +553,13 @@ final class Cauta {
         var turn = Turn(question: text, writing: true), soFar = "", shown = overheard == nil, ignored = false, over = false
         if shown { turns.append(turn) }
         func update() {
+            if Eyes.shared.open { sight = turn }
             if !shown { shown = true; turns.append(turn) } else if let i = turns.lastIndex(where: { $0.id == turn.id }) { turns[i] = turn }
         }
         do {
             var wish: [String: Any] = ["text": text, "spoken": spoken, "page": pi.page, "cut": cutAt]
             if let overheard { wish["overheard"] = overheard }
-            if let picture = Eyes.shared.picture() { wish["picture"] = picture.base64EncodedString(); turn.photo = picture; update() }
+            if let picture = Eyes.shared.picture() { wish["picture"] = picture.base64EncodedString(); turn.photo = picture; if shown { update() } }
             for try await row in try await pi.send(wish).lines {
                 guard let item = try? JSONSerialization.jsonObject(with: Data(row.utf8)) as? [String: Any], let kind = item["type"] as? String else { continue }
                 switch kind {
@@ -595,12 +603,18 @@ final class Cauta {
         busy = false
         question = nil
         cutAt = ""
+        notForMe = ignored ? notForMe + 1 : 0
         if ignored { turns.removeAll { $0.id == turn.id }; hears = "" } else {
             update()
             if !aloud, turn.lost != true { Touch.breath() }
             lastTalk = .now
             answered = Rules.readable(Rules.split(soFar).words)
             if !aloud { tells = "" }
+        }
+        if notForMe >= 2, listens, !waiting, choices["answer-when"] != "always" { // you talk to somebody else: now only its name counts
+            notForMe = 0
+            rest()
+            return
         }
         setNote(ignored ? "That wasn't for me" : listens ? (waiting ? "Say “Cauta”" : "Listening") : "Ready")
         await Reminders.sync(with: pi)

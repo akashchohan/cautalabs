@@ -15,8 +15,8 @@ const stand = pretend && await import("./pretend.js"); // first, because Even's 
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
-const VERSION = "0.4.4"; // the same as in glasses/app.json
-const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, TOGETHER_MS = 60000;
+const VERSION = "0.4.5"; // the same as in glasses/app.json
+const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, LOW = 30;
 const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7;
 
 const bridge = await sdk.waitForEvenAppBridge();
@@ -30,7 +30,7 @@ let spent = nothingSpent(), charge = await kept("charge", null), countedAt = Dat
 let now = { number: 0, mood: "rest", heard: "", doing: "", answer: "", note: "", ask: null, go: null }, facts = {}, worn = {};
 let lost = false, page = 0, turned = false, yes = false, awayAt = 0, noteSeen = "", talk = null, lastChange = Date.now(), problem = "";
 let menus = [], reader = null, mine = null, way = null, wayHidden = false, writingHidden = false, goSeen = null, said = "";
-let flow = false, asking = false, spokeAt = 0; // flow: it listens again after every answer, until you press
+let flow = false, asking = false, spokeAt = 0, notForMe = 0; // flow: it listens again after every answer, until you press
 
 // ---- The Pi ----
 
@@ -42,7 +42,7 @@ async function got(path, method = "GET", body) { // what the Pi says, or an erro
   if (!reply.ok) throw new Error(await reply.text());
   return reply.json();
 }
-const trouble = error => { problem = String(error.message ?? error).slice(0, 260); draw(); };
+const trouble = error => { problem = String(error.message ?? error).slice(0, 260); lastChange = Date.now(); draw(); };
 let waiting = new AbortController();
 
 async function follow() {
@@ -133,9 +133,12 @@ function look() { // {plan, head, body, foot, mood, sign}
   }
   if (way && !wayHidden) return wayLook();
   if (writing && !writingHidden) return writingLook();
-  if (Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: [writing ? `● ${length(keeper.seconds)}` : "", settings.clock ? timeNow() : "", way ? metresIn(way.left) : ""].filter(Boolean).join("   ") || " ", mood: "gone", light: writing || way ? 2 : 1 }; // all day: a dim clock, or nothing at all
+  if (Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: [writing ? `● ${length(keeper.seconds)}` : "", showsClock() ? timeNow() : "", way ? metresIn(way.left) : ""].filter(Boolean).join("   ") || " ", mood: "gone", light: writing || way ? 2 : 1 }; // all day: a dim clock, or nothing at all
   return home();
 }
+
+// Even a dim clock keeps the display on. With little battery left the quiet screen is empty; the first touch shows all again.
+const showsClock = () => settings.clock && !(worn.battery <= LOW && !worn.charging);
 
 // The last answer stays in view while it already listens for what you say next.
 const answerStays = () => flow && talk && !talk.words && now.mood === "done" && awayAt !== now.number;
@@ -334,7 +337,7 @@ async function listen(place = "", pressed = false) {
     own.heard = true;
     endTalk(own.done ? "done" : "", true);
     if (BYE.test(words.toLowerCase().replace(/[.,!?]+/g, ""))) { flow = false; return goHome(); }
-    if (flow && !own.done && since > TOGETHER_MS && !/cauta/i.test(words)) return say(words, { overheard: Math.round(since / 1000) }); // perhaps it was meant for somebody else
+    if (flow && !place && !own.pressed && !own.done && !/cauta/i.test(words)) return say(words, { overheard: Math.round(since / 1000) }); // you did not press for it, so perhaps you talk to somebody else
     if (words) place ? guide(words.replace(/^(take me |guide me |go )?to /i, "").replace(/[.?!]+$/, ""), place) : say(words);
   };
   line.onclose = () => {
@@ -417,8 +420,10 @@ async function say(text, more = {}) {
       reply = await send("/ask", "POST", { text, page: PAGE, spoken: true, picture });
     }
     if (!reply.ok) throw new Error(await reply.text());
-    await reply.text(); // the words themselves arrive with the news
-    spokeAt = Date.now();
+    const ignored = /"type": "ignored"/.test(await reply.text()); // the words themselves arrive with the news
+    notForMe = ignored ? notForMe + 1 : 0;
+    if (!ignored) spokeAt = Date.now();
+    else if (notForMe >= 3) { flow = false; notForMe = 0; awayAt = now.number; } // you talk to others: rest until you press, that spares the battery too
   } catch (error) { flow = false; now.mood = "rest"; trouble(`That did not reach your Pi. ${String(error.message).slice(0, 80)}`); }
   asking = false;
 }
@@ -435,7 +440,7 @@ async function photo() {
 async function eyes(which) {
   try { await got(`/eyes/${which}`, "PUT"); facts.eyes = which; tell(which === "phone" ? "I see through your phone now." : "I see through the room camera now."); } catch (error) { trouble(error); }
 }
-const tell = text => { problem = text; draw(); };
+const tell = text => { problem = text; lastChange = Date.now(); draw(); };
 
 // ---- Writing a long talk down ----
 
@@ -604,7 +609,7 @@ async function talkMenu() {
 }
 const settingsMenu = () => open("Settings", [
   { name: "Cauta sees through", note: facts.eyes === "room" ? "room camera" : "phone", act: () => eyes(facts.eyes === "room" ? "phone" : "room") },
-  { name: "While quiet", note: settings.clock ? "a small clock" : "an empty screen", act: () => { settings.clock = !settings.clock; keep("settings", settings); menus.pop(); settingsMenu(); menus.at(-1).at = 1; draw(); } },
+  { name: "While quiet", note: settings.clock ? `a clock, above ${LOW}%` : "an empty screen", act: () => { settings.clock = !settings.clock; keep("settings", settings); menus.pop(); settingsMenu(); menus.at(-1).at = 1; draw(); } },
   { name: "Battery", note: worn.battery ? [`${worn.battery}%`, lasts()?.until].filter(Boolean).join(", ") : "not known yet", act: () => tell(batteryTold()) },
   { name: "Leave Cauta", act: () => bridge.shutDownPageContainer(1) },
 ]);
@@ -708,7 +713,7 @@ bridge.onEvenHubEvent(event => {
   else if (kind === 3) twice();
   else if (kind === 9) { if (!talk && key) { problem = ""; openMenu(); } }
   else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; shown = {}; painted = {}; failed = 0; glance(); draw(); needMicrophone(true); } // back in front: ask at once
-  else if ([5, 6, 7].includes(kind)) { flow = false; if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
+  else if ([5, 6, 7].includes(kind)) { note({ why: { 5: "behind", 6: "glasses lost", 7: "closed" }[kind], battery: worn.battery }); flow = false; if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
 });
 
 // ---- The battery of the glasses ----
@@ -723,7 +728,7 @@ const power = async state => {
   charge.last = battery; keep("charge", charge);
   draw();
   const told = spent;
-  if (await note({ why: "battery", battery, charging, inCase, ...Object.fromEntries(Object.entries(told).map(([name, much]) => [name, Math.round(much)])), clock: settings.clock })) spent = nothingSpent();
+  if (await note({ why: "battery", battery, charging, inCase, ...Object.fromEntries(Object.entries(told).map(([name, much]) => [name, Math.round(much)])), clock: showsClock() })) spent = nothingSpent();
 };
 function count() {
   const seconds = Math.min(5, (Date.now() - countedAt) / 1000); // more than that: the phone had put the page to sleep
@@ -759,6 +764,7 @@ async function readAlong() { // the pages turn at the pace of the voice, until y
 }
 setInterval(() => {
   if (!talk && !menus.length && now.mood === "done" && awayAt !== now.number && Date.now() - lastChange > 60000) { awayAt = now.number; } // read long ago
+  if (problem && key && Date.now() - lastChange > 60000 || reader && Date.now() - lastChange > 300000) { problem = ""; reader = null; } // nothing forgotten stays lit
   if ((menus.length || music) && !reader && Date.now() - lastChange > 60000) { menus = []; music = null; }
   if (view.plan === "home" && Date.now() - glancedAt > 60000) glance();
   count();
@@ -768,7 +774,7 @@ setInterval(() => {
 }, 1000);
 let glancedAt = 0;
 const glance = () => key && (glancedAt = Date.now()) && got("/glance").then(found => { facts = found; draw(); }, () => { });
-setInterval(() => { askPower(); if (view.mood !== "gone") glance(); }, 5 * 60 * 1000); // while quiet nobody sees the news; the start page asks as it opens
+setInterval(() => { keep("alive", Date.now()); askPower(); if (view.mood !== "gone") glance(); }, 5 * 60 * 1000); // while quiet nobody sees the news; the start page asks as it opens
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { glance(); onPhone(); } }); // perhaps you come from the Cauta app, which has just told its battery
 
 // ---- On the phone's screen: signing in, and what this is ----
@@ -828,5 +834,9 @@ byId("sign-in").onsubmit = async event => {
   lastChange = Date.now(); glance(); draw();
 };
 
+// How long it was away, so that "it closed by itself" can be looked into on the Pi.
+const alive = await kept("alive", 0);
+note({ why: "started", away: alive ? Math.round((Date.now() - alive) / 60000) : null });
+keep("alive", Date.now());
 draw(); askPower(); keeper.start().then(draw); follow(); paintAlong(); readAlong(); glance();
 if (pretend) globalThis.cauta = { keeper, look, guide, say, write, get way() { return way; }, far };

@@ -175,7 +175,7 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual((await self.client.post("/conversations")).status, 409)  # it is still answering
         self.assertEqual((await self.client.post("/stop")).status, 200)
         self.assertEqual((await reply)["result"]["text"], "Stopped.")
-        await self.client.post("/commands", json={"text": "what were you told", "cut": "and then the"})
+        await (await self.client.post("/commands", json={"text": "what were you told", "cut": "and then the"})).read()  # until it is over
         [now, before] = await (await self.client.get("/commands")).json()
         self.assertIn("while you were saying “and then the”", now["result"]["text"])
 
@@ -872,6 +872,36 @@ class CoreTest(AioHTTPTestCase):
                         await line.close()
         line = await self.client.ws_connect("/listen", headers=ours)
         self.assertIn("not connected", (await line.receive_json())["error"])
+
+    async def test_a_call_on_the_iphone_stops_the_mac_listening(self):
+        await self.log_in()
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        async with self.helper(EARS, lambda message: []):
+            with patch("core.app.CALL_SECONDS", 0.01):
+                line = await self.client.ws_connect("/listen?app=1", headers=ours)
+                for now, call in (("on", "your iPhone"), ("off", "")):
+                    self.assertEqual((await self.client.post(f"/phone-call/{now}")).status, 200)
+                    self.assertEqual(await line.receive_json(), {"call": call})
+                self.client.app[PHONE].tell_call(True)
+                self.assertEqual(await line.receive_json(), {"call": "your iPhone"})
+                self.client.app[PHONE].call_until = 0  # the app fell asleep and never said that the call is over
+                self.assertEqual(await line.receive_json(), {"call": ""})
+                await line.close()
+
+    async def test_the_mac_does_not_hear_what_the_phone_says(self):
+        """A button in the iPhone app asks something. The Mac, still in a talk, must not take the spoken answer for the owner."""
+        await self.log_in()
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        async with self.helper(EARS, lambda message: [{"final": "hi"}] if "audio" in message else []):
+            mac = await self.client.ws_connect("/listen?app=1&page=mac", headers=ours)
+            await mac.send_str("mine")
+            await mac.send_bytes(b"\0" * 3200)
+            self.assertEqual(await mac.receive_json(), {"final": "hi"})
+            await self.client.post("/commands", json={"text": "What is this?", "spoken": False, "page": "phone-1"})
+            await mac.send_bytes(b"\0" * 3200)
+            with self.assertRaises(TimeoutError):
+                await mac.receive_json(timeout=0.2)
+            await mac.close()
 
     async def test_the_owners_voice(self):
         """Learn it from five sentences, then keep recordings only of what was sent to Cauta."""

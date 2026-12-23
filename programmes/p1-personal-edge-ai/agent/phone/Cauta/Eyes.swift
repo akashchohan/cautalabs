@@ -22,6 +22,7 @@ final class Eyes {
     @ObservationIgnored private var lastSent = Date.now
     @ObservationIgnored private var sentLook: [Float] = []
     @ObservationIgnored private var lastLook: [Float] = []
+    @ObservationIgnored private var foundAt = Date.distantPast
     @ObservationIgnored private var askedWho = Date.distantPast
     @ObservationIgnored private var facesBefore = 0
     @ObservationIgnored private var greeted: [String: Date] = [:]
@@ -98,7 +99,12 @@ final class Eyes {
 
     private func look() async {
         guard open, let seen = await lens.read() else { return }
-        words = seen.words; thing = seen.thing; code = seen.code
+        // The camera sees something a little different every second. What you can tap stays long enough to read and tap it.
+        let nothing = seen.words.isEmpty && seen.thing.isEmpty && seen.code == nil, showsNothing = words.isEmpty && thing.isEmpty && code == nil
+        if showsNothing || Date.now.timeIntervalSince(foundAt) > (nothing ? 6 : 4) {
+            words = seen.words; thing = seen.thing; code = seen.code
+            foundAt = .now
+        }
         await recognise(seen.faces)
         guard watches else { return }
         if Date.now.timeIntervalSince(watchedSince) > 300 { watches = false; return } // five minutes, so it is never forgotten
@@ -259,7 +265,7 @@ struct LiveView: View {
                 Spacer()
                 found
                 if let question = cauta.question { Ask(question: question) }
-                if !cauta.tells.isEmpty || !answer.isEmpty { Text(cauta.tells.isEmpty ? answer : cauta.tells).font(.read).lineSpacing(5).lineLimit(8).padding(20).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 28, style: .continuous)) }
+                if let sight = cauta.sight { card(sight).transition(.opacity.combined(with: .move(edge: .bottom))) }
                 HStack(spacing: 22) {
                     Button { cauta.ask("What is this? Tell me what helps most.", spoken: false) } label: { Label("What's this?", systemImage: "sparkles").font(.grand(19)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(Soft()).glass(Capsule()).disabled(cauta.busy)
                     Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 84, height: 84) }.buttonStyle(Soft()).accessibilityLabel("Talk")
@@ -267,19 +273,32 @@ struct LiveView: View {
             }.padding(.horizontal, 16).padding(.bottom, 14)
         }
         .environment(\.colorScheme, .dark)
+        .animation(.silk, value: cauta.sight?.id)
         .alert("Who is this?", isPresented: $asksName) {
             TextField("Name", text: $name)
             Button("Remember") { let new = name; name = ""; if !new.isEmpty { Task { await eyes.remember(new) } } }
             Button("Cancel", role: .cancel) { name = "" }
         } message: { Text("Ask them first. The face stays on your Pi.") }
         .task { await eyes.start(); if !cauta.listens || cauta.waiting { await cauta.beginTalk(); cauta.talking = false } }
-        .onDisappear { eyes.stop() }
+        .onDisappear { eyes.stop(); cauta.sight = nil }
     }
 
-    private var answer: String {
-        guard let last = cauta.turns.last, last.photo != nil else { return "" }
-        return last.writing && last.answer.isEmpty ? cauta.note : Rules.readable(Rules.split(last.answer).words)
+    /// The whole answer, and it stays: until you close it or ask the next thing. A long one scrolls.
+    private func card(_ turn: Turn) -> some View {
+        let answer = Rules.readable(Rules.split(turn.answer).words)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                Text(turn.question).font(.small).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
+                Spacer(minLength: 12)
+                Button { cauta.sight = nil } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(Soft()).padding(-12).accessibilityLabel("Close the answer")
+            }
+            ViewThatFits(in: .vertical) {
+                words(answer.isEmpty ? cauta.note : answer)
+                ScrollView { words(answer) }.scrollIndicators(.visible)
+            }.frame(maxHeight: 300, alignment: .top).fixedSize(horizontal: false, vertical: true)
+        }.foregroundStyle(.white).padding(20).glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
+    private func words(_ text: String) -> some View { Text(text).font(.read).lineSpacing(5).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
 
     /// Read by the phone itself: tap to copy or open.
     private var found: some View {

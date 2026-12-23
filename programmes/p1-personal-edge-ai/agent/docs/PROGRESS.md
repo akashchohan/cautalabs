@@ -124,6 +124,8 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**2026-12-23, 22:10, after a day of real use (logs read, fixed, on the Pi, the Mac and the iPhone; glasses 0.4.5 is in the beta and must be installed in the Even app):** chats switch at once, no more answers to a phone call, camera answers stay, the Mac does not answer the iPhone's voice, glasses spare battery and note why they closed. Not yet seen in real use: a real call, the new camera card on the real iPhone, 0.4.5 on the real glasses. Unknown: why the plugin closed at 18:39 and what showed "no internet connection" (no such words in Cauta). Three Philips WiZ colour bulbs (two E27, one E14) are planned: `core/bulb.py` knows one Tuya bulb only.
+
 **2026-12-23, night (the author slept; all of this is installed on the Pi, the Mac and the Jetson, tested by programs, not yet in the real room):**
 - **The loop is gone.** Cauta heard its own copy of the author's voice as commands. Now it takes its own sound out of the microphone (`jetson/echo.py`), and while it speaks only "stop / wait / pause", its name, or somebody clearly talking over it count. Rehearsed through the whole chain with a pretend room: 8 of 8 interruptions caught after about 0.6 s, none by itself in 105 s. **First thing to try with the author:** interrupt it in the real room.
 - **Feelings in the author's own voice** (happy, gentle, serious, surprised): the real recording first, then the feeling. The first sound now comes after 0.35 s (plain) or 0.45 s (with a feeling).

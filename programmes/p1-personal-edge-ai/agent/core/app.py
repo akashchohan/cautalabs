@@ -111,7 +111,9 @@ OVERHEARD = (
 )
 SOON = (
     "It was if it answers you, thanks you, changes or follows up what you two talked about, asks a question of "
-    "knowledge, or asks for anything you can do. If it could be either, answer."
+    "knowledge, or asks for anything you can do. It was not if it is a loose or broken piece that fits nothing you two "
+    "said, such as “if yes” or “consumer electronics what”: that is their half of a phone call, or a noisy room. Never "
+    "ask what such a piece meant. If a whole, clear sentence could be either, answer."
 )
 LATER = "It was if it asks a question of knowledge or for something an assistant can do. A chat with somebody is not."
 IGNORE = "[ignore]"
@@ -191,6 +193,12 @@ async def my_devices(app: web.Application) -> list[dict]:
         {"kind": "pi", "name": "Raspberry Pi", "on": True, "about": f"{heat} °C" if (heat := pi_heat()) else "runs Cauta"},
     ]
     return [one for one in found if one]
+
+
+async def phone_call(request: web.Request) -> web.Response:
+    """The iPhone says that you are in a call on it, or no longer. It hears nothing of the call itself."""
+    request.app[PHONE].tell_call(request.match_info["now"] == "on")
+    return web.json_response({})
 
 
 async def show_devices(request: web.Request) -> web.Response:
@@ -419,6 +427,8 @@ async def add_command(request: web.Request) -> web.Response:
         return web.Response(text='{"type": "ignored"}\n', content_type="application/x-ndjson")
     if wish.get("spoken"):
         take_floor(request.app, page, ANSWER_SECONDS)
+    elif is_phone(page):  # a button on the phone: it may say the answer aloud, and the Mac must not take that for you
+        take_floor(request.app, page, FLOOR_SECONDS)
 
     store = request.app[STORE]
     if again and (again != store.newest() or store.get(again)["text"] != text):
@@ -1124,6 +1134,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 call = (await request.app[MAC].ask({"do": "call", "app": lines[line] == "app"}, 3))["text"]
             except (LinkError, KeyError):
                 call = ""
+            call = call or ("your iPhone" if request.app[PHONE].in_call else "")
             if call != known:
                 known = call
                 deaf["call"] = bool(call)
@@ -1733,6 +1744,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/glasses", glasses_look)
     app.router.add_post("/glasses/key", glasses_key)
     app.router.add_get("/glasses/glance", glasses_home)
+    app.router.add_post("/phone-call/{now:on|off}", phone_call)
     app.router.add_put("/glasses/eyes/{which:phone|room}", glasses_eyes)
     app.router.add_get("/glasses/light", light_panel)
     app.router.add_put("/glasses/light", light_panel)

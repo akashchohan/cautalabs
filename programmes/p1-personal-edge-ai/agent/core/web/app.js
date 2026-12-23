@@ -469,8 +469,14 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   busy = false;
   cutAt = "";
   if (!ignored) { lastTalk = performance.now(); answered = unspoken(answer.textContent).trim(); }
+  notForMe = ignored ? notForMe + 1 : 0;
   setState("idle", !listening || waiting ? (waiting ? hint() : "Ready") : ignored ? "Listening. That wasn't for me" : "Listening");
   if (ignored) byId("hear").textContent = "";
+  if (notForMe >= 2 && listening && !waiting && when !== "always") { // you talk to somebody else: from now on only its name counts
+    notForMe = 0;
+    endTalk();
+    setTimeout(() => waiting && setState("idle", "You're talking to someone. Say “Cauta” when you need me"), 800);
+  }
   showSend();
   if (sticks) toBottom();
   showStatus();
@@ -693,12 +699,21 @@ function sayNaturally(words) {
   }).finally(() => { if (!signal.aborted) { playing -= 1; mood(); if (!playing) lastTalk = performance.now(); } });
 }
 
+// A browser opens only six lines to one address, and the news and the microphone need theirs. So speech uses two at a time
+// and the short phrases one; else a click on another chat waits until all of them are made.
+const lanes = { talk: [Promise.resolve(), Promise.resolve()], later: [Promise.resolve()] }, used = { talk: 0, later: 0 };
+function inTurn(kind, act) {
+  const all = lanes[kind], n = used[kind]++ % all.length;
+  return all[n] = all[n].catch(() => {}).then(act);
+}
+
 // Speech arrives in pieces, and plays while the rest is still being made on the Mac.
 function makeSpeech(words, signal, later = "", choice = byId("voice").value) { // later: anything you wait for goes first
   const slow = /orpheus|drama/.test(choice); // barely quicker than speech, so it needs more in reserve
   const speech = { slow, choice, pieces: [], over: false, error: null, wake() {}, asked: performance.now(), first: 0, took: 0, seconds: 0 };
   const [voice, speaker = ""] = choice.split("-").slice(1);
-  (async () => {
+  inTurn(later ? "later" : "talk", async () => {
+    signal.throwIfAborted();
     const reply = await fetch(`/voice?voice=${voice ?? ""}&speaker=${speaker}${later}`, { method: "POST", body: words, signal });
     if (!reply.ok) throw new Error(await reply.text());
     const rate = Number(reply.headers.get("X-Rate")), reader = reply.body.getReader();
@@ -719,7 +734,7 @@ function makeSpeech(words, signal, later = "", choice = byId("voice").value) { /
       speech.pieces.push(sound);
       speech.wake();
     }
-  })().catch(error => (speech.error = error)).finally(() => { speech.over = true; speech.took = performance.now() - speech.asked; speech.wake(); });
+  }).catch(error => (speech.error = error)).finally(() => { speech.over = true; speech.took = performance.now() - speech.asked; speech.wake(); });
   return speech;
 }
 async function playSpeech(speech, signal) {
@@ -1070,6 +1085,7 @@ const NAMED = /\bcauta\b/i, HALT = /^(hey |ok(ay)? )?(cauta[, ]*)?(please )?(sto
 const BYE = /^((ok|okay|alright|right|yeah|no|cool|thanks|thank you|cauta|and|so|well) )*(stop listening|good ?bye|bye( bye)*|good ?night|see you( later| soon| tomorrow)?|talk to you later|that's (all|it)|that is all|go to sleep|close yourself|you can (go|sleep|close)( now)?)( (for now|now|then|cauta|buddy|bro|man|thanks|thank you|bye))*$/;
 const NOTED = /^((ok|okay|alright|right|cool|nice|hmm|hm|mm|mhm|ah|oh|yeah|good|fine|great)( |$))+$/;
 let answered = ""; // its last answer
+let notForMe = 0; // how many sentences in a row were not meant for it
 // A sentence that asks for something. Without your name for it, anything else said long after you last talked
 // never leaves your machines.
 const ASKS = /^(so |and |ok(ay)? |hey |um |uh |well |right |please )*(what|who|when|where|why|how|which|can you|could you|would you|will you|is it|is there|are there|does|did|tell|show|play|open|find|search|look|set|turn|remind|read|explain|convert|translate|write|make|add|start|send|check|give|take|zoom|follow|track|calculate|i need you to|i want you to|let's)\b/;
@@ -1175,7 +1191,8 @@ function heard(partial, final, sure = true) {
   // You went on after a short pause: it stops, and answers both parts together.
   const goesOn = sentText && ((busy && performance.now() - sentAt < 2500) || (broke && cutInAt - sentAt < 3500));
   if (goesOn) cutAt = ""; // it was too early, not interrupted
-  const unsure = meant === "yes" || broke || (goesOn && sentOverheard === null) ? null : meant;
+  // Talking over it does not mean that you talk to it: on the phone you go on with your call. So the model judges that too.
+  const unsure = meant === "yes" || (goesOn && sentOverheard === null) ? null : meant;
   justOpened = false;
   cutInAt = -1e9;
   if (unsure === null) lastTalk = performance.now();
@@ -1918,11 +1935,18 @@ function showTurns(commands) {
   if (document.body.classList.contains("wide")) listChats().catch(() => {});
   document.querySelector("main").scrollTop = 1e9;
 }
+let opening = 0;
 async function openChat(number) { // without a number: a new one
+  const mine = ++opening; // only the last click counts
+  for (const row of document.querySelectorAll("#chat-list .chat")) row.setAttribute("aria-current", row.dataset.chat === String(number)); // at once, before the Pi answers
   try {
     await stopAnswer();
+    if (mine !== opening) return;
     await ask(`/conversations${number ? `/${number}` : ""}?page=${PAGE}`, { method: "POST" });
-    showTurns((await (await ask("/commands")).json()).reverse());
+    if (mine !== opening) return;
+    const turns = (await (await ask("/commands")).json()).reverse();
+    if (mine !== opening) return;
+    showTurns(turns);
     setState("idle", listening ? hint() : "Ready");
     byId("chats").close();
     showStatus();
@@ -1962,6 +1986,7 @@ async function listChats() {
     go.append(make("small", "", `${chat.turns} ${chat.turns === 1 ? "message" : "messages"}, ${new Date(chat.touched_at).toLocaleTimeString([], { timeStyle: "short" })}`));
     if (chat.summary) go.append(make("small", "about", chat.summary));
     go.title = chat.summary;
+    row.dataset.chat = chat.id;
     row.setAttribute("aria-current", chat.id === open);
     go.addEventListener("click", () => openChat(chat.id));
     const change = body => ask(`/conversations/${chat.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
