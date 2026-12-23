@@ -408,7 +408,6 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   clearTimeout(thinking);
   waiting.remove();
   busy = false;
-  listRecent().catch(() => {});
   cutAt = "";
   if (!ignored) lastTalk = performance.now();
   setState("idle", !listening || waiting ? (waiting ? hint() : "Ready") : ignored ? "Listening. That wasn't for me" : "Listening");
@@ -1571,7 +1570,6 @@ function showLamp(lamp) {
   byId("open-light").classList.toggle("on", lamp.on);
   byId("light-bright").value = lamp.brightness;
   byId("light-now").textContent = `${lamp.brightness}%`;
-  byId("light-short").textContent = lamp.on ? `${lamp.brightness}%` : "Off";
   for (const button of byId("light-colours").children) button.setAttribute("aria-checked", button.title === title(lamp.colour));
 }
 async function lamp(wish) {
@@ -1768,7 +1766,6 @@ async function openChat(number) { // without a number: a new one
     showTurns((await (await ask("/commands")).json()).reverse());
     setState("idle", listening ? hint() : "Ready");
     byId("chats").close();
-    listRecent().catch(() => {});
     showStatus();
     box.focus();
   } catch (error) {
@@ -1781,70 +1778,43 @@ function dayName(date) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 864e5);
   return days < 1 ? "Today" : days < 2 ? "Yesterday" : days < 7 ? "This week" : new Date(date).toLocaleDateString([], { month: "long", year: "numeric" });
 }
-function chatRow(chat, open, short) {
-  const row = make("div", "chat"), go = make("button", "", chat.title), name = make("button", "icon"), away = make("button", "icon");
-  if (!short) {
-    go.append(make("small", "", `${chat.turns} ${chat.turns === 1 ? "message" : "messages"}, ${new Date(chat.touched_at).toLocaleTimeString([], { timeStyle: "short" })}`));
-    if (chat.summary) go.append(make("small", "about", chat.summary));
-  }
-  go.title = chat.summary || chat.title;
-  row.setAttribute("aria-current", chat.id === open);
-  go.addEventListener("click", () => openChat(chat.id));
-  const change = body => ask(`/conversations/${chat.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  for (const [button, icon, label] of [[name, "#i-pen", "Rename"], [away, "#i-close", "Take off this list"]]) {
-    const svg = CHECK.cloneNode(true);
-    svg.firstChild.setAttribute("href", icon);
-    button.append(svg);
-    button.title = label;
-    button.setAttribute("aria-label", `${label}: ${chat.title}`);
-  }
-  name.addEventListener("click", async () => {
-    const title = prompt("Name for this conversation", chat.title);
-    if (title?.trim()) { await change({ title }); listChats(); }
-  });
-  away.addEventListener("click", async () => {
-    if (!confirm(`Take “${chat.title}” off the list? Its words stay in Memory.`)) return;
-    await change({ hidden: true });
-    if (chat.id === open) showTurns([]);
-    listChats();
-  });
-  row.append(go, name, away);
-  return row;
-}
-function chatRows({ open, list }, short) {
+async function listChats() {
+  const words = byId("chat-words").value.trim();
+  const { open, list } = await (await ask(`/conversations?words=${encodeURIComponent(words)}`)).json();
+  if (words !== byId("chat-words").value.trim()) return; // you typed on; a newer list is coming
   const rows = [];
   let day = "";
   for (const chat of list) {
     if (dayName(chat.touched_at) !== day) rows.push(make("h3", "", day = dayName(chat.touched_at)));
-    rows.push(chatRow(chat, open, short));
+    const row = make("div", "chat"), go = make("button", "", chat.title), name = make("button", "icon"), away = make("button", "icon");
+    go.append(make("small", "", `${chat.turns} ${chat.turns === 1 ? "message" : "messages"}, ${new Date(chat.touched_at).toLocaleTimeString([], { timeStyle: "short" })}`));
+    if (chat.summary) go.append(make("small", "about", chat.summary));
+    go.title = chat.summary;
+    row.setAttribute("aria-current", chat.id === open);
+    go.addEventListener("click", () => openChat(chat.id));
+    const change = body => ask(`/conversations/${chat.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    for (const [button, icon, label] of [[name, "#i-pen", "Rename"], [away, "#i-close", "Take off this list"]]) {
+      const svg = CHECK.cloneNode(true);
+      svg.firstChild.setAttribute("href", icon);
+      button.append(svg);
+      button.title = label;
+      button.setAttribute("aria-label", `${label}: ${chat.title}`);
+    }
+    name.addEventListener("click", async () => {
+      const title = prompt("Name for this conversation", chat.title);
+      if (title?.trim()) { await change({ title }); listChats(); }
+    });
+    away.addEventListener("click", async () => {
+      if (!confirm(`Take “${chat.title}” off the list? Its words stay in Memory.`)) return;
+      await change({ hidden: true });
+      if (chat.id === open) showTurns([]);
+      listChats();
+    });
+    row.append(go, name, away);
+    rows.push(row);
   }
-  return rows;
-}
-async function listRecent() { // in the side menu
-  const found = await (await ask("/conversations?words=")).json();
-  byId("recent").replaceChildren(...chatRows({ open: found.open, list: found.list.slice(0, 30) }, true));
-}
-async function listChats() { // in the search window
-  listRecent().catch(() => {});
-  if (!byId("chats").open) return;
-  const words = byId("chat-words").value.trim();
-  const found = await (await ask(`/conversations?words=${encodeURIComponent(words)}`)).json();
-  if (words !== byId("chat-words").value.trim()) return; // you typed on; a newer list is coming
-  const rows = chatRows(found);
   byId("chat-list").replaceChildren(...(rows.length ? rows : [make("p", "quiet", words ? "Nothing found." : "Your conversations will be listed here.")]));
 }
-document.querySelectorAll("[data-press]").forEach(button => button.addEventListener("click", () => { byId("chats").close(); byId(button.dataset.press).click(); }));
-
-// The side menu folds to its icons, by you or in a narrow window.
-const narrow = matchMedia("(max-width: 62rem)");
-function foldMenu() {
-  document.body.classList.toggle("slim", narrow.matches || localStorage.getItem("menu") === "slim");
-  byId("fold").hidden = narrow.matches;
-}
-byId("fold").addEventListener("click", () => { localStorage.setItem("menu", document.body.classList.contains("slim") ? "wide" : "slim"); foldMenu(); });
-narrow.addEventListener("change", foldMenu);
-foldMenu();
-
 byId("open-chats").addEventListener("click", () => { byId("chat-words").value = ""; byId("chats").showModal(); listChats(); });
 byId("chat-words").addEventListener("input", listChats);
 
@@ -1869,8 +1839,6 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
   shareChoices().catch(() => {});
   listenForNews();
   showReminders();
-  listRecent().catch(() => {});
-  if (!byId("open-light").hidden) lamp();
   const commands = (await reply.json()).reverse();
   const hour = new Date().getHours();
   byId("hello").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";

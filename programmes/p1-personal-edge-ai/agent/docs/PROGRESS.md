@@ -113,7 +113,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 **2026-12-23, 01:25:** wake word, side menu and ⌘Q.
 - Wake word (installed): the voice check knew only the practice sentences and refused 46% of the owner's own 1-second clips. Now `voice-print-used.json` on the Pi, made from 104 recordings and growing by itself, brings that to 5%. The name also counts at the end and in the middle of a sentence, in more spellings (`KIN`, `CALLS`, `AFTER_PAUSE` in `jetson/ears.py`). Computer voices: at the end 14 of 16 (was 1), in the middle 15 of 24 (was 2), at the start 50 of 64 (was 45). Not yet confirmed by the author speaking.
-- Page (installed): a full-height side menu with recent chats that folds to icons, calmer colours, answers without boxes, search in the middle.
+- Page: a redesign (full-height side menu, smaller text, no boxes) was tried and taken back the same night. The author finds it too small and prefers the floating menu with big icons, text and buttons. Keep that size; improve it only in small steps and show a picture first.
 - Mac app: ⌘Q only closes the window and Cauta goes on listening; "Quit Completely" really ends it. Installed 2026-12-23 as 202612230123 and tried: asked to quit, the window closes and all programs keep running. Every new build has a new signature, so macOS wants the microphone (and Safari, Chrome, Finder) allowed again; that listening goes on with the window closed is to be checked after that.
 
 **Installed 2026-12-22, 23:41:** `Cauta.app` 202612222340 makes the window easy to drag (top edge, header and menu). Measured in hidden test windows; not dragged by hand yet.
