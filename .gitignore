@@ -56,3 +56,8 @@ logs/
 # The built Mac app
 programmes/p1-personal-edge-ai/agent/dist/
 *.dmg
+
+# The iPhone app: Apple team number, and what Xcode keeps for itself
+Local.xcconfig
+xcuserdata/
+DerivedData/

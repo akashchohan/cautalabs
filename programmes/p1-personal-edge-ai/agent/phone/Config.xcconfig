@@ -1,0 +1,2 @@
+// Your Apple team number stays on your Mac: Local.xcconfig is not in git. One line: DEVELOPMENT_TEAM = ABCDE12345
+#include? "Local.xcconfig"

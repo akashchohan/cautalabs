@@ -1,0 +1,670 @@
+// What Cauta does on this phone: listen, ask the Pi, speak the answer. It goes on with the phone locked.
+import ActivityKit
+import Foundation
+import Observation
+import UIKit
+
+struct Turn: Identifiable, Equatable {
+    var id = UUID()
+    var number = 0
+    var question: String
+    var answer = ""
+    var photo: Data?
+    var time = Date.now
+    var writing = false
+    static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.answer == b.answer && a.writing == b.writing && a.photo == b.photo }
+}
+
+struct Question: Identifiable, Equatable {
+    let id: Int
+    let text: String
+    let detail: String
+}
+
+@MainActor @Observable
+final class Cauta {
+    static let shared = Cauta()
+
+    enum Mood: String { case off, waiting, listening, home, cloud, speaking }
+
+    let pi = Pi()
+    var signedIn: Bool
+    var turns: [Turn] = []
+    var note = "Ready"
+    var hears = ""
+    var tells = ""
+    var question: Question?
+    var loud: Float = 0
+    var busy = false
+    var muted = false
+    var talking = false // the voice window is open
+    var looking = false // the camera is open
+    var trouble = ""
+    private(set) var listens = false
+    private(set) var waiting = false // only for its name
+    private(set) var playing = 0 // sentences still to be heard
+    private var cloud = false
+    /// Go on listening for "Cauta" after a quiet minute, also with the phone locked.
+    var stays: Bool { didSet { UserDefaults.standard.set(stays, forKey: "stays") } }
+
+    var mood: Mood {
+        if playing > 0 { return .speaking }
+        if busy { return cloud ? .cloud : .home }
+        if listens { return waiting ? .waiting : .listening }
+        return .off
+    }
+
+    @ObservationIgnored private let sound = Sound()
+    @ObservationIgnored private let gate = Gate()
+    @ObservationIgnored private var line: URLSessionWebSocketTask?
+    @ObservationIgnored private var knowsVoice = false
+    @ObservationIgnored private var choices: [String: String] = [:]
+    @ObservationIgnored private var lastTalk = Date.distantPast
+    @ObservationIgnored private var cutInAt = Date.distantPast
+    @ObservationIgnored private var sentAt = Date.distantPast
+    @ObservationIgnored private var sentText = ""
+    @ObservationIgnored private var sentOverheard: Int?
+    @ObservationIgnored private var cutAt = "" // where you interrupted it
+    @ObservationIgnored private var nowSaying = ""
+    @ObservationIgnored private var answered = ""
+    @ObservationIgnored private var spokenLately: [String] = [] // its own words, so it does not answer itself
+    @ObservationIgnored private var fromButton = false
+    @ObservationIgnored private var tookSpeaking = ""
+    @ObservationIgnored private var over = 0 // tenths of a second in which somebody talked over Cauta
+    @ObservationIgnored private var queue: [Speech] = []
+    @ObservationIgnored private var cutter = Cutter()
+    @ObservationIgnored private var answering: Task<Void, Never>?
+    @ObservationIgnored private var speaking: Task<Void, Never>?
+    @ObservationIgnored private var almost: Task<Void, Never>?
+    @ObservationIgnored private var louder: Task<Void, Never>?
+    @ObservationIgnored private var newsLine: Task<Void, Never>?
+    @ObservationIgnored private var clock: Task<Void, Never>?
+
+    private init() {
+        signedIn = pi.isSignedIn
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        stays = UserDefaults.standard.object(forKey: "stays") as? Bool ?? true
+        sound.onPiece = { [gate, weak self] piece, loud in
+            switch gate.send(piece, loud) {
+            case .talk: Task { @MainActor in self?.heardSound(loud) }
+            case .someoneSpeaks: Task { @MainActor in self?.someoneSpeaks() }
+            case .quiet: break // the phone rests
+            }
+        }
+        sound.onPause = { [weak self] paused in Task { @MainActor in self?.paused(paused) } }
+    }
+
+    // MARK: Opening
+
+    func open() async {
+        guard signedIn else { return }
+        follow()
+        do {
+            let chosen = try await pi.ask("page") as? [String: String]
+            choices = chosen ?? [:]
+            let status = try await pi.ask("status") as? [String: Any]
+            knowsVoice = status?["knows_voice"] as? Bool ?? false
+            try await refresh()
+            trouble = ""
+        } catch { failed(error) }
+        await Reminders.sync(with: pi)
+    }
+
+    func refresh() async throws {
+        guard !busy, playing == 0, let list = try await pi.ask("commands") as? [[String: Any]] else { return }
+        let old = Dictionary(turns.filter { $0.number > 0 }.map { ($0.number, $0) }, uniquingKeysWith: { a, _ in a })
+        turns = list.reversed().compactMap { item in
+            guard let number = item["id"] as? Int, let text = item["text"] as? String else { return nil }
+            var turn = old[number] ?? Turn(number: number, question: text)
+            turn.answer = (item["result"] as? [String: Any])?["text"] as? String ?? ""
+            if let at = item["received_at"] as? String, let time = try? Date(at, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .colon)) { turn.time = time }
+            return turn
+        }
+    }
+
+    private func failed(_ error: Error) {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+        if !pi.isSignedIn || (error as? Problem)?.words == "Please sign in again." { pi.signOut(); signedIn = false; endTalk() }
+        trouble = error is Problem ? error.localizedDescription : "Your Pi doesn't answer. Is Tailscale switched on?"
+    }
+
+    /// Reminders and answers from the other devices.
+    private func follow() {
+        guard newsLine == nil else { return }
+        newsLine = Task { [weak self] in
+            while !Task.isCancelled {
+                if let news = try? await self?.pi.news() {
+                    do {
+                        for try await row in news.lines where row.hasPrefix("data: {") {
+                            guard let item = try? JSONSerialization.jsonObject(with: Data(row.dropFirst(6).utf8)) as? [String: Any] else { continue }
+                            await self?.heardNews(item)
+                        }
+                    } catch {}
+                }
+                try? await Task.sleep(for: .seconds(4))
+            }
+        }
+    }
+
+    private func heardNews(_ item: [String: Any]) async {
+        if let new = item["choices"] as? [String: String] { choices.merge(new) { $1 }; return }
+        if let job = item["phone"] as? [String: Any], let number = job["id"] as? Int { return await pi.answer(number, await Hands.work(job)) }
+        if item["chat"] != nil { try? await refresh(); return }
+        guard let text = item["text"] as? String else { return }
+        await Reminders.sync(with: pi)
+        if item["id"] as? Int == 0 || item["missed"] as? Bool == true { await Reminders.tell(text) } // the others are set on this phone already
+        if listens, !waiting, item["missed"] == nil { lastTalk = .now; say(text) }
+    }
+
+    // MARK: Listening
+
+    func beginTalk() async {
+        fromButton = true
+        talking = true
+        hears = ""; tells = ""
+        if listens {
+            let asleep = waiting
+            waiting = false
+            lastTalk = .now
+            awake()
+            if line == nil { connect() } else { gate.text("mine"); wakeVoice() }
+            if asleep { sound.save(false) }
+            return setNote("Listening")
+        }
+        guard await Sound.allowed() else { return setNote("Allow the microphone in Settings > Apps > Cauta") }
+        do { try sound.start() } catch { return setNote("The microphone didn't start: \(error.localizedDescription)") }
+        listens = true
+        waiting = false
+        muted = false
+        gate.muted = false
+        awake()
+        lastTalk = .now
+        sound.speed = Float(choices["pace"].flatMap(Double.init) ?? 1) * 1.02
+        turnTo(1)
+        connect()
+        watchClock()
+        Live.shared.begin(mood.rawValue, note)
+    }
+
+    func endTalk() {
+        gate.text("free")
+        hush()
+        listens = false
+        waiting = false
+        talking = false
+        almost?.cancel()
+        clock?.cancel()
+        gate.open(nil)
+        line?.cancel(with: .goingAway, reason: nil)
+        line = nil
+        sound.stop()
+        loud = 0
+        setNote("Ready")
+        Live.shared.end()
+    }
+
+    func toggleMute() {
+        muted.toggle()
+        gate.muted = muted
+        setNote(muted ? "Muted" : "Listening")
+        if !muted { lastTalk = .now }
+    }
+
+    /// The ring: starts, interrupts, or wakes it.
+    func pressRing() async {
+        if playing > 0 || busy { await stopAnswer(); setNote(listens ? "Listening" : "Ready") }
+        else if !listens || waiting { await beginTalk() }
+        else { talking = true }
+    }
+
+    private func connect() {
+        let line = pi.listen(onlyName: waiting)
+        self.line = line
+        line.resume()
+        gate.open(line)
+        if !waiting { gate.text("mine"); wakeVoice() }
+        tookSpeaking = ""
+        tellMood()
+        Task { [weak self] in
+            do {
+                while true {
+                    if case .string(let words) = try await line.receive(), let news = try? JSONSerialization.jsonObject(with: Data(words.utf8)) as? [String: Any] {
+                        self?.heardLine(news)
+                    }
+                }
+            } catch { self?.lostLine(line) }
+        }
+        Task { [weak self] in // a dead line is noticed within seconds, also when Wi-Fi becomes 5G
+            while !Task.isCancelled, self?.line === line {
+                try? await Task.sleep(for: .seconds(8))
+                if self?.waiting != false { continue }
+                let answer = Answered()
+                line.sendPing { if $0 == nil { answer.set() } }
+                try? await Task.sleep(for: .seconds(6))
+                if self?.line === line, !answer.came { return line.cancel() }
+            }
+        }
+    }
+
+    private func lostLine(_ old: URLSessionWebSocketTask) {
+        guard line === old, listens else { return }
+        gate.open(nil)
+        if waiting { line = nil; return } // it opens again as soon as somebody speaks
+        setNote("Lost the line. Trying again")
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if self.line === old, self.listens { self.connect() }
+        }
+    }
+
+    private func paused(_ paused: Bool) {
+        guard listens else { return }
+        if paused { hush() }
+        setNote(paused ? "iOS needs the microphone elsewhere" : waiting ? "Say “Cauta”" : "Listening")
+    }
+
+    /// While it waits for its name there is no line to the Pi, until somebody near the phone speaks.
+    private func someoneSpeaks() { if listens, line == nil { connect() } }
+
+    private func awake() {
+        gate.saving = false
+        news(true)
+        spentPercent()
+    }
+
+    /// How much battery the waiting has used, measured by this phone itself.
+    private(set) var spent = ""
+    @ObservationIgnored private var since: (level: Float, time: Date)?
+    private func spentPercent() {
+        guard let since else { return }
+        self.since = nil
+        let level = UIDevice.current.batteryLevel, hours = Date.now.timeIntervalSince(since.time) / 3600
+        guard hours > 0.5, level > 0, level < since.level else { return }
+        spent = "Waiting used \(Int(((since.level - level) * 100).rounded()))% in \(hours.formatted(.number.precision(.fractionLength(1)))) h"
+    }
+
+    private var batteryIsLow: Bool {
+        let phone = UIDevice.current
+        return phone.batteryState == .unplugged && (ProcessInfo.processInfo.isLowPowerModeEnabled || (phone.batteryLevel >= 0 && phone.batteryLevel <= 0.2))
+    }
+
+    /// The news line is open while you look at the app or talk. In the pocket it is closed; reminders ring without it.
+    func news(_ on: Bool) {
+        if on { follow() } else { newsLine?.cancel(); newsLine = nil }
+    }
+    func wentToPocket() { if !listens || waiting { news(false) } }
+
+    private func heardSound(_ now: Float) {
+        let level = playing > 0 || muted || waiting ? 0 : min(1, now * 8)
+        if abs(level - loud) > 0.02 || level == 0 { loud = level }
+        guard playing > 0 else { over = 0; return }
+        over = now > 0.03 ? over + 1 : max(0, over - 1)
+        if over >= 3 { turnTo(0.3, for: 0.9) } // it may be you: quieter at once, and back if it was not
+    }
+
+    private func heardLine(_ news: [String: Any]) {
+        if let error = news["error"] as? String { return setNote(error) }
+        if news["interrupt"] != nil { return cutIn() }
+        if news["perhaps"] != nil { if playing > 0 { turnTo(0.15, for: 0.9) }; return }
+        if news["other"] != nil { if !busy, !waiting { hears = ""; setNote("Someone else spoke, so I ignored it") }; return }
+        guard news["partial"] != nil || news["final"] != nil else { return }
+        if note == "Lost the line. Trying again" { setNote("Listening") }
+        heard(news["partial"] as? String ?? "", news["final"] as? String, sure: (news["alike"] as? Double ?? 1) >= 0.3)
+    }
+
+    /// The same order of questions as in the page: is it an answer to a yes or no, is it for me, is it "stop", is it a goodbye?
+    private func heard(_ partial: String, _ whole: String?, sure: Bool) {
+        let broke = Date.now.timeIntervalSince(cutInAt) < 15
+        var final = whole
+        if broke, let said = final { final = withoutEcho(said) }
+        let words = Rules.plain(final ?? partial), text = words.joined(separator: " ")
+        guard !words.isEmpty else { return }
+        let hasName = Rules.fits(Rules.named, text), asks = Rules.fits(Rules.asks, text)
+        if waiting {
+            guard Rules.fits(Rules.wakes, text) || broke || (hasName && (Rules.fits(Rules.calls, final ?? "") || asks)) else { return }
+            waiting = false
+            awake()
+            lastTalk = .now
+            hears = ""; tells = ""
+            talking = !looking
+            setNote("Listening")
+            wakeVoice()
+        }
+        almost?.cancel()
+        let halts = Rules.fits(Rules.halt, text), speaksNow = playing > 0
+        if speaksNow, halts ? spokenLately.suffix(40).contains(words.last!) : isEcho(words) { return }
+        if question != nil {
+            if final != nil, Rules.fits(Rules.no, text) { answer(yes: false); return }
+            if final != nil, Rules.fits(Rules.yes, text), sure {
+                if knowsVoice { answer(yes: true) } else { setNote("Press Yes. By voice it works once I know your voice") }
+                return
+            }
+            if final != nil || Rules.fits(Rules.yes, text) || Rules.fits(Rules.no, text) { return }
+        }
+        // Is it meant for Cauta? nil: surely. A number: not sure, this many seconds since you last talked.
+        let since = Int(min(9_999, max(0, Date.now.timeIntervalSince(lastTalk))))
+        let together = busy || speaksNow || since < 90, way = choices["answer-when"] ?? "smart"
+        var unsure: Int?
+        if !(hasName || way == "always" || fromButton) {
+            if way == "name" ? !(busy || speaksNow || since < 60) : !(together || asks) {
+                if final != nil { setNote(way == "name" ? "Say “Cauta” first" : "That wasn't for me") }
+                hears = ""
+                return
+            }
+            if way != "name" { unsure = together ? min(since, 89) : since }
+        }
+        if speaksNow {
+            turnTo(0.25, for: 1.2)
+            if words.count > 1 || halts || final != nil { cutIn() }
+        }
+        hears = final ?? partial
+        show()
+        if halts, busy || speaksNow || broke {
+            if final != nil { cutInAt = .distantPast; Task { await stopAnswer(); setNote("Listening") } }
+            return
+        }
+        guard let final else { return }
+        if broke, Rules.fits(Rules.starting, text) {
+            setNote("Go on, I'm listening")
+            almost = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { ask(final, spoken: true) } }
+            return
+        }
+        if Rules.fits(Rules.bye, text) { return rest() }
+        if Rules.fits(Rules.noted, text), !busy, !answered.hasSuffix("?") { lastTalk = .now; return setNote("Listening") }
+        let goesOn = !sentText.isEmpty && ((busy && Date.now.timeIntervalSince(sentAt) < 2.5) || (broke && cutInAt.timeIntervalSince(sentAt) < 3.5))
+        if goesOn { cutAt = "" }
+        if broke || (goesOn && sentOverheard == nil) { unsure = nil }
+        fromButton = false
+        cutInAt = .distantPast
+        if unsure == nil { lastTalk = .now }
+        if Rules.fits(Rules.justName, text) { setNote("Yes? I'm listening"); return sound.chime() }
+        ask(goesOn ? "\(sentText) \(final)" : final, spoken: true, overheard: unsure)
+    }
+
+    private func isEcho(_ words: [String]) -> Bool {
+        let mine = Set(spokenLately)
+        return Double(words.filter(mine.contains).count) > Double(words.count) * 0.7
+    }
+
+    private func withoutEcho(_ text: String) -> String {
+        let parts = text.split(separator: " ").map(String.init), mine = " \(spokenLately.joined(separator: " ")) "
+        for n in stride(from: min(8, parts.count - 1), to: 1, by: -1) where mine.contains(" \(Rules.plain(parts.prefix(n).joined(separator: " ")).joined(separator: " ")) ") {
+            return parts.dropFirst(n).joined(separator: " ")
+        }
+        return text
+    }
+
+    private func cutIn() {
+        guard playing > 0 else { return }
+        cutInAt = .now
+        cutAt = nowSaying
+        hush()
+        hears = ""
+        setNote("Go on, I'm listening")
+    }
+
+    /// The talk is over: listen only for the name, or not at all.
+    private func rest() {
+        hush()
+        gate.text("free")
+        fromButton = false
+        guard stays else { return endTalk() }
+        if batteryIsLow { return stopForBattery() }
+        waiting = true
+        hears = ""; tells = ""
+        sound.save(true)
+        gate.saving = true
+        since = UIDevice.current.batteryState == .unplugged ? (UIDevice.current.batteryLevel, .now) : nil
+        if UIApplication.shared.applicationState == .background { news(false) }
+        setNote("Say “Cauta”")
+    }
+
+    private func stopForBattery() {
+        endTalk()
+        Task { await Reminders.tell("I stopped listening to save your battery. Open me when you need me.") }
+    }
+
+    private func watchClock() {
+        clock?.cancel()
+        clock = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, self.listens else { return }
+                if self.waiting {
+                    if self.line != nil, self.gate.quietFor > 15 { self.gate.open(nil); self.line?.cancel(with: .goingAway, reason: nil); self.line = nil }
+                    if self.batteryIsLow { self.stopForBattery() }
+                    try? await Task.sleep(for: .seconds(15)) // look seldom while it rests
+                    continue
+                }
+                if !self.waiting, !self.busy, !self.muted, self.playing == 0, self.question == nil, Date.now.timeIntervalSince(self.lastTalk) > 60 { self.rest() }
+            }
+        }
+    }
+
+    // MARK: Asking
+
+    func ask(_ text: String, spoken: Bool = false, overheard: Int? = nil) {
+        let old = answering
+        answering = Task {
+            await stopAnswer(waitFor: old)
+            if !Task.isCancelled { await send(text, spoken: spoken, overheard: overheard) }
+        }
+    }
+
+    func stopAnswer() async { await stopAnswer(waitFor: answering) }
+    private func stopAnswer(waitFor old: Task<Void, Never>?) async {
+        hush()
+        if busy { _ = try? await pi.ask("stop", "POST") }
+        await old?.value
+    }
+
+    private func send(_ text: String, spoken: Bool, overheard: Int?) async {
+        busy = true
+        cloud = false
+        sentAt = .now
+        sentText = spoken ? text : ""
+        sentOverheard = overheard
+        cutter = Cutter()
+        tells = ""
+        setNote(overheard == nil ? "Working" : "Is that for me?")
+        let aloud = listens && !waiting
+        if aloud, sound.saving { sound.save(false) } // now it will speak, so the echo must go
+        var turn = Turn(question: text, writing: true), soFar = "", shown = overheard == nil, ignored = false, over = false
+        if shown { turns.append(turn) }
+        func update() {
+            if !shown { shown = true; turns.append(turn) } else if let i = turns.lastIndex(where: { $0.id == turn.id }) { turns[i] = turn }
+        }
+        do {
+            var wish: [String: Any] = ["text": text, "spoken": spoken, "page": pi.page, "cut": cutAt]
+            if let overheard { wish["overheard"] = overheard }
+            if let picture = Eyes.shared.picture() { wish["picture"] = picture.base64EncodedString(); turn.photo = picture; update() }
+            for try await row in try await pi.send(wish).lines {
+                guard let item = try? JSONSerialization.jsonObject(with: Data(row.utf8)) as? [String: Any], let kind = item["type"] as? String else { continue }
+                switch kind {
+                case "ignored": ignored = true; over = true
+                case "started":
+                    turn.number = item["id"] as? Int ?? 0
+                    if item["node"] as? String == "model" { cloud = true; if overheard == nil { setNote("Thinking") } }
+                case "choice": cloud = true; if shown { setNote("\((item["model"] as? String ?? "Cauta").capitalized) is thinking") }
+                case "working": setNote(item["text"] as? String ?? "Working"); update()
+                case "approve":
+                    question = Question(id: item["id"] as? Int ?? 0, text: item["text"] as? String ?? "", detail: item["detail"] as? String ?? "")
+                    setNote("Waiting for your Yes or No")
+                    update()
+                    if aloud { say(question!.text) }
+                    if UIApplication.shared.applicationState != .active { await Reminders.tell("Yes or no? \(question!.text)") }
+                case "approved": question = nil
+                case "photo": turn.photo = (item["data"] as? String).flatMap { Data(base64Encoded: $0) }; update()
+                case "words":
+                    soFar += item["text"] as? String ?? ""
+                    let words = Rules.split(soFar).words
+                    turn.answer = soFar
+                    update()
+                    if aloud { cutter.next(in: words, last: false).forEach(say) }
+                case "done":
+                    over = true
+                    if soFar.isEmpty { soFar = ((item["command"] as? [String: Any])?["result"] as? [String: Any])?["text"] as? String ?? "" }
+                    turn.answer = soFar
+                    if aloud { cutter.next(in: Rules.split(soFar).words, last: true).forEach(say) }
+                default: break
+                }
+            }
+            if !over { throw Problem(words: "The connection closed early. The answer is saved on your Pi.") }
+        } catch {
+            if (error as? Problem)?.words == "Please sign in again." { failed(error) }
+            turn.answer += turn.answer.isEmpty ? "I couldn't reach your Pi. Is Tailscale switched on?" : "\n\nThe connection broke off here."
+        }
+        turn.writing = false
+        busy = false
+        question = nil
+        cutAt = ""
+        if ignored { turns.removeAll { $0.id == turn.id }; hears = "" } else {
+            update()
+            lastTalk = .now
+            answered = Rules.readable(Rules.split(soFar).words)
+            if !aloud { tells = "" }
+        }
+        setNote(ignored ? "That wasn't for me" : listens ? (waiting ? "Say “Cauta”" : "Listening") : "Ready")
+        await Reminders.sync(with: pi)
+    }
+
+    func answer(yes: Bool) {
+        guard let open = question else { return }
+        question = nil
+        Task { _ = try? await pi.ask("approve/\(open.id)/\(yes ? "yes" : "no")", "POST") }
+    }
+
+    func newChat() async {
+        await stopAnswer()
+        do { try await pi.ask("conversations", "POST"); turns = [] } catch { failed(error) }
+    }
+
+    // MARK: Speaking
+
+    private var voice: (kind: String, speaker: String) {
+        let parts = (choices["voice"] ?? "natural-vox-me").split(separator: "-").map(String.init)
+        guard parts.first == "natural" else { return ("vox", "me") }
+        return (parts.count > 1 ? parts[1] : "", parts.count > 2 ? parts[2] : "")
+    }
+
+    private func wakeVoice() { gate.text("awake \(voice.kind.isEmpty ? "turbo" : voice.kind)") }
+
+    private func say(_ words: String) {
+        guard listens, !Rules.readable(words).isEmpty else { return }
+        spokenLately = Array((spokenLately + Rules.plain(Rules.readable(words))).suffix(120))
+        queue.append(pi.speech(words, voice: voice.kind, speaker: voice.speaker))
+        playing += 1
+        if speaking == nil { speaking = Task { await speakQueue() } }
+    }
+
+    private func speakQueue() async {
+        while !queue.isEmpty, !Task.isCancelled {
+            let speech = queue.removeFirst()
+            nowSaying = speech.words
+            tells = Rules.readable(speech.words).replacingOccurrences(of: "[*`#]", with: "", options: .regularExpression)
+            tellMood()
+            do {
+                // Pieces are handed over ahead of time, so there is no gap between them.
+                var first = true
+                for try await piece in speech.pieces {
+                    if Task.isCancelled { return }
+                    if first { sound.prepare(rate: piece.rate); sound.add(Data(count: Int(piece.rate * 0.12) * 2)); first = false }
+                    sound.add(piece.sound)
+                }
+                if Task.isCancelled { return }
+                await sound.silence(0.02)
+            } catch where !Task.isCancelled { setNote("The voice stopped: \(error.localizedDescription)") } catch {}
+            if Task.isCancelled { return }
+            playing = max(0, playing - 1)
+        }
+        speaking = nil
+        nowSaying = ""
+        lastTalk = .now
+        tellMood()
+    }
+
+    private func hush() {
+        speaking?.cancel()
+        speaking = nil
+        queue.forEach { $0.cancel() }
+        queue = []
+        cutter = Cutter()
+        playing = 0
+        sound.hush()
+        turnTo(1)
+        tellMood()
+    }
+
+    private func turnTo(_ part: Float, for seconds: Double = 0) {
+        louder?.cancel()
+        sound.volume = part * Float(choices["loud"].flatMap(Double.init) ?? 1)
+        if seconds > 0 { louder = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { turnTo(1) } } }
+    }
+
+    // MARK: Showing
+
+    private func setNote(_ words: String) { note = words; show() }
+    private func show() { tellMood(); if listens { Live.shared.show(mood.rawValue, waiting ? "Say “Cauta”" : note, playing > 0 ? tells : hears) } }
+
+    /// The ears must know when Cauta speaks, above all with a copy of your voice.
+    private func tellMood() {
+        let speaks = playing > 0 ? (voice == ("vox", "me") ? "speaking mine" : "speaking") : "quiet"
+        if speaks != tookSpeaking, listens { tookSpeaking = speaks; gate.text(speaks) }
+    }
+}
+
+/// The way from the microphone to the Pi. The sound thread and the page both use it.
+final class Gate: @unchecked Sendable {
+    enum News { case talk, someoneSpeaks, quiet }
+    private let lock = NSLock()
+    private var line: URLSessionWebSocketTask?
+    private var off = false, rests = false
+    // While it rests: the usual noise around, how many loud pieces in a row, and the last second, so no word is lost.
+    private var floor: Float = 0.004, loudPieces = 0, flows = false, still = 0
+    private var kept: [Data] = []
+
+    var muted: Bool {
+        get { lock.withLock { off } }
+        set { lock.withLock { off = newValue } }
+    }
+    var saving: Bool {
+        get { lock.withLock { rests } }
+        set { lock.withLock { rests = newValue; flows = !newValue; still = 0; loudPieces = 0; if newValue { kept = [] } } }
+    }
+    var quietFor: Double { lock.withLock { Double(still) / 10 } }
+
+    func open(_ new: URLSessionWebSocketTask?) {
+        lock.withLock {
+            line = new
+            if let new { kept.forEach { new.send(.data($0)) { _ in } }; kept = [] }
+        }
+    }
+
+    func send(_ sound: Data, _ loud: Float) -> News {
+        lock.withLock {
+            if off { return rests ? .quiet : .talk }
+            if rests {
+                floor += (loud - floor) * (loud < floor ? 0.3 : 0.01)
+                let speech = loud > max(0.006, floor * 2.5)
+                loudPieces = speech ? loudPieces + 1 : 0
+                still = speech ? 0 : still + 1
+                if flows, still > 20 { flows = false } // two seconds of silence: the sentence is over
+                if !flows, loudPieces >= 2 { flows = true }
+                if !flows { kept.append(sound); if kept.count > 10 { kept.removeFirst() }; return .quiet }
+            }
+            guard let line else { kept.append(sound); if kept.count > 60 { kept.removeFirst() }; return rests ? .someoneSpeaks : .talk }
+            kept.forEach { line.send(.data($0)) { _ in } }
+            kept = []
+            line.send(.data(sound)) { _ in }
+            return rests ? .quiet : .talk
+        }
+    }
+    func text(_ words: String) { lock.withLock { line }?.send(.string(words)) { _ in } }
+}
+
+private final class Answered: @unchecked Sendable {
+    private let lock = NSLock()
+    private var yes = false
+    var came: Bool { lock.withLock { yes } }
+    func set() { lock.withLock { yes = true } }
+}

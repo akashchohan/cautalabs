@@ -1,0 +1,227 @@
+// Live: the iPhone's camera. The phone itself reads words, codes and things at once, for free. A model gets one small
+// picture, and only when you ask, or, with "Watch along", when the view has really changed.
+import AVFoundation
+import SwiftUI
+import Vision
+
+@MainActor @Observable
+final class Eyes {
+    static let shared = Eyes()
+    private(set) var open = false
+    private(set) var allowed = true
+    var words = "" // text it can read
+    var thing = "" // what it is, in the phone's own opinion
+    var code: URL?
+    var watches = false { didSet { watchedSince = .now; lastSent = .now } }
+    @ObservationIgnored let lens = Lens()
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var watchedSince = Date.now
+    @ObservationIgnored private var lastSent = Date.now
+    @ObservationIgnored private var sentLook: [Float] = []
+    @ObservationIgnored private var lastLook: [Float] = []
+
+    func start() async {
+        allowed = await AVCaptureDevice.requestAccess(for: .video)
+        guard allowed, !open else { return }
+        open = true
+        await lens.start()
+        looking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                await self?.look()
+            }
+        }
+    }
+
+    func stop() {
+        open = false
+        watches = false
+        looking?.cancel()
+        lens.stop()
+        words = ""; thing = ""; code = nil
+    }
+
+    /// One small picture for a model: about 600 tokens.
+    func picture() -> Data? { open ? lens.picture(longest: 768) : nil }
+
+    /// A single picture for Cauta when the camera is not open on the screen.
+    func glance() async -> Data? {
+        if open { return picture() }
+        guard await AVCaptureDevice.requestAccess(for: .video) else { return nil }
+        await lens.start()
+        try? await Task.sleep(for: .milliseconds(900)) // the light settles
+        let found = lens.picture(longest: 1024)
+        lens.stop()
+        return found
+    }
+
+    private func look() async {
+        guard open, let seen = await lens.read() else { return }
+        words = seen.words; thing = seen.thing; code = seen.code
+        guard watches else { return }
+        if Date.now.timeIntervalSince(watchedSince) > 300 { watches = false; return } // five minutes, so it is never forgotten
+        let moves = Eyes.distance(seen.look, lastLook)
+        lastLook = seen.look
+        let cauta = Cauta.shared
+        guard moves < 0.05, Eyes.distance(seen.look, sentLook) > 0.13, Date.now.timeIntervalSince(lastSent) > 6, !cauta.busy, cauta.playing == 0 else { return }
+        sentLook = seen.look
+        lastSent = .now
+        cauta.ask("What's new in the picture? One short sentence.")
+    }
+
+    private static func distance(_ a: [Float], _ b: [Float]) -> Float {
+        guard a.count == b.count, !a.isEmpty else { return 1 }
+        return zip(a, b).reduce(0) { $0 + abs($1.0 - $1.1) } / Float(a.count)
+    }
+}
+
+/// The camera itself, away from the main thread.
+final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "lens")
+    private let lock = NSLock()
+    private var newest: CVPixelBuffer?
+    private let paint = CIContext()
+    private var ready = false
+    private var back = true
+
+    func start() async {
+        await withCheckedContinuation { done in
+            queue.async { [self] in
+                if !ready { build() }
+                if !session.isRunning { session.startRunning() }
+                done.resume()
+            }
+        }
+    }
+    func stop() { queue.async { [self] in session.stopRunning(); lock.withLock { newest = nil } } }
+    func turn() { queue.async { [self] in back.toggle(); build() } }
+
+    private func build() {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.automaticallyConfiguresApplicationAudioSession = false // the talk keeps its own sound
+        session.sessionPreset = .hd1280x720
+        session.inputs.forEach(session.removeInput)
+        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: back ? .back : .front), let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else { return }
+        session.addInput(input)
+        if (try? camera.lockForConfiguration()) != nil { // 15 pictures a second are plenty, and spare the battery
+            camera.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 15)
+            camera.unlockForConfiguration()
+        }
+        if session.outputs.isEmpty {
+            let output = AVCaptureVideoDataOutput()
+            output.alwaysDiscardsLateVideoFrames = true
+            output.setSampleBufferDelegate(self, queue: queue)
+            if session.canAddOutput(output) { session.addOutput(output) }
+        }
+        if let line = session.outputs.first?.connection(with: .video) {
+            if line.isVideoRotationAngleSupported(90) { line.videoRotationAngle = 90 }
+        }
+        ready = true
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if let picture = sample.imageBuffer { lock.withLock { newest = picture } }
+    }
+
+    func picture(longest: CGFloat) -> Data? {
+        guard let newest = lock.withLock({ newest }) else { return nil }
+        let image = CIImage(cvPixelBuffer: newest), scale = min(1, longest / max(image.extent.width, image.extent.height))
+        return paint.jpegRepresentation(of: image.transformed(by: .init(scaleX: scale, y: scale)), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.65])
+    }
+
+    struct Seen: Sendable { var words = ""; var thing = ""; var code: URL?; var look: [Float] = [] }
+
+    /// What the phone can tell by itself, in some milliseconds and without the internet.
+    func read() async -> Seen? {
+        await withCheckedContinuation { done in
+            queue.async { [self] in
+                guard let picture = lock.withLock({ newest }) else { return done.resume(returning: nil) }
+                let text = VNRecognizeTextRequest(), codes = VNDetectBarcodesRequest(), things = VNClassifyImageRequest()
+                text.recognitionLevel = .fast
+                text.minimumTextHeight = 0.03
+                try? VNImageRequestHandler(cvPixelBuffer: picture).perform([text, codes, things])
+                var seen = Seen()
+                seen.words = (text.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence > 0.4 }.prefix(12).map(\.string).joined(separator: "\n")
+                seen.thing = (things.results ?? []).filter { $0.hasMinimumPrecision(0.6, forRecall: 0.3) }.prefix(2).map { $0.identifier.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
+                seen.code = codes.results?.lazy.compactMap(\.payloadStringValue).compactMap { URL(string: $0) }.first { $0.scheme == "https" }
+                seen.look = small(picture)
+                done.resume(returning: seen)
+            }
+        }
+    }
+
+    /// The view as 12 by 12 grey dots, enough to see that something changed.
+    private func small(_ picture: CVPixelBuffer) -> [Float] {
+        let image = CIImage(cvPixelBuffer: picture), size = image.extent
+        var dots = [UInt8](repeating: 0, count: 12 * 12 * 4)
+        paint.render(image.transformed(by: .init(scaleX: 12 / size.width, y: 12 / size.height)), toBitmap: &dots, rowBytes: 48, bounds: CGRect(x: 0, y: 0, width: 12, height: 12), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        return stride(from: 0, to: dots.count, by: 4).map { (Float(dots[$0]) + Float(dots[$0 + 1]) + Float(dots[$0 + 2])) / 765 }
+    }
+}
+
+struct Preview: UIViewRepresentable {
+    let session: AVCaptureSession
+    final class Screen: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+    }
+    func makeUIView(context: Context) -> Screen {
+        let view = Screen()
+        let layer = view.layer as? AVCaptureVideoPreviewLayer
+        layer?.session = session
+        layer?.videoGravity = .resizeAspectFill
+        return view
+    }
+    func updateUIView(_ view: Screen, context: Context) {}
+}
+
+struct LiveView: View {
+    @Environment(Cauta.self) private var cauta
+    @State private var eyes = Eyes.shared
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if eyes.allowed { Preview(session: eyes.lens.session).ignoresSafeArea() } else { Text("Allow the camera in Settings > Apps > Cauta").font(.title3).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
+            VStack(spacing: 12) {
+                HStack {
+                    round("xmark", "Close") { cauta.looking = false }
+                    Spacer()
+                    Toggle(isOn: $eyes.watches) { Label("Watch along", systemImage: "eye") }.toggleStyle(.button).font(.headline).tint(.orange).padding(6).glass(Capsule())
+                    round("arrow.triangle.2.circlepath.camera", "Other camera") { eyes.lens.turn() }
+                }
+                Spacer()
+                found
+                if let question = cauta.question { Ask(question: question) }
+                if !cauta.tells.isEmpty || !answer.isEmpty { Text(cauta.tells.isEmpty ? answer : cauta.tells).font(.title3.weight(.medium)).lineLimit(8).padding(20).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 28, style: .continuous)) }
+                HStack(spacing: 22) {
+                    Button { cauta.ask("What is this? Tell me what helps most.", spoken: false) } label: { Label("What's this?", systemImage: "sparkles").font(.title3.weight(.semibold)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(.plain).glass(Capsule()).disabled(cauta.busy)
+                    Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 84, height: 84) }.buttonStyle(.plain).accessibilityLabel("Talk")
+                }
+            }.padding(.horizontal, 16).padding(.bottom, 14)
+        }
+        .environment(\.colorScheme, .dark)
+        .task { await eyes.start(); if !cauta.listens || cauta.waiting { await cauta.beginTalk(); cauta.talking = false } }
+        .onDisappear { eyes.stop() }
+    }
+
+    private var answer: String {
+        guard let last = cauta.turns.last, last.photo != nil else { return "" }
+        return last.writing && last.answer.isEmpty ? cauta.note : Rules.readable(Rules.split(last.answer).words)
+    }
+
+    /// Read by the phone itself: tap to copy or open.
+    private var found: some View {
+        HStack(spacing: 10) {
+            if let code = eyes.code { Link(destination: code) { chip("link", code.host() ?? "Open") } }
+            if !eyes.words.isEmpty { Button { UIPasteboard.general.string = eyes.words } label: { chip("text.viewfinder", eyes.words.replacingOccurrences(of: "\n", with: " ")) } }
+            if !eyes.thing.isEmpty, eyes.words.isEmpty { chip("tag", eyes.thing) }
+            Spacer(minLength: 0)
+        }.buttonStyle(.plain).foregroundStyle(.white)
+    }
+    private func chip(_ icon: String, _ words: String) -> some View { Label(words, systemImage: icon).font(.headline).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 11).glass(Capsule()) }
+    private func round(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) { Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 50, height: 50).glass(Circle()) }.buttonStyle(.plain).foregroundStyle(.white).accessibilityLabel(name)
+    }
+}
