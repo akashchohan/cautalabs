@@ -26,8 +26,16 @@ final class Eyes {
     @ObservationIgnored private var facesBefore = 0
     @ObservationIgnored private var greeted: [String: Date] = [:]
 
+    private func mayLook() async -> Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return await AVCaptureDevice.requestAccess(for: .video)
+        #endif
+    }
+
     func start() async {
-        allowed = await AVCaptureDevice.requestAccess(for: .video)
+        allowed = await mayLook()
         guard allowed, !open else { return }
         open = true
         await lens.start()
@@ -80,7 +88,7 @@ final class Eyes {
     /// A single picture for Cauta when the camera is not open on the screen.
     func glance() async -> Data? {
         if open { return picture() }
-        guard await AVCaptureDevice.requestAccess(for: .video) else { return nil }
+        guard await mayLook() else { return nil }
         await lens.start()
         try? await Task.sleep(for: .milliseconds(900)) // the light settles
         let found = lens.picture(longest: 1024)
@@ -123,8 +131,12 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
     func start() async {
         await withCheckedContinuation { done in
             queue.async { [self] in
+                #if targetEnvironment(simulator)
+                lock.withLock { newest = Pretend.camera() }
+                #else
                 if !ready { build() }
                 if !session.isRunning { session.startRunning() }
+                #endif
                 done.resume()
             }
         }
@@ -172,11 +184,15 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
     func read() async -> Seen? {
         await withCheckedContinuation { done in
             reading.async { [self] in
+                #if targetEnvironment(simulator)
+                lock.withLock { newest = Pretend.camera() }
+                #endif
                 guard let picture = lock.withLock({ newest }) else { return done.resume(returning: nil) }
                 let text = VNRecognizeTextRequest(), codes = VNDetectBarcodesRequest(), things = VNClassifyImageRequest(), faces = VNDetectFaceRectanglesRequest()
                 text.recognitionLevel = .accurate // about 0.2 s, and far fewer wrong letters than .fast
                 text.minimumTextHeight = 0.015
-                try? VNImageRequestHandler(cvPixelBuffer: picture).perform([text, codes, things, faces])
+                let reader = VNImageRequestHandler(cvPixelBuffer: picture)
+                for look in [text, codes, things, faces] as [VNRequest] { try? reader.perform([look]) } // one by one: together, a failure of one cancels all
                 var seen = Seen()
                 seen.words = (text.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence > 0.4 }.prefix(12).map(\.string).joined(separator: "\n")
                 seen.thing = (things.results ?? []).filter { $0.hasMinimumPrecision(0.6, forRecall: 0.3) }.prefix(2).map { $0.identifier.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
@@ -221,21 +237,32 @@ struct LiveView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if eyes.allowed { Preview(session: eyes.lens.session).ignoresSafeArea() } else { Text("Allow the camera in Settings > Apps > Cauta").font(.title3).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
+            if eyes.allowed {
+                #if targetEnvironment(simulator)
+                Color.clear.overlay { if let picture = UIImage(contentsOfFile: Pretend.folder.appending(path: "see.jpg").path) { Image(uiImage: picture).resizable().scaledToFill() } }.clipped().ignoresSafeArea()
+                #else
+                Preview(session: eyes.lens.session).ignoresSafeArea()
+                #endif
+            } else { Text("Allow the camera in Settings > Apps > Cauta").font(.title3).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
+            VStack { // so white words stay readable on a bright picture
+                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom).frame(height: 170)
+                Spacer()
+                LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom).frame(height: 380)
+            }.ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 12) {
                 HStack {
                     round("xmark", "Close") { cauta.looking = false }
                     Spacer()
-                    Toggle(isOn: $eyes.watches) { Label("Watch along", systemImage: "eye") }.toggleStyle(.button).font(.headline).tint(.orange).padding(6).glass(Capsule())
+                    Toggle(isOn: $eyes.watches) { Label("Watch along", systemImage: "eye") }.toggleStyle(.button).font(.headline).tint(eyes.watches ? .orange : .white).padding(6).glass(Capsule())
                     round("arrow.triangle.2.circlepath.camera", "Other camera") { eyes.lens.turn() }
                 }
                 Spacer()
                 found
                 if let question = cauta.question { Ask(question: question) }
-                if !cauta.tells.isEmpty || !answer.isEmpty { Text(cauta.tells.isEmpty ? answer : cauta.tells).font(.title3.weight(.medium)).lineLimit(8).padding(20).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 28, style: .continuous)) }
+                if !cauta.tells.isEmpty || !answer.isEmpty { Text(cauta.tells.isEmpty ? answer : cauta.tells).font(.read).lineSpacing(5).lineLimit(8).padding(20).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 28, style: .continuous)) }
                 HStack(spacing: 22) {
-                    Button { cauta.ask("What is this? Tell me what helps most.", spoken: false) } label: { Label("What's this?", systemImage: "sparkles").font(.title3.weight(.semibold)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(.plain).glass(Capsule()).disabled(cauta.busy)
-                    Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 84, height: 84) }.buttonStyle(.plain).accessibilityLabel("Talk")
+                    Button { cauta.ask("What is this? Tell me what helps most.", spoken: false) } label: { Label("What's this?", systemImage: "sparkles").font(.title3.weight(.semibold)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(Soft()).glass(Capsule()).disabled(cauta.busy)
+                    Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 84, height: 84) }.buttonStyle(Soft()).accessibilityLabel("Talk")
                 }
             }.padding(.horizontal, 16).padding(.bottom, 14)
         }
@@ -264,10 +291,10 @@ struct LiveView: View {
             if !eyes.words.isEmpty { Button { UIPasteboard.general.string = eyes.words } label: { chip("text.viewfinder", eyes.words.replacingOccurrences(of: "\n", with: " ")) } }
             if !eyes.thing.isEmpty, eyes.words.isEmpty { chip("tag", eyes.thing) }
             Spacer(minLength: 0)
-        }.buttonStyle(.plain).foregroundStyle(.white).animation(.smooth(duration: 0.3), value: eyes.people)
+        }.buttonStyle(Soft()).foregroundStyle(.white).animation(.silk, value: eyes.people)
     }
     private func chip(_ icon: String, _ words: String) -> some View { Label(words, systemImage: icon).font(.headline).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 11).glass(Capsule()) }
     private func round(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View {
-        Button(action: act) { Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 50, height: 50).glass(Circle()) }.buttonStyle(.plain).foregroundStyle(.white).accessibilityLabel(name)
+        Button(action: act) { Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 50, height: 50).glass(Circle()) }.buttonStyle(Soft()).foregroundStyle(.white).accessibilityLabel(name)
     }
 }

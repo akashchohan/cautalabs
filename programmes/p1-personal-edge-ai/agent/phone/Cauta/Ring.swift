@@ -10,7 +10,8 @@ struct Ring: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Light(mood: mood, loud: loud, still: still, dark: scheme == .dark).aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
+        Light(mood: mood, loud: loud, still: still, dark: scheme == .dark).aspectRatio(1, contentMode: .fit)
+            .allowsHitTesting(false).background(Color.white.opacity(0.001)).contentShape(Circle()).accessibilityHidden(true) // the button around it gets the touch
     }
 }
 
@@ -108,7 +109,7 @@ final class RingPainter: NSObject, MTKViewDelegate {
     fragment float4 ring(Spot in [[stage_in]], constant Now &now [[buffer(0)]]) {
         float2 p = in.p;
         float far = length(p), at = atan2(p.y, p.x) - now.angle, edge = 2.5 / now.pixels;
-        float radius = .56 + now.loud * .05;
+        float radius = .56 + now.loud * .05, small = 1 + 1.2 * saturate((420 - now.pixels) / 260); // thicker threads when it is tiny
         float3 light = 0; float cover = 0;
         // The lens inside: almost clear, brighter at the upper rim, like a drop of glass.
         float inside = 1 - smoothstep(radius - .06, radius, far);
@@ -119,12 +120,12 @@ final class RingPainter: NSObject, MTKViewDelegate {
         // Light around the ring, which grows with the voice; while Cauta speaks, waves run outwards.
         float away = far - radius, halo = exp(-abs(away) * (9 - now.loud * 3.5)) * (.26 + now.loud * .5);
         halo += now.wave * .16 * pow(saturate(.5 + .5 * sin(away * 34 - now.time * 5)), 6) * smoothstep(.0, .08, away) * exp(-away * 6);
-        halo *= smoothstep(1., .82, far);
+        halo *= smoothstep(1., .6, far);
         float3 aura = mix3(float3(.27, .72, 1), float3(.45, .42, 1), float3(1, .44, .62), .5 + .5 * sin(at + now.time * .3));
         light += aura * halo; cover += halo * mix(.75, .9, now.dark);
         for (int n = 0; n < 3; n++) {
             float phase = n == 0 ? 0. : n == 1 ? 1.9 : 3.9, way = n == 1 ? -1. : 1.;
-            float wide = (n == 0 ? .046 : n == 1 ? .037 : .015) * (1 + now.loud * .25);
+            float wide = (n == 0 ? .046 : n == 1 ? .037 : .015) * (1 + now.loud * .25) * small;
             float deep = radius * (now.depth * 1.6 + now.loud * .3);
             float turn = 3 * at + phase + now.time * way, sway = .6 + .4 * cos(at - phase + now.time * .6);
             float here = radius + deep * sin(turn) * sway;

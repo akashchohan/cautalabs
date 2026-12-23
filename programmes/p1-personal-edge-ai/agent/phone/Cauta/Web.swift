@@ -27,7 +27,7 @@ struct WebCorner: View {
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.headline).frame(width: 46, height: 46).glass(Circle()) }
-                    .buttonStyle(.plain).padding(.trailing, 14).padding(.top, 6)
+                    .buttonStyle(Soft()).padding(.trailing, 14).padding(.top, 6)
                     .accessibilityLabel("Close")
             }
             .onDisappear { Task { try? await cauta.refresh() } }

@@ -31,6 +31,7 @@ final class Cauta {
     var signedIn: Bool
     var turns: [Turn] = []
     var note = "Ready"
+    var state: String { playing > 0 && note == "Listening" ? "Speaking" : note }
     var hears = ""
     var tells = ""
     var question: Question?
@@ -70,6 +71,7 @@ final class Cauta {
     @ObservationIgnored private var answered = ""
     @ObservationIgnored private var spokenLately: [String] = [] // its own words, so it does not answer itself
     @ObservationIgnored private var fromButton = false
+    @ObservationIgnored private var refused = ""
     @ObservationIgnored private var tookSpeaking = ""
     @ObservationIgnored private var over = 0 // tenths of a second in which somebody talked over Cauta
     @ObservationIgnored private var queue: [Speech] = []
@@ -93,6 +95,7 @@ final class Cauta {
             case .quiet: break // the phone rests
             }
         }
+        NotificationCenter.default.addObserver(forName: .endTalk, object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.endTalk() } }
         sound.onPause = { [weak self] paused in Task { @MainActor in self?.paused(paused) } }
     }
 
@@ -131,7 +134,7 @@ final class Cauta {
         var parts: [String] = []
         if let weather = day["weather"] as? [String: Any], let now = weather["now"] as? Double { parts.append("\(Int(now.rounded()))°, \(weather["sky"] as? String ?? "")") }
         if let next = day["reminder"] as? [String: Any], let text = next["text"] as? String, let due = (next["due"] as? String).flatMap(Reminders.time) {
-            parts.append("\(text), \(due.formatted(Calendar.current.isDateInToday(due) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))")
+            parts.append("\(text)  ·  \(due.formatted(Calendar.current.isDateInToday(due) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))")
         }
         glance = parts.joined(separator: "\n")
     }
@@ -197,6 +200,7 @@ final class Cauta {
         turnTo(1)
         connect()
         watchClock()
+        setNote("Listening")
         Live.shared.begin(mood.rawValue, note)
     }
 
@@ -264,7 +268,7 @@ final class Cauta {
         guard line === old, listens else { return }
         gate.open(nil)
         if waiting { line = nil; return } // it opens again as soon as somebody speaks
-        setNote("Lost the line. Trying again")
+        setNote(refused.isEmpty ? "Lost the line. Trying again" : refused) // the Pi's own reason, if it gave one
         Task {
             try? await Task.sleep(for: .seconds(2))
             if self.line === old, self.listens { self.connect() }
@@ -317,12 +321,13 @@ final class Cauta {
     }
 
     private func heardLine(_ news: [String: Any]) {
-        if let error = news["error"] as? String { return setNote(error) }
+        if let error = news["error"] as? String { refused = error; return setNote(error) }
+        refused = ""
         if news["interrupt"] != nil { return cutIn() }
         if news["perhaps"] != nil { if playing > 0 { turnTo(0.15, for: 0.9) }; return }
         if news["other"] != nil { if !busy, !waiting { hears = ""; setNote("Someone else spoke, so I ignored it") }; return }
         guard news["partial"] != nil || news["final"] != nil else { return }
-        if note == "Lost the line. Trying again" { setNote("Listening") }
+        if note.hasPrefix("Lost the line") { setNote("Listening") }
         heard(news["partial"] as? String ?? "", news["final"] as? String, sure: (news["alike"] as? Double ?? 1) >= 0.3)
     }
 
@@ -621,7 +626,7 @@ final class Cauta {
     // MARK: Showing
 
     private func setNote(_ words: String) { note = words; show() }
-    private func show() { tellMood(); if listens { Live.shared.show(mood.rawValue, waiting ? "Say “Cauta”" : note, playing > 0 ? tells : hears) } }
+    private func show() { tellMood(); if listens { Live.shared.show(mood.rawValue, waiting ? "Say “Cauta”" : state, playing > 0 ? tells : hears) } }
 
     /// The ears must know when Cauta speaks, above all with a copy of your voice.
     private func tellMood() {

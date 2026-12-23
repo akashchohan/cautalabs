@@ -48,8 +48,8 @@ struct SignIn: View {
             ScrollView {
                 VStack(spacing: 22) {
                     Ring(mood: busy ? .cloud : .waiting).frame(width: 210).padding(.top, 40)
-                    Text("Cauta").font(.system(size: 44, weight: .semibold, design: .rounded))
-                    Text("Your own agent, on your own Pi.\nSwitch Tailscale on, then sign in.").font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("Cauta").font(.grand(46))
+                    Text("Your own agent, on your own Pi.\nSwitch Tailscale on, then sign in.").font(.read).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     VStack(spacing: 14) {
                         TextField("Address of your Pi", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).field()
                         SecureField("Cauta's password", text: $password).textContentType(.password).focused($typing).submitLabel(.go).onSubmit(go).field()
@@ -77,7 +77,7 @@ struct SignIn: View {
 }
 
 private extension View {
-    func field() -> some View { font(.title3).padding(.horizontal, 20).padding(.vertical, 16).glass(Capsule()) }
+    func field() -> some View { font(.read).padding(.horizontal, 20).padding(.vertical, 16).glass(Capsule()) }
 }
 
 // MARK: The conversation
@@ -101,8 +101,8 @@ struct Home: View {
                 }.transition(.opacity)
             }
         }
-        .animation(.spring(duration: 0.5, bounce: 0.16), value: cauta.talking) // the ring glides from one place to the other
-        .animation(.smooth(duration: 0.35), value: fresh)
+        .animation(.glide, value: cauta.talking) // the ring glides from one place to the other
+        .animation(.silk, value: fresh)
         .fullScreenCover(isPresented: $cauta.looking) { LiveView().environment(cauta) }
         .fullScreenCover(item: $corner) { WebCorner(corner: $0).environment(cauta) }
     }
@@ -111,7 +111,7 @@ struct Home: View {
         HStack(spacing: 12) {
             HStack(spacing: 9) {
                 Circle().fill(Color.mood(cauta.mood.rawValue)).frame(width: 10, height: 10)
-                Text(cauta.trouble.isEmpty ? cauta.note : cauta.trouble).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+                Text(cauta.trouble.isEmpty ? cauta.state : cauta.trouble).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
             }
             .contentTransition(.opacity).animation(.smooth, value: cauta.note)
             Spacer(minLength: 0)
@@ -123,21 +123,21 @@ struct Home: View {
                 if !cauta.spent.isEmpty { Text(cauta.spent) }
             } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("More")
         }
-        .buttonStyle(.plain).padding(.horizontal, 18).padding(.vertical, 8)
+        .buttonStyle(Soft()).padding(.horizontal, 18).padding(.vertical, 8)
     }
 
     private var welcome: some View {
         VStack(spacing: 20) {
             Spacer()
-            Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 330) }.buttonStyle(.plain).accessibilityLabel("Talk to Cauta")
-            Text(greeting).font(.system(size: 36, weight: .semibold, design: .rounded))
-            Text(cauta.glance.isEmpty ? "Tap the ring and talk." : cauta.glance).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).contentTransition(.opacity).animation(.smooth, value: cauta.glance)
+            Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 330) }.buttonStyle(Soft()).accessibilityLabel("Talk to Cauta")
+            Text(greeting).font(.grand(38))
+            Text(cauta.glance.isEmpty ? "Tap the ring and talk." : cauta.glance).font(.read).foregroundStyle(.secondary).multilineTextAlignment(.center).contentTransition(.opacity).animation(.smooth, value: cauta.glance)
             Spacer()
         }.padding(.horizontal, 30)
     }
     private var fresh: Bool { cauta.turns.isEmpty }
     private var greeting: String {
-        switch Calendar.current.component(.hour, from: .now) { case 5..<12: "Good morning"; case 12..<18: "Good afternoon"; default: "Good evening" }
+        switch Calendar.current.component(.hour, from: .now) { case 5..<12: "Good morning"; case 12..<18: "Good afternoon"; case 18..<23: "Good evening"; default: "Still up?" }
     }
 
     private var talk: some View {
@@ -154,15 +154,15 @@ struct Home: View {
             HStack(alignment: .bottom, spacing: 10) {
                 if !fresh {
                     Button { typing = false; Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(width: 64, height: 64) }
-                        .buttonStyle(.plain).accessibilityLabel("Talk to Cauta")
+                        .buttonStyle(Soft()).accessibilityLabel("Talk to Cauta")
                 }
                 HStack(alignment: .bottom, spacing: 2) {
-                    Button { typing = false; cauta.looking = true } label: { Image(systemName: "camera.fill").font(.title3).frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.vertical, 7).padding(.leading, 7).accessibilityLabel("Live camera")
-                    TextField("Ask Cauta", text: $text, axis: .vertical).font(.title3).lineLimit(1...6).focused($typing).padding(.vertical, 15)
+                    Button { typing = false; cauta.looking = true } label: { Image(systemName: "camera.fill").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(Soft()).foregroundStyle(.secondary).padding(.vertical, 7).padding(.leading, 7).accessibilityLabel("Live camera")
+                    TextField("Ask Cauta", text: $text, axis: .vertical).font(.read).lineLimit(1...6).focused($typing).padding(.vertical, 15)
                     Button(action: send) {
                         Image(systemName: cauta.busy && text.isEmpty ? "stop.fill" : "arrow.up").font(.title3.weight(.bold)).frame(width: 44, height: 44)
                             .foregroundStyle(canSend ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.tertiary)).background(canSend ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary), in: Circle())
-                    }.buttonStyle(.plain).disabled(!canSend).padding(7).accessibilityLabel(cauta.busy && text.isEmpty ? "Stop" : "Send")
+                    }.buttonStyle(Soft()).disabled(!canSend).padding(7).accessibilityLabel(cauta.busy && text.isEmpty ? "Stop" : "Send")
                 }.glass(RoundedRectangle(cornerRadius: 29, style: .continuous))
             }
         }.padding(.horizontal, 14).padding(.bottom, 8).padding(.top, 6)
@@ -182,12 +182,12 @@ struct TurnView: View, Equatable {
     var body: some View {
         let parts = Rules.split(turn.answer)
         VStack(alignment: .leading, spacing: 16) {
-            Text(turn.question).font(.title3).padding(.horizontal, 18).padding(.vertical, 12)
+            Text(turn.question).font(.read).padding(.horizontal, 18).padding(.vertical, 12)
                 .background(Color.brand[1].opacity(0.18), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
             if let data = turn.photo, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) }
             if turn.answer.isEmpty, turn.writing { Dots() }
-            ForEach(Array(paragraphs(Rules.readable(parts.words)).enumerated()), id: \.offset) { _, words in Paragraph(words: words) }
+            ForEach(Array(paragraphs(Rules.readable(parts.words)).enumerated()), id: \.offset) { _, words in Paragraph(words: words, writing: turn.writing) }
             if !parts.sources.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 10) {
@@ -197,7 +197,7 @@ struct TurnView: View, Equatable {
                                     Text(source.name).font(.subheadline.weight(.medium)).lineLimit(1)
                                     Text("\(number + 1)  \(source.url.host() ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }.frame(width: 190, alignment: .leading).padding(14).glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(Soft())
                         }
                     }.padding(.vertical, 2)
                 }.scrollIndicators(.hidden).scrollClipDisabled()
@@ -222,20 +222,21 @@ struct TurnView: View, Equatable {
 
 private struct Paragraph: View {
     let words: String
+    let writing: Bool
     var body: some View {
         if words.hasPrefix("```") {
             ScrollView(.horizontal) { Text(words.dropFirst(4)).font(.callout.monospaced()).textSelection(.enabled).padding(16) }
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         } else if let found = words.firstMatch(of: /^#{1,4}\s+(.*)/) {
-            Text(tidy("\(found.1)")).font(.title2.weight(.semibold)).padding(.top, 6)
+            Flowing(words: tidy("\(found.1)"), writing: writing).font(.grand(24)).padding(.top, 8)
         } else if words.firstMatch(of: /^\s*-{3,}\s*$/) != nil {
             Divider().padding(.vertical, 4)
         } else if let found = words.firstMatch(of: /^(\s*)([-*•]|\d+[.)])\s+(.*)/) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(mark("\(found.2)")).foregroundStyle(.secondary).monospacedDigit()
-                Text(tidy("\(found.3)"))
-            }.font(.title3).lineSpacing(4).padding(.leading, CGFloat(found.1.count) * 6)
-        } else { Text(tidy(words)).font(.title3).lineSpacing(5).textSelection(.enabled) }
+                Flowing(words: tidy("\(found.3)"), writing: writing)
+            }.font(.read).lineSpacing(6).padding(.leading, CGFloat(found.1.count) * 6)
+        } else { Flowing(words: tidy(words), writing: writing).font(.read).lineSpacing(7).textSelection(.enabled) }
     }
     private func mark(_ sign: String) -> String { sign.first?.isNumber == true ? sign : "•" }
     private func tidy(_ text: String) -> AttributedString {
@@ -262,7 +263,7 @@ struct Ask: View {
             HStack(spacing: 12) {
                 Button { cauta.answer(yes: false) } label: { Text("No").frame(maxWidth: .infinity).padding(.vertical, 14) }.background(.quaternary, in: Capsule())
                 Button { cauta.answer(yes: true) } label: { Text("Yes").frame(maxWidth: .infinity).padding(.vertical, 14) }.foregroundStyle(.black).background(.orange, in: Capsule())
-            }.font(.title3.weight(.semibold)).buttonStyle(.plain)
+            }.font(.title3.weight(.semibold)).buttonStyle(Soft())
         }
         .padding(20).glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(.orange.opacity(0.5)))
@@ -279,7 +280,7 @@ struct TalkView: View {
         VStack(spacing: 0) {
                 top
                 Spacer(minLength: 0)
-                Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 380) }.buttonStyle(.plain).accessibilityLabel("Interrupt")
+                Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 380) }.buttonStyle(Soft()).accessibilityLabel("Interrupt")
                 state
                 words
                 Spacer(minLength: 0)
@@ -300,35 +301,35 @@ struct TalkView: View {
 
     private var top: some View {
         HStack {
-            Text(cauta.stays ? "You can lock your phone" : "Ends after a quiet minute").font(.subheadline).foregroundStyle(.secondary)
+            Text(cauta.stays ? "You can lock your phone" : "Ends after a quiet minute").font(.small).foregroundStyle(.secondary)
             Spacer()
             Button { cauta.talking = false } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 48, height: 48).glass(Circle()) }
-                .buttonStyle(.plain).accessibilityLabel("Back to the conversation")
+                .buttonStyle(Soft()).accessibilityLabel("Back to the conversation")
         }.padding(.horizontal, 22)
     }
 
     private var state: some View {
         HStack(spacing: 9) {
             Circle().fill(Color.mood(cauta.mood.rawValue)).frame(width: 10, height: 10)
-            Text(cauta.note).font(.title3.weight(.medium)).multilineTextAlignment(.center).contentTransition(.opacity)
-        }.padding(.horizontal, 24).animation(.smooth(duration: 0.25), value: cauta.note)
+            Text(cauta.state).font(.read).multilineTextAlignment(.center).id(cauta.state).transition(.blurReplace)
+        }.padding(.horizontal, 24).animation(.silk, value: cauta.state)
     }
 
     private var words: some View {
         VStack(spacing: 16) {
-            if !cauta.hears.isEmpty { Text(cauta.hears).font(.title3).foregroundStyle(.secondary).lineLimit(3).truncationMode(.head) }
-            if !cauta.tells.isEmpty { Text(cauta.tells).font(.system(size: 27, weight: .medium, design: .rounded)).lineLimit(7).minimumScaleFactor(0.7).contentTransition(.opacity) }
+            if !cauta.hears.isEmpty { Text(cauta.hears).font(.read).foregroundStyle(.secondary).lineLimit(3).truncationMode(.head).transition(.blurReplace) }
+            if !cauta.tells.isEmpty { Text(cauta.tells).font(.system(size: 28, weight: .semibold)).lineSpacing(4).lineLimit(7).minimumScaleFactor(0.7).id(cauta.tells).transition(.blurReplace) }
         }
         .multilineTextAlignment(.center).padding(.horizontal, 28).padding(.top, 24).frame(maxWidth: .infinity, minHeight: 190, alignment: .top)
-        .animation(.smooth(duration: 0.3), value: cauta.tells)
+        .animation(.silk, value: cauta.tells).animation(.silk, value: cauta.hears.isEmpty)
     }
 
     private func big(_ icon: String, _ name: String, _ colour: Color, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             VStack(spacing: 9) {
                 Image(systemName: icon).font(.system(size: 27, weight: .semibold)).foregroundStyle(colour).frame(width: 78, height: 78).glass(Circle())
-                Text(name).font(.subheadline.weight(.medium))
+                Text(name).font(.small)
             }
-        }.buttonStyle(.plain)
+        }.buttonStyle(Soft())
     }
 }

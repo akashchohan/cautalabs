@@ -21,7 +21,20 @@ struct TalkIntent: AppIntent {
     }
 }
 
-extension Notification.Name { static let talk = Notification.Name("cauta.talk") }
+/// The button on the lock screen. iOS runs it inside the app, which is awake because it listens.
+struct EndIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "End the talk"
+    static let isDiscoverable = false
+    @MainActor func perform() async throws -> some IntentResult {
+        NotificationCenter.default.post(name: .endTalk, object: nil)
+        return .result()
+    }
+}
+
+extension Notification.Name {
+    static let talk = Notification.Name("cauta.talk")
+    static let endTalk = Notification.Name("cauta.end")
+}
 
 extension Color {
     static let brand = [Color(red: 0.27, green: 0.72, blue: 1), Color(red: 0.35, green: 0.42, blue: 1), Color(red: 0.54, green: 0.42, blue: 1), Color(red: 1, green: 0.44, blue: 0.57)]

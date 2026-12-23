@@ -16,6 +16,9 @@ final class Sound: @unchecked Sendable {
     /// Waiting for its name only: no echo work, no earphone calls, long rests for the processor. Music keeps its quality.
     private(set) var saving = false
     private var watching: [NSObjectProtocol] = []
+    #if targetEnvironment(simulator)
+    private var pretend: Task<Void, Never>?
+    #endif
 
     private static let heard = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
 
@@ -51,6 +54,9 @@ final class Sound: @unchecked Sendable {
 
     func stop() {
         running = false
+        #if targetEnvironment(simulator)
+        pretend?.cancel()
+        #endif
         watching.forEach(NotificationCenter.default.removeObserver)
         watching = []
         engine.inputNode.removeTap(onBus: 0)
@@ -73,7 +79,13 @@ final class Sound: @unchecked Sendable {
         engine.attach(pace)
         connect()
         let pack = Packer { [weak self] piece, loud in self?.onPiece?(piece, loud) }
+        #if targetEnvironment(simulator)
+        pretend?.cancel()
+        pretend = Pretend.microphone { [weak self] piece, loud in self?.onPiece?(piece, loud) }
+        _ = pack
+        #else
         microphone.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in pack.add(buffer, to: Sound.heard) }
+        #endif
         #if targetEnvironment(simulator)
         engine.mainMixerNode.outputVolume = 0 // the simulator is for looking; it must not talk in the room
         #endif
