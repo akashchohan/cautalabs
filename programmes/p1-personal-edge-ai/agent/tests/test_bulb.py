@@ -76,7 +76,7 @@ class PretendBulb(tinytuya.BulbDevice):
     """TinyTuya's own bulb, but the line to it is replaced by a table of its settings."""
 
     now: dict = {}
-    made = 0
+    made = broken = 0
 
     def __init__(self, *args, **details):
         super().__init__(*args, **details)
@@ -90,6 +90,9 @@ class PretendBulb(tinytuya.BulbDevice):
         return self.status()
 
     def set_status(self, on, switch=1, nowait=False):
+        if type(self).broken:
+            type(self).broken -= 1
+            return {"Error": "Network Error: Unable to Connect", "Err": "901"}
         self.now[str(switch)] = on
         return self.status()
 
@@ -142,6 +145,21 @@ class LightTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.light.change(on=True), "The light is on.")
         with self.assertRaisesRegex(bulb.BulbError, "these colours"):
             await self.light.change(colour="plaid")
+
+    async def test_it_does_not_claim_what_did_not_happen(self):
+        self.know()
+        with patch.object(PretendBulb, "set_status", lambda *_, **__: {"dps": {"20": False}}):
+            with self.assertRaisesRegex(bulb.BulbError, "did not change"):
+                await self.light.change(on=False)
+
+    async def test_an_old_line_is_opened_again(self):
+        self.know()
+        await self.light.change(on=True)
+        PretendBulb.broken = 1
+        self.assertEqual((await self.light.change(on=False), PretendBulb.now["20"]), ("The light is off.", False))
+        PretendBulb.broken = 2
+        with self.assertRaisesRegex(bulb.BulbError, "did not do it"):
+            await self.light.change(on=True)
 
     def test_which_words_are_for_the_light(self):
         for text, action in {

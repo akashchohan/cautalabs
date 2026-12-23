@@ -20,7 +20,7 @@ from pathlib import Path
 CLOUDS = {"Central Europe": "https://openapi.tuyaeu.com", "Western Europe": "https://openapi-weaz.tuyaeu.com"}
 PORT = 6668  # a Tuya device listens here at home
 VERSIONS = (3.5, 3.4, 3.3, 3.1)  # how it may speak, newest first
-STEP = 25  # percent for "brighter" and "darker"
+LOOKS = 6  # how often to look whether it really changed
 # Colour as (hue, how strong), both 0 to 1; white as how cold it is, 0 to 100
 COLOURS = {"red": (0, 1), "orange": (0.07, 1), "yellow": (0.14, 1), "green": (0.33, 1), "turquoise": (0.47, 1), "cyan": (0.5, 1),
            "blue": (0.65, 1), "purple": (0.76, 1), "pink": (0.91, 0.65)}  # fmt: skip
@@ -44,6 +44,16 @@ class BulbError(Exception):
     """The light did not do it. The message is for the owner."""
 
 
+class LineError(Exception):
+    """The line to the light broke."""
+
+
+def fine(answer: dict | None) -> dict:
+    if answer and "Error" in answer:
+        raise LineError(answer["Error"])
+    return answer or {}
+
+
 class Light:
     """The bulb, talked to directly at home. Its key is read from the file each time it changes, so no restart is needed."""
 
@@ -53,11 +63,16 @@ class Light:
     async def change(self, on: bool | None = None, brightness: float | None = None, by: int = 0, colour: str = "") -> str:
         """Returns what the light does now, in one sentence."""
         async with self.one_at_a_time:
-            try:
-                return await asyncio.to_thread(self._change, on, brightness, by, colour.lower().strip())
-            except (RuntimeError, OSError) as error:  # TinyTuya's way to say that the line broke
-                self.bulb = None
-                raise BulbError(f"The light did not do it: {error}") from error
+            for last in (False, True):
+                known = self.bulb is not None
+                try:
+                    return await asyncio.to_thread(self._change, on, brightness, by, colour.lower().strip())
+                except LineError as error:  # the open line may be an old one, so try once more with a new one
+                    if self.bulb:
+                        self.bulb.close()
+                    self.bulb = None
+                    if last or not known:
+                        raise BulbError(f"The light did not do it: {error}") from error
 
     def _connect(self):
         try:
@@ -73,7 +88,7 @@ class Light:
         places = [mine["address"]] if answers(mine.get("address", "")) else at_home()  # the router may have given it another one
         for address in places:
             for version in sorted(VERSIONS, key=lambda v: v != mine.get("version")):
-                bulb = tinytuya.BulbDevice(mine["id"], address, mine["key"], version=version, connection_timeout=3, connection_retry_limit=1)
+                bulb = tinytuya.BulbDevice(mine["id"], address, mine["key"], version=version, connection_timeout=3, connection_retry_limit=1, persist=True)  # a new line each time costs a second
                 if "dps" in (bulb.status() or {}):
                     if (mine.get("address"), mine.get("version")) != (address, version):
                         mine.update(address=address, version=version)
@@ -88,17 +103,22 @@ class Light:
         if colour and colour not in COLOURS and colour not in WHITES:
             raise BulbError(f"I know these colours: {', '.join([*COLOURS, *WHITES])}.")
         bulb = self._connect()
-        bulb.status()  # it may have been changed with the phone meanwhile
-        now = bulb.state()
-        if "Error" in now:
-            self.bulb = None  # look for it again next time
-            raise BulbError(f"The light does not answer properly: {now['Error']}")
+        try:
+            return self._do(bulb, on, brightness, by, colour)
+        except (RuntimeError, OSError) as error:  # TinyTuya's way to say it
+            raise LineError(str(error)) from error
+
+    def _do(self, bulb, on: bool | None, brightness: float | None, by: int, colour: str) -> str:
+        now = {}
+        if by or not colour and on is None:  # it may have been changed with the phone meanwhile
+            fine(bulb.status())
+            now = fine(bulb.state())
         if by:
             coloured = now.get("mode") == "colour"
             brightness = (bulb.colour_hsv(now)[2] * 100 if coloured else bulb.get_brightness_percentage(now)) + by
         if brightness is not None:
             brightness = min(100, max(1, round(brightness)))
-        answer = None
+        answer = None  # what the light said
         if on is False:
             answer, done = bulb.turn_off(), "The light is off."
         elif colour in COLOURS:
@@ -112,10 +132,18 @@ class Light:
             answer, done = bulb.turn_on(), "The light is on."
         else:
             done = f"The light is {'on' if now.get('is_on') else 'off'}."
-        if isinstance(answer, dict) and "Error" in answer:
-            self.bulb = None  # look for it again next time
-            raise BulbError(f"The light did not do it: {answer['Error']}")
+        fine(answer)
+        if answer is not None:
+            self._check(bulb, on is not False)
         return done
+
+    def _check(self, bulb, on: bool) -> None:
+        """Say "off" only when it is off: on an open line an answer can belong to an earlier question."""
+        for _ in range(LOOKS):
+            if fine(bulb.status()).get("dps", {}).get(str(bulb.dpset["switch"])) is on:
+                return
+            time.sleep(0.05)
+        raise LineError("it did not change")
 
 
 def ask_tuya(cloud: str, project: str, secret: str, path: str, token: str = "") -> dict | list:
