@@ -7,9 +7,9 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
   const canvas = document.getElementById("ring"), pen = canvas.getContext("2d");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const WAVES = [
-    { phase: 0, width: .085, colours: ["#8ff7e1", "#46b7ff", "#5a6bff"] },
-    { phase: 1.9, width: .068, colours: ["#ffc09a", "#ff6f91", "#8a6cff"] },
-    { phase: 3.9, width: .036, colours: ["#ffffff", "#dff3ff", "#ffffff"], onLight: ["#1d3f8f", "#27519e", "#1d3f8f"] },
+    { phase: 0, width: .085, colours: ["#c7ffe6", "#33f29e", "#058f8f"] },
+    { phase: 1.9, width: .068, colours: ["#f0ffb3", "#8cfa6b", "#0ab36b"] },
+    { phase: 3.9, width: .036, colours: ["#ffffff", "#e6fff2", "#ffffff"], onLight: ["#0b4d38", "#0f6b4b", "#0b4d38"] },
   ];
   const MOODS = { // how far it waves, how fast it moves and turns
     idle: [.09, .5, .05], listening: [.1, .9, .1], home: [.15, 2.2, .5], cloud: [.16, 2.6, .8], speaking: [.1, 1.6, .12],
@@ -37,11 +37,11 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
     const middle = size / 2, radius = size * (.28 + loud * .03);
     pen.clearRect(0, 0, size, size);
     const glow = pen.createRadialGradient(middle, middle, radius * .45, middle, middle, size * .5);
-    glow.addColorStop(0, "#46b7ff00"); glow.addColorStop(.42, `rgb(79 192 255 / ${.24 + loud * .4})`); glow.addColorStop(1, "#46b7ff00");
+    glow.addColorStop(0, "#33f29e00"); glow.addColorStop(.42, `rgb(51 242 158 / ${.24 + loud * .4})`); glow.addColorStop(1, "#33f29e00");
     pen.fillStyle = glow;
     pen.fillRect(0, 0, size, size);
     const core = pen.createRadialGradient(middle, middle - radius * .3, 0, middle, middle, radius); // a breath of light inside, brighter with the voice
-    core.addColorStop(0, `rgb(140 190 255 / ${.1 + loud * .5})`); core.addColorStop(.7, `rgb(120 110 255 / ${.05 + loud * .25})`); core.addColorStop(1, "#7c6cff00");
+    core.addColorStop(0, `rgb(170 255 214 / ${.1 + loud * .5})`); core.addColorStop(.7, `rgb(20 190 150 / ${.05 + loud * .25})`); core.addColorStop(1, "#14be9600");
     pen.fillStyle = core;
     pen.fillRect(0, 0, size, size);
     pen.lineJoin = "round";
@@ -59,6 +59,11 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
       pen.strokeStyle = colour;
       pen.globalAlpha = number === 2 ? .85 : .95;
       pen.lineWidth = radius * wave.width * 2.2;
+      pen.stroke();
+      if (number === 2) return;
+      pen.strokeStyle = "#fff"; // a bright line along the middle, so it looks like a tube of light
+      pen.globalAlpha = ring.light ? .3 : .55;
+      pen.lineWidth *= .22;
       pen.stroke();
     });
     pen.globalAlpha = 1;

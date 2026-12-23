@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from core import glasses
 from core.actions import run_on_pi
 from core.backends import MANNER, BackendError, unmarked
 from core.backends.claude import Claude
@@ -68,6 +69,7 @@ PHONE = web.AppKey("phone", Phone)
 BACKUP = web.AppKey("backup", Backup)
 FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the microphones of the others are deaf
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
+SHOW = web.AppKey("show", glasses.Show)
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, phone, waits or talks
 SPOKEN = web.AppKey("spoken", list)  # sentences said in the last seconds: when, on which page, the words
 MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
@@ -119,6 +121,8 @@ def is_right_token(app: web.Application, given: str) -> bool:
 @web.middleware
 async def require_token(request: web.Request, handler):
     """Runs before every page. Only the login page is open without a token."""
+    if request.path == "/glasses" or request.path.startswith("/glasses/"):
+        return await let_glasses_in(request, handler)
     if request.path in ("/login", "/first-password") or is_right_token(request.app, request.cookies.get(COOKIE, "")):
         return await handler(request)
     if request.path == "/":
@@ -126,6 +130,33 @@ async def require_token(request: web.Request, handler):
     if request.path == PICTURE:
         raise web.HTTPFound("/login?to=picture")
     raise web.HTTPUnauthorized(text="Token needed")
+
+
+async def let_glasses_in(request: web.Request, handler) -> web.StreamResponse:
+    if request.method == "OPTIONS":
+        return web.Response(status=204)
+    if not glasses.may_enter(request, request.app[TOKEN]):
+        raise web.HTTPUnauthorized(text="Sign in again")
+    request["glasses"] = True
+    return await handler(request)
+
+
+async def glasses_key(request: web.Request) -> web.Response:
+    """The password goes in once; the glasses keep the key that comes out."""
+    app, device = request.app, request.remote or ""
+    if app[GUARD].is_locked(device):
+        raise web.HTTPTooManyRequests(text="Too many tries. Wait a minute")
+    given = str(dict(await request.json()).get("password") or "")
+    if not await asyncio.to_thread(is_right_password, app[PASSWORD], given) and not is_right_token(app, given.strip()):
+        app[GUARD].note_wrong(device)
+        raise web.HTTPUnauthorized(text="That password isn't right")
+    app[GUARD].forget(device)
+    return web.json_response({"key": glasses.key(app[TOKEN])})
+
+
+async def glasses_look(request: web.Request) -> web.Response:
+    after = request.query.get("after", "")
+    return web.json_response(await glasses.look(request.app[SHOW], int(after) if after.isdigit() else 0))
 
 
 PICTURE = "/camera/picture"  # only the picture, for OBS
@@ -223,6 +254,8 @@ async def always_fresh(request: web.Request, reply: web.StreamResponse) -> None:
     """The browser asks each time whether a file changed. Without this it mixed an old page with a new program."""
     if request.path == "/" or request.path.startswith("/web/"):
         reply.headers["Cache-Control"] = "no-cache"
+    if request.path.startswith("/glasses"):
+        reply.headers.update(glasses.SHARE)
 
 
 async def show_page(request: web.Request) -> web.FileResponse:
@@ -288,6 +321,7 @@ async def add_command(request: web.Request) -> web.Response:
     await reply.prepare(request)
 
     async def send(line: dict) -> None:
+        request.app[SHOW].follow(line, text, sure=overheard is None)
         try:
             await reply.write(json.dumps(line).encode() + b"\n")
         except ConnectionError:
@@ -493,6 +527,8 @@ async def ask_model(
         tabs = "" if overheard is not None or (phone and not MAC_MEANT.search(text)) else await open_tabs(app)
         if phone:  # few words, because they go along with every question
             tabs += PHONE_SEES if picture else PHONE_NOTE
+        if page.startswith("glasses-"):
+            tabs += glasses.NOTE
         if picture:
             tools.seen = picture
             if app[FACES].ready and app[FACES].names():
@@ -886,8 +922,9 @@ def expected_words(app: web.Application) -> list[str]:
 
 async def listen(request: web.Request) -> web.WebSocketResponse:
     """The microphone line. Sound comes in from the page; words go back while the owner is speaking."""
-    must_be_our_page(request)
-    line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20)
+    if not request.get("glasses"):
+        must_be_our_page(request)
+    line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20, protocols=("cauta",))
     await line.prepare(request)
     # The name must wake one Cauta, not two. While the Mac app listens, browser tabs do not wait for it.
     app_page, waits, lines = request.query.get("app") == "1", request.query.get("waits") == "1", request.app[LINES]
@@ -931,8 +968,11 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     recordings.learn(voices, room=webcam)
                     ears.send(number, {"learning": False, **owner()})
                     voices.clear()
-            elif message.get("partial") and request.app[MAC].connected and lines[line] not in ("waits", "phone"):
-                look_at_mac(request.app)
+            elif message.get("partial"):
+                if request.query.get("waits") != "1" and has_floor(request.app, page):
+                    request.app[SHOW].hears(message["partial"])
+                if request.app[MAC].connected and lines[line] not in ("waits", "phone"):
+                    look_at_mac(request.app)
             elif "final" in message:
                 if (voice := message.pop("print", None)) and recordings.owner():
                     recordings.learn_more(voice)
@@ -988,6 +1028,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                         take_floor(request.app, page, ANSWER_SECONDS)
                     elif floor["page"] == page and time.monotonic() < floor["until"]:  # a silent page that only waits takes nothing
                         take_floor(request.app, page, FLOOR_SECONDS)
+                    request.app[SHOW].speaks(message.data != "quiet")
                     ears.send(number, {"speaking": message.data != "quiet", "mine": message.data == "speaking mine"})
                     if message.data == "quiet":  # its answer may hold the names you say next
                         ears.send(number, {"names": expected_words(request.app)})
@@ -1162,6 +1203,7 @@ async def announce(app: web.Application, reminder: dict) -> bool:
     open_pages = [mine for mine, request in app[PAGES].items() if request.transport and not request.transport.is_closing()]
     for page in open_pages:
         page.put_nowait(reminder)
+    app[SHOW].set(note=reminder["text"])
     try:
         await app[MAC].ask({"do": "notify", "text": reminder["text"]}, 5)
         return True
@@ -1366,6 +1408,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[RECORDINGS] = Recordings(home / "recordings")
     app[LAST_SAID] = {}
     app[LINES] = {}
+    app[SHOW] = glasses.Show()
     app[SPOKEN] = []
     app[FLOOR] = {"page": "", "until": 0.0}
     app[MAC_VIEW] = {}
@@ -1450,4 +1493,12 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_delete("/diary", forget_diary)
     app.router.add_delete(r"/reminders/{number:\d+}", remove_reminder)
     app.router.add_static("/web", WEB)
+    app.router.add_get("/glasses", glasses_look)
+    app.router.add_post("/glasses/key", glasses_key)
+    app.router.add_get("/glasses/glance", glance)
+    app.router.add_post("/glasses/ask", add_command)
+    app.router.add_post("/glasses/stop", stop_answer)
+    app.router.add_get("/glasses/listen", listen)
+    app.router.add_post(r"/glasses/approve/{number:\d+}/{answer:yes|no}", approve)
+    app.router.add_static("/glasses/app/", WEB / "glasses")
     return app

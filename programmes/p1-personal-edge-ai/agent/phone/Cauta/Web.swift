@@ -77,7 +77,7 @@ private struct Page: UIViewRepresentable {
               const root = document.documentElement, look = () => { if (root.dataset.theme !== "auto") root.dataset.theme = "auto"; };
               new MutationObserver(look).observe(root, { attributes: true, attributeFilter: ["data-theme"] }); look();
               const style = document.createElement("style");
-              style.textContent = `:not(pre, code, pre *) { font-family: ui-rounded, system-ui !important } html, body { background: transparent !important } body > :not(dialog, [popover], script) { visibility: hidden !important } ::backdrop { background: none !important; backdrop-filter: none !important }`;
+              style.textContent = `:not(pre, code, pre *) { font-family: ui-rounded, system-ui !important; font-feature-settings: "ss07" !important } html, body { background: transparent !important } body > :not(dialog, [popover], script) { visibility: hidden !important } ::backdrop { background: none !important; backdrop-filter: none !important }`;
               document.head.append(style);
               const tell = words => webkit.messageHandlers.phone.postMessage(words);
               const place = "\(corner.rawValue)", area = document.getElementById(place === "light" ? "light-menu" : place);

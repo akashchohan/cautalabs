@@ -20,7 +20,7 @@ enum Setup {
             glass.material = .underWindowBackground
             glass.blendingMode = .behindWindow
             glass.state = .active
-            let view = NSHostingView(rootView: SetupView())
+            let view = NSHostingView(rootView: SetupView().font(.cauta(13.5)))
             view.frame = glass.bounds
             view.autoresizingMask = [.width, .height]
             glass.addSubview(view)
@@ -50,7 +50,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePanel)
         panel.behavior = .transient
-        panel.contentViewController = NSHostingController(rootView: MenuPanel { [weak self] in self?.panel.performClose(nil) })
+        panel.contentViewController = NSHostingController(rootView: MenuPanel { [weak self] in self?.panel.performClose(nil) }.font(.cauta(13)))
         let cauta = Cauta.shared
         cauta.$on.sink { [weak self] on in self?.item.button?.alphaValue = on ? 1 : 0.45 }.store(in: &watching)
         cauta.$reached.removeDuplicates().receive(on: RunLoop.main).sink { PageWindow.shared.follow(reached: $0) }.store(in: &watching)

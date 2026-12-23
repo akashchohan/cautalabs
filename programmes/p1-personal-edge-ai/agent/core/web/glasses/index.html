@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Cauta</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; padding: 2rem 1.4rem; display: grid; align-content: center; justify-items: center; gap: 1.6rem; background: radial-gradient(90vmax 70vmax at 15% -10%, #0d7f6e47, #0000), radial-gradient(80vmax 70vmax at 100% 110%, #1f9a4f38, #0000), #000302; color: #f4faf7; font: 400 1.05rem/1.5 ui-rounded, "URW Gothic", system-ui, sans-serif; font-feature-settings: "ss07"; text-align: center; }
+    svg { height: 2.4rem; }
+    p { margin: 0; color: #aebdb6; max-width: 22rem; }
+    form { display: grid; gap: .8rem; width: min(22rem, 100%); }
+    [hidden] { display: none !important; }
+    input, button { font: inherit; color: inherit; border-radius: 2rem; border: 1px solid #ffffff2b; background: #ffffff14; padding: .9rem 1.3rem; }
+    button { border: 0; font-weight: 500; background: linear-gradient(135deg, #0fa796, #17b26a); }
+    #out { background: #ffffff14; }
+    canvas { width: min(576px, 100%); border-radius: 1.2rem; background: #000; }
+  </style>
+</head>
+<body>
+  <svg viewBox="-19 -181 1166 300" fill="none" stroke="currentColor" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Cauta"><path d="M169.5 -71.9A100 100 0 1 0 169.5 71.9M453.5 0A100 100 0 1 0 453.5 .1M453.5 -100V100M537.5 -100V14A86 86 0 0 0 709.5 14M709.5 -100V100M818.9 -162V100M772.9 -100H864.9M1128.4 0A100 100 0 1 0 1128.4 .1M1128.4 -100V100"/></svg>
+  <p id="say">Starting.</p>
+  <form id="sign-in" hidden>
+    <input id="address" placeholder="Your Pi, such as http://my-pi:8420" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <input id="password" type="password" placeholder="Cauta's password" autocomplete="current-password" required>
+    <button>Connect</button>
+  </form>
+  <button id="out" hidden>Sign out</button>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

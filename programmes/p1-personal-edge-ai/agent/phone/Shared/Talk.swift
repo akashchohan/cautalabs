@@ -1,7 +1,9 @@
 // What the app and the lock screen both know: how a talk looks there, and the button that begins one.
 import ActivityKit
 import AppIntents
+import CoreText
 import SwiftUI
+import UIKit
 
 struct TalkLook: ActivityAttributes {
     struct ContentState: Codable, Hashable {
@@ -46,5 +48,20 @@ extension Color {
         case "speaking": Color(red: 0.72, green: 1, blue: 0.5)
         default: .gray
         }
+    }
+}
+
+extension UIFont {
+    /// Apple's round letters, with an "a" like the one in Cauta's name: a circle and a stem.
+    static func cauta(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+        let usual = UIFont.systemFont(ofSize: size, weight: weight)
+        let roundA = [UIFontDescriptor.FeatureKey.type: kStylisticAlternativesType, .selector: kStylisticAltSevenOnSelector]
+        return usual.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0.addingAttributes([.featureSettings: [roundA]]), size: size) } ?? usual
+    }
+}
+
+extension Font {
+    static func cauta(_ style: UIFont.TextStyle, _ weight: UIFont.Weight = .medium) -> Font {
+        Font(UIFont.cauta(UIFont.preferredFont(forTextStyle: style).pointSize, weight))
     }
 }

@@ -2,29 +2,29 @@
    machines. Blue means it went to the cloud. Amber means a question that needs your yes. */
 :root {
   color-scheme: light dark; /* follows the computer; data-theme overrules it */
-  --page: light-dark(#f5f6f8, #000000);
-  --card: light-dark(#ffffff, #131418); /* answers, chips and source cards */
-  --ink: light-dark(#101114, #f7f8fa);
+  --page: light-dark(#f3f7f5, #000302);
+  --card: light-dark(#ffffff, #0f1714); /* answers, chips and source cards */
+  --ink: light-dark(#0c1512, #f4faf7);
   --on-ink: light-dark(#ffffff, #111112);
-  --soft: light-dark(#565a63, #b4b8c2);
+  --soft: light-dark(#4f5d57, #aebdb6);
   --tone: light-dark(#0000000a, #ffffff14);
   --tone-2: light-dark(#00000014, #ffffff24);
-  --well: light-dark(#f1f3f6, #0a0b0e);
+  --well: light-dark(#ecf3ef, #07100d);
   --line: light-dark(#0000001a, #ffffff2b);
   --edge: light-dark(#ffffff, #ffffff2e);
   --sheen: light-dark(#ffffff80, #ffffff0d);
   --sheen-2: light-dark(#ffffff1a, #ffffff03);
   --shadow: light-dark(#0000001a, #0009);
-  --solid: light-dark(#ffffff, #1a1b20);
-  --home: light-dark(#0b8f4d, #35e08a);
-  --cloud: light-dark(#1668d8, #62b4ff);
-  --accent: light-dark(#4355e8, #8ea2ff); /* chosen */
-  --accent-tone: light-dark(#4355e81a, #7c8dff2e);
-  --brand: linear-gradient(135deg, #46b7ff, #5a6bff 45%, #8a6cff 70%, #ff6f91);
+  --solid: light-dark(#ffffff, #14201b);
+  --home: light-dark(#0a7f47, #3dee95);
+  --cloud: light-dark(#0b7a8c, #56dfe8);
+  --accent: light-dark(#08784a, #7df5b4); /* chosen */
+  --accent-tone: light-dark(#0a9c5f1a, #3dee9526);
+  --brand: linear-gradient(135deg, #0fa796, #17b26a 45%, #4fc15a 75%, #a3d94a);
   --ask: light-dark(#8a4b08, #f0b46a);
-  --glass: light-dark(#ffffffb3, #101115d9);
-  --sheet: light-dark(#fbfcfef5, #0f1014f7);
-  --bubble: light-dark(#e6eafc, #262b40); /* what you said */
+  --glass: light-dark(#ffffffb3, #0c1512cc);
+  --sheet: light-dark(#fafdfbf5, #0b1310f5);
+  --bubble: light-dark(#d9f3e5, #12392a); /* what you said */
   --ease: cubic-bezier(.2, 0, 0, 1);
   /* One natural movement for everything: a spring that settles, as real things do. */
   --spring: linear(0, .048, .159, .295, .434, .562, .673, .764, .836, .891, .932, .96, .98, .993, 1.001, 1.005, 1.007, 1.008, 1.007, 1.006, 1.004, 1.002, 1);
@@ -32,15 +32,19 @@
   --bottom: env(safe-area-inset-bottom, 0px); /* and its line for swiping home */
   --keyboard: 0px;
   --round: 1.4rem;
+  /* Round letters with the "a" of the name, a circle and a stem: Apple's own on the Mac and iPhone (ss07 turns that "a"
+     on), URW Gothic on the Pi. Both are already there, so nothing has to load. */
+  --letters: ui-rounded, "SF Pro Rounded", "URW Gothic", system-ui, sans-serif;
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { background: var(--page); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
-body { margin: 0; height: 100dvh; padding: 1rem; gap: 1rem; display: grid; grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr) 0; grid-template-areas: "rail head live" "rail main live" "rail form live"; color: var(--ink); font: 1rem/1.6 "Google Sans", "SF Pro Text", Roboto, system-ui, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
+body { margin: 0; height: 100dvh; padding: 1rem; gap: 1rem; display: grid; grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr) 0; grid-template-areas: "rail head live" "rail main live" "rail form live"; color: var(--ink); font: 400 1rem/1.6 var(--letters); font-feature-settings: "ss07"; overflow: hidden; -webkit-font-smoothing: antialiased; }
 h1, h2, h3, p, dl, dd, ol { margin: 0; padding: 0; font-weight: 500; }
 p { font-weight: 400; }
+b, strong { font-weight: 600; }
 ol { list-style: none; }
 button, select, textarea, input { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; transition: background .2s, scale .45s var(--spring), color .2s, box-shadow .3s; }
@@ -54,9 +58,9 @@ svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-
    the same chip that makes the voice. */
 .aurora { position: fixed; inset: 0; z-index: -1; overflow: hidden; }
 .aurora i { position: absolute; width: 90vmax; aspect-ratio: 1; border-radius: 50%; }
-.aurora i:nth-child(1) { left: -30vmax; top: -45vmax; background: radial-gradient(closest-side, light-dark(#d5e6ffb0, #1a5f8f3d), transparent); }
-.aurora i:nth-child(2) { right: -35vmax; top: 5vmax; background: radial-gradient(closest-side, light-dark(#e3dcff90, #4a3aa833), transparent); }
-.aurora i:nth-child(3) { left: 8vmax; bottom: -62vmax; background: radial-gradient(closest-side, light-dark(#d3f3e680, #0f8f7f26), transparent); }
+.aurora i:nth-child(1) { left: -30vmax; top: -45vmax; background: radial-gradient(closest-side, light-dark(#c9f5e6b0, #0d7f6e47), transparent); }
+.aurora i:nth-child(2) { right: -35vmax; top: 5vmax; background: radial-gradient(closest-side, light-dark(#dcf8d690, #1f9a4f38), transparent); }
+.aurora i:nth-child(3) { left: 8vmax; bottom: -62vmax; background: radial-gradient(closest-side, light-dark(#d3f3e680, #0f8f5f2e), transparent); }
 
 /* Glass: a see-through sheet, bright along its top edge as if lit from above. */
 .glass { background: linear-gradient(160deg, var(--sheen), var(--sheen-2) 45%), var(--glass); -webkit-backdrop-filter: blur(22px) saturate(1.5); backdrop-filter: blur(22px) saturate(1.5); border: 1px solid var(--line); border-top-color: var(--edge); box-shadow: 0 18px 50px var(--shadow), inset 0 1px 0 var(--sheen); }
@@ -73,6 +77,8 @@ svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-
 #open-settings { margin-top: auto; }
 
 header { grid-area: head; z-index: 2; display: flex; align-items: center; gap: .6rem; min-width: 0; }
+#name { flex: none; width: auto; height: 1.55rem; stroke-width: 30; margin: 0 .4rem 0 .6rem; }
+@media (max-width: 700px) { #name { display: none; } }
 #state-button { display: flex; align-items: center; min-width: 0; margin-right: auto; border-radius: 2rem; padding: .5rem 1rem; }
 #state-button:hover { background: var(--tone); }
 #state { display: block; font-size: .95rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -110,7 +116,7 @@ body:not([data-state="idle"]) #state-button::before { animation: blink 1s ease-i
 #sound-menu label { font-size: .9rem; margin-top: .5rem; }
 #sound-menu p { margin: 0; }
 #light-menu { right: auto; width: min(17.5rem, calc(100vw - 1.2rem)); transform-origin: top left; }
-#light-menu label { font-size: .9rem; } #light-menu .switch { font-size: 1.05rem; font-weight: 600; margin-bottom: 1rem !important; }
+#light-menu label { font-size: .9rem; } #light-menu .switch { font-size: 1.05rem; font-weight: 500; margin-bottom: 1rem !important; }
 #light-menu input[type="range"] { width: 100%; margin: .5rem 0 1rem; }
 #light-menu.off input[type="range"], #light-menu.off #light-colours { opacity: .55; }
 #light-colours { display: grid; grid-template-columns: repeat(6, 1fr); gap: .55rem; }
@@ -137,7 +143,7 @@ main { grid-area: 1 / 2 / 4 / 3; margin: -1rem 0; overflow-y: auto; overscroll-b
 #stage { width: clamp(9rem, 30dvh, 20rem); aspect-ratio: 1; }
 #stage:empty { display: none; }
 #stage #mic { width: 100%; height: 100%; }
-#hello { font-size: clamp(2.4rem, 5vw, 3.8rem); line-height: 1.15; letter-spacing: -.03em; font-weight: 600; animation: rise .8s var(--ease) both; }
+#hello { font-size: clamp(2.4rem, 5vw, 3.8rem); line-height: 1.15; letter-spacing: -.02em; font-weight: 500; animation: rise .8s var(--ease) both; }
 #welcome > p { color: var(--soft); margin-top: .5rem; animation: rise .8s .08s var(--ease) both; }
 #glance { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; margin-top: 1.4rem; }
 #glance:empty { display: none; }
@@ -150,7 +156,7 @@ main { grid-area: 1 / 2 / 4 / 3; margin: -1rem 0; overflow-y: auto; overscroll-b
 .ideas button { display: grid; align-content: start; justify-items: start; gap: .1rem; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 1.5rem; padding: 1rem 1.1rem 1.1rem; box-shadow: 0 6px 22px light-dark(#0000000a, #0000); animation: rise .7s var(--spring) both; }
 .ideas button:nth-child(1) { animation-delay: .12s; } .ideas button:nth-child(2) { animation-delay: .17s; } .ideas button:nth-child(3) { animation-delay: .22s; } .ideas button:nth-child(4) { animation-delay: .27s; }
 .ideas svg { width: 1.7rem; height: 1.7rem; color: var(--accent); margin-bottom: .7rem; }
-.ideas b { font-weight: 600; line-height: 1.3; }
+.ideas b { font-weight: 500; line-height: 1.3; }
 .ideas small { color: var(--soft); font-size: .9rem; line-height: 1.35; }
 .ideas button:hover { border-color: var(--accent); translate: 0 -3px; }
 .ideas button { transition: translate .45s var(--spring), border-color .2s, scale .45s var(--spring); }
@@ -174,20 +180,20 @@ main { grid-area: 1 / 2 / 4 / 3; margin: -1rem 0; overflow-y: auto; overscroll-b
 .answer img { display: block; width: min(32rem, 100%); border-radius: 1.4rem; border: 1px solid var(--line); margin-bottom: .9rem; animation: rise .6s var(--spring); }
 .waiting { display: grid; gap: .8rem; padding: .5rem 0; }
 .waiting i { height: .85rem; border-radius: 1rem; overflow: hidden; background: var(--tone); position: relative; }
-.waiting i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #0000, #5a9bff40 40%, #8a6cff40 60%, #0000); animation: shimmer 1.4s ease-in-out infinite; }
+.waiting i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #0000, #3dee9540 40%, #a3f56a40 60%, #0000); animation: shimmer 1.4s ease-in-out infinite; }
 .waiting i:last-child { width: 62%; } .waiting i:last-child::after { animation-delay: .15s; }
 @keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 /* Text with headings, lists and tables: answers and memory files. */
 .answer > *, .prose > * { margin: 0 0 .7rem; }
 .answer > :last-child, .prose > :last-child { margin-bottom: 0; }
-.answer h4, .prose h4 { font-size: 1.12em; font-weight: 600; line-height: 1.35; margin-top: 1.1rem; }
+.answer h4, .prose h4 { font-size: 1.12em; font-weight: 500; line-height: 1.35; margin-top: 1.1rem; }
 .answer > h4:first-child, .prose > h4:first-child { margin-top: 0; }
 .answer :is(ul, ol), .prose :is(ul, ol) { font-weight: 400; padding-left: 1.35rem; list-style: revert; }
 .answer li, .prose li { margin: .2rem 0; padding-left: .2rem; }
 .answer li::marker, .prose li::marker { color: var(--accent); }
 .answer table, .prose table { border-collapse: collapse; display: block; width: fit-content; max-width: 100%; overflow-x: auto; font-size: .95em; border: 1px solid var(--line); border-radius: .9rem; }
 .answer :is(th, td), .prose :is(th, td) { text-align: left; vertical-align: top; padding: .5rem 1rem; border-bottom: 1px solid var(--line); min-width: 5rem; }
-:is(.answer, .prose) th { background: var(--tone); font-weight: 600; font-size: .92em; }
+:is(.answer, .prose) th { background: var(--tone); font-weight: 500; font-size: .92em; }
 :is(.answer, .prose) tr:last-child td { border-bottom: 0; }
 .answer blockquote, .prose blockquote { margin-left: 0; padding-left: 1rem; border-left: 2px solid var(--line); color: var(--soft); }
 .answer hr, .prose hr { border: 0; border-top: 1px solid var(--line); margin: 1.2rem 0; }
@@ -303,7 +309,7 @@ dialog[open]::backdrop { background: light-dark(#00000040, #000000a6); }
 #settings[open] { translate: 0; }
 @starting-style { dialog[open] { opacity: 0; scale: .96; } dialog[open]::backdrop { background: #0000; } #settings[open] { translate: 6rem; } }
 .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: .6rem; }
-.top h2 { font-size: 1.35rem; font-weight: 600; }
+.top h2 { font-size: 1.35rem; font-weight: 500; }
 article { background: var(--tone); border: 1px solid var(--line); border-radius: 1.2rem; padding: 1rem 1.15rem; margin-bottom: .6rem; display: grid; gap: .4rem; font-size: .94rem; }
 article h3 { font-size: 1rem; }
 article p { color: var(--soft); }

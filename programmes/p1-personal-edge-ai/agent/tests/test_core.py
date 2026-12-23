@@ -14,9 +14,10 @@ from unittest.mock import patch
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
+from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
-from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, ROOM, MEMORY, STORE, TOOLS, VOICE, make_app
+from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, ROOM, MEMORY, SHOW, STORE, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -539,6 +540,45 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(await phone.receive_json(), {"final": "hi"})
             await mac.close()
             await phone.close()
+
+    async def test_the_glasses(self):
+        show, tools = self.client.app[SHOW], self.client.app[TOOLS]
+        for method, path in (("GET", "/glasses"), ("POST", "/glasses/ask"), ("GET", "/glasses/listen"), ("POST", "/glasses/approve/1/yes"), ("GET", "/glasses/glance")):
+            self.assertEqual((await self.client.request(method, path)).status, 401, path)
+            self.assertEqual((await self.client.request(method, path, headers={"Authorization": f"Bearer {GOOD}"})).status, 401)
+        self.assertEqual((await self.client.post("/glasses/key", json={"password": "wrong"})).status, 401)
+        key = (await (await self.client.post("/glasses/key", json={"password": GOOD})).json())["key"]
+        mine = {"Authorization": f"Bearer {key}"}
+        self.assertEqual((await self.client.get("/commands", headers=mine)).status, 401)  # the key opens nothing else
+        self.assertEqual((await self.client.get("/commands", cookies={"cauta_token": key})).status, 401)
+        asked = await self.client.options("/glasses/ask", headers={"Origin": "null"})
+        self.assertEqual((asked.status, asked.headers["Access-Control-Allow-Origin"]), (204, "*"))
+
+        now = await (await self.client.get("/glasses", headers=mine)).json()
+        self.assertEqual(now["mood"], "rest")
+        news = asyncio.create_task(self.client.get(f"/glasses?after={now['number']}", headers=mine))
+        reply = await self.client.post("/glasses/ask", json={"text": "hello there", "page": "glasses-1"}, headers=mine)
+        self.assertEqual(reply.headers["Access-Control-Allow-Origin"], "*")
+        self.assertIn('"done"', await reply.text())
+        self.assertGreater((await (await news).json())["number"], now["number"])
+        done = await (await self.client.get("/glasses", headers=mine)).json()
+        self.assertEqual((done["mood"], done["heard"]), ("done", "hello there"))
+        self.assertTrue(done["answer"])
+
+        async def tell(line):
+            show.follow(line, "delete it")
+
+        tools.tell = tell
+        yes = asyncio.create_task(tools._ask_owner("Delete the file?", "notes.txt"))
+        await asyncio.sleep(0.01)
+        number = show.state()["ask"]["id"]
+        self.assertEqual((await self.client.post(f"/glasses/approve/{number}/yes", headers=mine)).status, 200)
+        await yes
+        self.assertIsNone(show.state()["ask"])
+
+        show.follow({"type": "started"}, "a talk with somebody else", sure=False)
+        self.assertEqual(show.state()["heard"], "hello there")
+        self.assertEqual(glasses.plain("[happy] **Hi** [there](https://x.y)\n\n## Now\n| a | b |\n|---|---|\n* one"), "Hi there\nNow\na  b\n- one")
 
     async def test_the_iphone(self):
         await self.log_in()

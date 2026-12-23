@@ -58,7 +58,7 @@ struct SignIn: View {
                     Button(action: go) { Text(busy ? "Signing in" : "Sign in").font(.grand(20)).frame(maxWidth: .infinity).padding(.vertical, 17) }
                         .foregroundStyle(Color(red: 0.01, green: 0.12, blue: 0.09)).background(LinearGradient(colors: [Color.brand[3], Color.brand[0], Color.brand[1]], startPoint: .leading, endPoint: .trailing), in: Capsule())
                         .disabled(busy || password.isEmpty).opacity(password.isEmpty ? 0.5 : 1)
-                    Text("Your password goes only to your Pi and is not kept on this phone.").font(.system(.footnote, design: .rounded)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("Your password goes only to your Pi and is not kept on this phone.").font(.cauta(.footnote, .regular)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }.padding(26)
             }.scrollDismissesKeyboard(.interactively)
         }
@@ -200,7 +200,7 @@ struct TurnView: View, Equatable {
                             Link(destination: source.url) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(source.name).font(.small).lineLimit(1)
-                                    Text("\(number + 1)  \(source.url.host() ?? "")").font(.system(.caption, design: .rounded)).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(verbatim: "\(number + 1)  " + (source.url.host() ?? "")).font(Font.cauta(.caption1, .regular)).foregroundStyle(.secondary).lineLimit(1)
                                 }.frame(width: 190, alignment: .leading).padding(14).glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
                             }.buttonStyle(Soft())
                         }
@@ -254,7 +254,7 @@ private struct Paragraph: View {
         }
         let grid = Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 12) {
             ForEach(Array(rows.enumerated()), id: \.offset) { number, row in
-                GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(tidy(cell)).font(number == 0 ? .small : .system(.body, design: .rounded, weight: .medium)).foregroundStyle(number == 0 ? .secondary : .primary) } }
+                GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(tidy(cell)).font(number == 0 ? .small : .cauta(.body, .regular)).foregroundStyle(number == 0 ? .secondary : .primary) } }
                 if number < rows.count - 1 { Divider() }
             }
         }.padding(18)

@@ -2,21 +2,18 @@
 import SwiftUI
 
 extension Font {
-    /// Big words and short labels: calm, with round ends. Only the name has letters of its own (Wordmark).
-    static func grand(_ size: CGFloat) -> Font { .system(size: size, weight: .medium, design: .rounded) }
+    /// Big words and short labels: calm, with round ends and the round a of the name (Wordmark).
+    static func grand(_ size: CGFloat) -> Font { Font(UIFont.cauta(size, .medium)) }
     /// What you read: a little larger and stronger than usual. It follows the text size you chose for the iPhone.
-    static let read = Font.system(.title3, design: .rounded, weight: .medium)
-    static let small = Font.system(.subheadline, design: .rounded, weight: .medium)
+    static var read: Font { .cauta(.title3, .regular) }
+    /// A little stronger: titles in a list, labels, whatever matters first.
+    static var small: Font { .cauta(.subheadline) }
 }
 
 /// Round letters also where Apple draws them: titles and search fields.
 @MainActor func roundLetters() {
-    func font(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
-        let usual = UIFont.systemFont(ofSize: size, weight: weight)
-        return usual.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? usual
-    }
-    UINavigationBar.appearance().titleTextAttributes = [.font: font(19, .semibold)]
-    UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self]).defaultTextAttributes = [.font: font(18, .medium), .foregroundColor: UIColor.label]
+    UINavigationBar.appearance().titleTextAttributes = [.font: UIFont.cauta(19, .semibold)]
+    UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self]).defaultTextAttributes = [.font: UIFont.cauta(18, .medium), .foregroundColor: UIColor.label]
 }
 
 extension Animation {

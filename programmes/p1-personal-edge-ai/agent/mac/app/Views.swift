@@ -1,8 +1,19 @@
 // The looks: moving ring, menu bar panel and setup window.
+import CoreText
 import SwiftUI
 
-let mint = Color(red: 0.56, green: 0.97, blue: 0.88), sky = Color(red: 0.27, green: 0.72, blue: 1), violet = Color(red: 0.54, green: 0.42, blue: 1)
-let rose = Color(red: 1, green: 0.44, blue: 0.57), alive = Color(red: 0.2, green: 0.84, blue: 0.55)
+let mint = Color(red: 0.78, green: 1, blue: 0.9), emerald = Color(red: 0.2, green: 0.95, blue: 0.62), teal = Color(red: 0.02, green: 0.56, blue: 0.56)
+let lime = Color(red: 0.55, green: 0.98, blue: 0.42), alive = Color(red: 0.2, green: 0.84, blue: 0.55)
+
+extension Font {
+    /// Apple's round letters, with an "a" like the one in Cauta's name: a circle and a stem.
+    static func cauta(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> Font {
+        let usual = NSFont.systemFont(ofSize: size, weight: weight)
+        let roundA = [NSFontDescriptor.FeatureKey.typeIdentifier: kStylisticAlternativesType, .selectorIdentifier: kStylisticAltSevenOnSelector]
+        let ours = usual.fontDescriptor.withDesign(.rounded)?.addingAttributes([.featureSettings: [roundA]])
+        return Font(ours.flatMap { NSFont(descriptor: $0, size: size) } ?? usual)
+    }
+}
 
 /// Real glass on macOS 26 and later, frosted material before.
 struct Glass: ViewModifier {
@@ -23,7 +34,7 @@ extension View { func glass(_ corner: CGFloat = 20, tint: Color? = nil) -> some 
 struct Ring: View {
     var on = true
     @Environment(\.accessibilityReduceMotion) private var still
-    private static let colours: [[Color]] = [[mint, sky], [rose, violet], [sky, violet]]
+    private static let colours: [[Color]] = [[emerald, teal], [lime, emerald], [.white, mint]]
     private func wave(_ number: Int, _ t: Double, _ size: CGSize) -> Path {
         var line = Path()
         let r: Double = size.width * 0.33, turn: Double = Double(number) * 2 * .pi / 3
@@ -64,29 +75,29 @@ struct Backdrop: View {
     var body: some View {
         let dark = scheme == .dark
         ZStack {
-            (dark ? Color(red: 0.02, green: 0.03, blue: 0.06) : Color(red: 0.95, green: 0.97, blue: 1)).opacity(dark ? 0.66 : 0.6)
-            RadialGradient(colors: [sky.opacity(dark ? 0.26 : 0.3), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
-            RadialGradient(colors: [violet.opacity(dark ? 0.24 : 0.2), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 560)
-            RadialGradient(colors: [rose.opacity(dark ? 0.1 : 0.12), .clear], center: .init(x: 0.9, y: 0.1), startRadius: 0, endRadius: 320)
+            (dark ? Color(red: 0.01, green: 0.04, blue: 0.03) : Color(red: 0.95, green: 1, blue: 0.97)).opacity(dark ? 0.66 : 0.6)
+            RadialGradient(colors: [teal.opacity(dark ? 0.26 : 0.3), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
+            RadialGradient(colors: [emerald.opacity(dark ? 0.24 : 0.2), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 560)
+            RadialGradient(colors: [lime.opacity(dark ? 0.1 : 0.12), .clear], center: .init(x: 0.9, y: 0.1), startRadius: 0, endRadius: 320)
         }.ignoresSafeArea()
     }
 }
 
-/// The one thing to press: the logo's blue on glass.
+/// The one thing to press: the logo's green on glass.
 struct Main: ButtonStyle {
     @Environment(\.isEnabled) private var usable
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.body.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 9)
-            .background(LinearGradient(colors: [sky, violet], startPoint: .topLeading, endPoint: .bottomTrailing), in: Capsule())
+        configuration.label.font(.cauta(13.5, .medium)).foregroundStyle(.white).padding(.horizontal, 18).padding(.vertical, 9)
+            .background(LinearGradient(colors: [Color(red: 0.06, green: 0.62, blue: 0.52), Color(red: 0.13, green: 0.66, blue: 0.36)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Capsule())
             .overlay(Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 0.8))
-            .shadow(color: sky.opacity(usable ? 0.45 : 0), radius: 12, y: 3)
+            .shadow(color: emerald.opacity(usable ? 0.45 : 0), radius: 12, y: 3)
             .opacity(usable ? 1 : 0.45).scaleEffect(configuration.isPressed ? 0.96 : 1).animation(.spring(duration: 0.25), value: configuration.isPressed)
     }
 }
 
 struct Dot: View {
     var ready: Ready
-    var colour: Color { switch ready { case .yes: alive; case .no: .orange; case .waiting: sky; case .unknown: .gray } }
+    var colour: Color { switch ready { case .yes: alive; case .no: .orange; case .waiting: teal; case .unknown: .gray } }
     var body: some View { Circle().fill(colour).frame(width: 8, height: 8).shadow(color: colour.opacity(ready == .yes ? 0.9 : 0), radius: 5) }
 }
 
@@ -95,7 +106,7 @@ struct ConnectingView: View {
     var body: some View {
         VStack(spacing: 18) {
             Ring(on: cauta.on).frame(width: 150, height: 150)
-            Text(cauta.on ? "Connecting to your Pi" : "Cauta is off").font(.title2.weight(.semibold))
+            Text(cauta.on ? "Connecting to your Pi" : "Cauta is off").font(.cauta(19, .medium))
             Text(cauta.on ? "This takes a few seconds. If it stays here, check that the Pi is on and Tailscale is connected."
                           : "Turn it on to talk to it.").foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 340)
             HStack {
@@ -121,8 +132,8 @@ struct MenuPanel: View {
             HStack(spacing: 12) {
                 Ring(on: cauta.on).frame(width: 50, height: 50)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Cauta").font(.headline)
-                    Text(state).font(.subheadline).foregroundStyle(.secondary)
+                    Text("Cauta").font(.cauta(14, .medium))
+                    Text(state).font(.cauta(12)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Toggle("Cauta", isOn: Binding(get: { cauta.on }, set: { cauta.turn(on: $0) })).toggleStyle(.switch).labelsHidden().controlSize(.large).tint(alive)
@@ -139,12 +150,12 @@ struct MenuPanel: View {
                 Button("Setup and permissions…") { close(); Setup.show() }
                 Spacer()
                 Button("Quit completely") { cauta.leave() }
-            }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 6)
+            }.buttonStyle(.plain).font(.cauta(12.5)).foregroundStyle(.secondary).padding(.horizontal, 6)
         }.padding(14).frame(width: 304).background(Backdrop())
     }
     private func part(_ which: Cauta.Part) -> Ready { cauta.running.contains(which) ? .yes : cauta.on ? .waiting : .unknown }
     private func line(_ name: String, _ ready: Ready) -> some View {
-        HStack { Text(name); Spacer(); Text(ready == .yes ? "Ready" : ready == .waiting ? "Starting" : "Off").foregroundStyle(.secondary); Dot(ready: ready) }.font(.callout)
+        HStack { Text(name); Spacer(); Text(ready == .yes ? "Ready" : ready == .waiting ? "Starting" : "Off").foregroundStyle(.secondary); Dot(ready: ready) }.font(.cauta(12.5))
     }
 }
 
@@ -155,11 +166,11 @@ struct Tile: View {
         Button(action: act) {
             VStack(spacing: 6) {
                 Image(systemName: icon).font(.title2)
-                Text(name).font(.callout.weight(.medium))
-                Text(key).font(.caption2).foregroundStyle(.secondary)
+                Text(name).font(.cauta(12.5, .medium))
+                Text(key).font(.cauta(10.5)).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity).padding(.vertical, 12).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).glass(18, tint: over ? sky.opacity(0.35) : nil).disabled(off).opacity(off ? 0.5 : 1)
+        .buttonStyle(.plain).glass(18, tint: over ? emerald.opacity(0.3) : nil).disabled(off).opacity(off ? 0.5 : 1)
         .onHover { over = $0 }.animation(.easeOut(duration: 0.15), value: over)
     }
 }
@@ -200,7 +211,7 @@ struct SetupView: View {
             HStack(spacing: 18) {
                 Ring(on: cauta.on).frame(width: 84, height: 84)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(good == needed.count ? "Everything is ready" : "Set up Cauta").font(.system(size: 26, weight: .semibold))
+                    Text(good == needed.count ? "Everything is ready" : "Set up Cauta").font(.cauta(26, .medium))
                     Text(good == needed.count ? "Nothing can stop it now. Say “Cauta” and start talking." : "\(good) of \(needed.count) ready. Go through the rest once, and nothing stops it later.")
                         .foregroundStyle(.secondary)
                     ProgressView(value: Double(good), total: Double(needed.count)).tint(alive).frame(maxWidth: 320).animation(.smooth, value: good)
@@ -212,7 +223,7 @@ struct SetupView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     group("This Mac", mac); group("Your Pi", pi); group("Accounts", accounts)
-                    if !cauta.problem.isEmpty { Text(cauta.problem).foregroundStyle(.orange).font(.callout) }
+                    if !cauta.problem.isEmpty { Text(cauta.problem).foregroundStyle(.orange).font(.cauta(12.5)) }
                 }.padding(.horizontal, 28).padding(.bottom, 28)
             }.scrollIndicators(.never)
         }
@@ -235,7 +246,7 @@ struct SetupView: View {
 
     private func group(_ name: String, _ checks: [Check]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(name).font(.headline).padding(.leading, 6)
+            Text(name).font(.cauta(14, .medium)).padding(.leading, 6)
             VStack(spacing: 0) {
                 ForEach(Array(checks.enumerated()), id: \.element.id) { i, check in
                     if i > 0 { Divider().opacity(0.5).padding(.leading, 58) }
@@ -251,17 +262,17 @@ struct SetupView: View {
             Image(systemName: check.icon).font(.system(size: 17, weight: .medium)).frame(width: 34, height: 34)
                 .foregroundStyle(state == .yes ? alive : .primary).background(Circle().fill(.primary.opacity(0.07)))
             VStack(alignment: .leading, spacing: 2) {
-                Text(check.name).font(.body.weight(.medium))
-                Text(check.why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(check.name).font(.cauta(13.5, .medium))
+                Text(check.why).font(.cauta(12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
             if state == .yes {
-                Label(check.done, systemImage: "checkmark.circle.fill").foregroundStyle(alive).font(.callout.weight(.medium))
+                Label(check.done, systemImage: "checkmark.circle.fill").foregroundStyle(alive).font(.cauta(12.5, .medium))
             } else if let act = check.act {
                 if state == .unknown && cauta.checking { ProgressView().controlSize(.small) }
                 Button(check.button) { Task { await act() } }.controlSize(.regular)
             } else {
-                Text("Later").foregroundStyle(.secondary).font(.callout)
+                Text("Later").foregroundStyle(.secondary).font(.cauta(12.5))
             }
         }.padding(.horizontal, 14).padding(.vertical, 11).accessibilityElement(children: .combine)
     }

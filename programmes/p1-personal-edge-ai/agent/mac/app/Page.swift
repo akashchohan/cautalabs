@@ -64,7 +64,7 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
 
     private func showCover() {
         guard cover == nil, let glass = window.contentView else { return }
-        let view = NSHostingView(rootView: ConnectingView())
+        let view = NSHostingView(rootView: ConnectingView().font(.cauta(13.5)))
         fill(glass, with: view)
         if let strip { glass.addSubview(strip) } // stays above it
         cover = view
