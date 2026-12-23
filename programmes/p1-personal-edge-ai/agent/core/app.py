@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import functools
 import hmac
 import json
 import logging
@@ -70,6 +71,7 @@ FACES = web.AppKey("faces", Faces)
 PHONE = web.AppKey("phone", Phone)
 BACKUP = web.AppKey("backup", Backup)
 FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the microphones of the others are deaf
+OPEN = web.AppKey("open", set)  # the lines that never end by themselves: microphone, long talk, joystick, live picture
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 SHOW = web.AppKey("show", glasses.Show)
 TALKS = web.AppKey("talks", Talks)  # long talks that are written down, such as a meeting
@@ -1313,6 +1315,21 @@ async def save_owner(request: web.Request) -> web.Response:
 async def say_goodbye(app: web.Application) -> None:
     for page in app[PAGES]:
         page.put_nowait(None)
+    for line in list(app[OPEN]):
+        line.cancel()  # otherwise a restart waits 10 seconds for them; every device comes back by itself
+
+
+def lasting(handler):
+    """For a line that stays open until somebody closes it."""
+    @functools.wraps(handler)
+    async def run(request: web.Request) -> web.StreamResponse:
+        me = asyncio.current_task()
+        request.app[OPEN].add(me)
+        try:
+            return await handler(request)
+        finally:
+            request.app[OPEN].discard(me)
+    return run
 
 
 async def announce(app: web.Application, reminder: dict) -> bool:
@@ -1545,7 +1562,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[LIGHT] = Light(home / "bulbs.json")
     app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock", app[LIGHT])
     app[TOOLS].show = app[SHOW]
-    app[PAGES] = {}
+    app[OPEN], app[PAGES] = set(), {}
     app.on_shutdown.append(say_goodbye)
     app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
     app[FACES] = app[TOOLS].faces = Faces(home / "faces", home / "models")
@@ -1584,15 +1601,15 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_put("/light", light_panel)
     app.router.add_post("/camera/aim", aim_camera)
     app.router.add_post("/camera/{direction}", move_camera)
-    app.router.add_get("/camera/live", live_view)
+    app.router.add_get("/camera/live", lasting(live_view))
     app.router.add_get(PICTURE, show_picture)
-    app.router.add_get("/camera/steer", steer_camera)
+    app.router.add_get("/camera/steer", lasting(steer_camera))
     app.router.add_get("/screen", screen_permission)
     app.router.add_post("/screen", screen_permission)
     app.router.add_get("/voices", list_voices)
     app.router.add_post("/voice", speak)
-    app.router.add_get("/listen", listen)
-    app.router.add_get("/talk", write_down)
+    app.router.add_get("/listen", lasting(listen))
+    app.router.add_get("/talk", lasting(write_down))
     app.router.add_delete("/voice-print", forget_voice)
     app.router.add_post(r"/approve/{number:\d+}/{answer:yes|no}", approve)
     app.router.add_get("/faces", people)
@@ -1633,8 +1650,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/glasses/way", glasses_way)
     app.router.add_post("/glasses/ask", add_command)
     app.router.add_post("/glasses/stop", stop_answer)
-    app.router.add_get("/glasses/listen", listen)
-    app.router.add_get("/glasses/talk", write_down)
+    app.router.add_get("/glasses/listen", lasting(listen))
+    app.router.add_get("/glasses/talk", lasting(write_down))
     app.router.add_post(r"/glasses/approve/{number:\d+}/{answer:yes|no}", approve)
     app.router.add_static("/glasses/app/", WEB / "glasses")
     return app

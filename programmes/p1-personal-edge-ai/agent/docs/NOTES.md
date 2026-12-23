@@ -165,6 +165,30 @@ Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) wri
 
 Not built: iPhone (its apps do not tell what you use; a Shortcuts automation could report chosen apps once https works), e-mail (needs the author's sign-in), sound recordings of the day.
 
+## Look and brand
+
+- Green, like the light of the G2 glasses. Colours in `core/web/style.css`, `phone/Shared/Talk.swift` (`Color.brand`, `Color.soft`) and `mac/app/`: change all three.
+- Only the name is drawn (`brand/`, one program makes every size and format). Everything else uses Apple's round font with the one-storey a (`ss07`); on the Pi, URW Gothic.
+- Charts: `core/web/charts.js` and `phone/Cauta/Charts.swift` draw the same ` ```chart ` blocks (line, bar, donut, stats, steps); ` ```next ` holds the suggestions. The rules for the models are `SHOWING` and `RESEARCH` in `core/backends/__init__.py`. Four colours, checked for colour blindness, light and dark.
+- Research starts with Reddit, Quora, forums and comments. Tried with the real Sonnet on 2026-12-23: it searched there first, but could not open Reddit itself (it blocks programs) and said so.
+
+## Long talks
+
+- **The device comes first.** iPhone (`phone/Cauta/Talks.swift`) or glasses (`keep.js`) write every piece of sound into their own storage, then send it over `/talk` or `/glasses/talk`. The Pi says how much it has, and the device goes on from there. Nothing is deleted on the device before the Pi has all of it.
+- `core/talks.py` lets the ears write along, live or 3 times faster when late, makes a memory file `Talk <date time>.md` and gives text and sound (`Sound.m4a`, about 15 MB an hour) to the Mac, folder `~/Cauta/Talks`. If the Mac sleeps, it tries again later.
+- 30 languages. Translation on the Mac with Apple's own model (`mac/english.swift`). Nothing goes to the cloud.
+- Tried with a made-up meeting (English, Spanish, German): 5 of 5 sentences right, 2.9 s of work for 19.6 s of sound. With the Pi gone for 6 s, no word was lost. A whole talk without a network reached the Mac 18 s after the Pi came back.
+- Speakers are "You", "Person 1", "Person 2". Not tried with a real room yet.
+- D-022 kept only the owner's voice. A long talk also records others, at the author's wish: tell them. In many places that is required.
+
+## Glasses
+
+- `app.js` is the app, `draw.js` the pictures, `way.js` the route, `keep.js` the recorder, `pretend.js` a stand-in for the glasses in a browser (`/glasses/app/?pretend`; keys: Enter, arrows, Escape, M). The Pi's side is `core/glasses.py` and `/glasses/...` in `core/app.py`.
+- G2: 576x288, 16 greens, one font, at most 8 texts and 4 pictures. The stand-in complains when a limit is broken.
+- **Eyes** (setting `eyes`): `phone` or `room`. Phone: the open iPhone app sends a picture, otherwise the glasses app takes the photo. The answer is shown on the glasses. In the iPhone app, "Answers only on my glasses" keeps it silent.
+- **Ways** (`core/way.py`, tool `guide`): Photon finds the place, FOSSGIS Valhalla the route. They get the position and the destination, nothing else about the owner. Both are free public servers with fair use and no promise. The phone follows the route itself and only asks again after a wrong turn. Map data © OpenStreetMap.
+- Even says that a glasses app may be paused when the phone is locked. So for long meetings with a locked phone, use the iPhone app.
+
 ## Phone
 
 A home-screen app and a tab need https for the microphone. While talking the screen stays on (`stayAwake`). When the phone takes the microphone away and you come back, `listenAgain` opens it anew. Earphone and lock-screen buttons: pause makes it quiet or mutes, play unmutes. Tested in Chrome only.
@@ -229,4 +253,5 @@ A home-screen app and a tab need https for the microphone. While talking the scr
 - **Look:** one ring, drawn by the graphics chip (`Ring.swift`, compiled on the phone), glides between the start page, the talk and the conversation. The last talk is kept on the phone, locked with it, so the app opens at once.
 - **Friends' faces** (`core/faces.py`): the phone finds a face, the Pi compares it (38 ms to find, 28 ms for each face) and Cauta greets the person by name, once in three hours. Added in the live camera ("Who's this?"), in Settings > People, or by voice ("this is Mina, remember her"). Kept: the name and up to 6 prints in `~/.local/share/cauta/faces/`. Models: OpenCV YuNet (MIT) and SFace (Apache 2.0), fetched with `python -m core.faces`, which checks their fingerprints. A name is given from a likeness of 0.42 (OpenCV suggests 0.363). Not tried with real faces yet.
 - **Ways to install** (Apple's pages, read on 2026-12-23): free account by cable, 7 days; paid program by cable, about a year; TestFlight (paid) without a cable, 90 days for each build. **App Store:** needs a review with a working demo sign-in (rule 2.1), and background sound only for its purpose (2.5.4), so listening for the name all day may be refused. It also has to be useful to people without this Pi. So: first cable, then TestFlight; the store only after a version with a guided set-up for others.
+- **Simulator:** `phone/Cauta/` reads pretend sound and pictures from `/tmp/cauta-pretend/` in the simulator only (`say.raw`: 16 kHz, 16 bit, mono).
 - **Way of the work:** `core/phone.py` puts a job on the news line (`/news`) of the page whose name starts with `phone-`; the app answers with `POST /phone/<number>`.

@@ -32,6 +32,7 @@ final class Talks {
     private(set) var online = false
     private(set) var paused = false
     private(set) var waiting: [String] = [] // finished, but the Pi has not all of them yet
+    var sent: [String] = [] // the Pi has all of it and still writes it down
     var note = "" // what happened last, in a sentence
     var going: Bool { !name.isEmpty }
     /// How good the sound of a whole hour is: 115 MB on this phone, about 15 MB on the Mac.
@@ -165,8 +166,9 @@ final class Talks {
                 try await line.send(.string(Talks.json(["stop": at])))
                 try await Talks.limit(20) { try await hearing.value }
                 kept.remove()
+                sent.append(one)
                 waiting.removeAll { $0 == one }
-                if waiting.isEmpty, !going { note = "Everything is on its way to your Mac." }
+                if waiting.isEmpty, !going { note = "" }
                 return
             }
             try await Task.sleep(for: .milliseconds(250))
@@ -228,7 +230,10 @@ struct TalksView: View {
             .navigationTitle(talks.going ? "" : "Long talks").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: talks.going ? "chevron.down" : "xmark") { dismiss() }.tint(.primary) } }
         }
-        .task(id: talks.waiting) { talks.send(); await load() }
+        .task(id: talks.waiting) {
+            talks.send(); await load()
+            while !talks.sent.isEmpty, (try? await Task.sleep(for: .seconds(2))) != nil { await load() }
+        }
         .sheet(item: $reading) { page in
             NavigationStack {
                 ScrollView { Text(tidy(page.words)).font(.read).lineSpacing(6).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(22) }
@@ -279,15 +284,17 @@ struct TalksView: View {
                 }.buttonStyle(Soft())
                 if !talks.note.isEmpty { Text(talks.note).font(.small).foregroundStyle(Color.soft).multilineTextAlignment(.center) }
                 ForEach(talks.waiting, id: \.self) { name in row(name, "Safe on this phone, waits for the network", "iphone") {} }
-                ForEach(old ?? [], id: \.self) { name in row(name, "On your Mac and in Cauta's memory", "text.quote") { Task { if let words = try? await cauta.pi.words(of: "files/Talk \(name).md") { reading = Page(id: name, words: words) } } } }
-            }.padding(20)
+                ForEach(talks.sent, id: \.self) { name in row(name, "Your Pi has it and writes it down", "waveform") {} }
+                ForEach(old ?? [], id: \.self) { name in row(name, "Tap to read", "text.quote") { Task { if let words = try? await cauta.pi.words(of: "files/Talk \(name).md") { reading = Page(id: name, words: words) } } } }
+                if old?.isEmpty == false { Text("Text and sound are also put on your Mac, in the folder Cauta, Talks.").font(.small).foregroundStyle(Color.soft).multilineTextAlignment(.center) }
+            }.padding(20).animation(.silk, value: talks.waiting).animation(.silk, value: talks.sent).animation(.silk, value: old)
         }
     }
 
     private func row(_ name: String, _ about: String, _ icon: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             HStack(spacing: 14) {
-                Image(systemName: icon).font(.title3).foregroundStyle(Color.brand[1]).frame(width: 30)
+                Image(systemName: icon).font(.title3).contentTransition(.symbolEffect(.replace)).foregroundStyle(Color.brand[1]).frame(width: 30)
                 VStack(alignment: .leading, spacing: 3) { Text(day(name)).font(.read); Text(about).font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft) }
                 Spacer(minLength: 0)
             }.padding(18).glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -299,6 +306,7 @@ struct TalksView: View {
     private func load() async {
         guard let files = try? await cauta.pi.ask("memory") as? [[String: Any]] else { return }
         old = files.compactMap { $0["name"] as? String }.filter { $0.hasPrefix("files/Talk 20") }.map { String($0.dropFirst(11).dropLast(3)) }.sorted(by: >)
+        talks.sent.removeAll { (old ?? []).contains($0) }
     }
     private func day(_ name: String) -> String {
         let parts = name.split(separator: " "), when = parts.first.flatMap { try? Date(String($0), strategy: .iso8601.year().month().day()) }

@@ -28,7 +28,7 @@ Last updated: 2026-12-23
 | Talking to Cauta | Runs on the Mac first (`com.cauta.ears`), the Jetson is the reserve. Rehearsed with made-up voices: it learns the owner's voice, ignores others, stops when interrupted, pauses during a call. The author is trying it since 2026-12-22 |
 | Voice window: always listening, ignores what is not meant for it | Working in rehearsal with computer voices, and 34 of 36 test sentences judged correctly by the real Haiku. Not yet tried with the author's voice. See `NOTES.md` |
 | Wake on "Cauta" without a click; stop when talked over | Working in rehearsal with computer voices. Limits in `NOTES.md` |
-| Look: black and white with the logo's colours for what is chosen or alive. Green glow = on and at home, blue = cloud, amber = needs a yes. Your words: white on dark, black on light. The cursor is a small logo | Working, light and dark |
+| Look: green like the light of the G2 glasses, glass, one round font for everything, the name as a drawn wordmark (`brand/`). Green glow = on and at home, blue = cloud, amber = needs a yes | Working on the web page, the Pi and the iPhone, light and dark. The Mac app in this look is built in `dist/` but not installed |
 | The owner's own Safari and Chrome: knows the tabs, scrolls, clicks, switches, closes. A tab that is not there is looked for in Cauta's own window. "Scroll down" and "next tab" need no model | Working, checked in the author's Chrome on 2026-12-22 |
 | Everything opens in the owner's own Chrome profile (Settings, "You": name and profile, kept on the Pi only) | Working, checked in the real Chrome on 2026-12-22: new tab, play, a second video in the same tab, pause, next. The Profiles menu, for when no window of that profile is open, is not tested |
 | Knows each tab: list by window and display goes along with every question (`now`, asked when the first word is heard) | Working. "Third tab" counts in the window in front |
@@ -44,7 +44,10 @@ Last updated: 2026-12-23
 | Conversations: list, search, rename, switch, continue; above 40,000 tokens they are summarised in a quiet moment. Each has a short summary, shown in the list and given to a model that joins late | Working, tested with real models |
 | Voice clips of what the author said to Cauta | Saved on the Pi. "Delete that recording" removes the newest. The copy to Google Drive is not set up: it needs the author's sign-in |
 | Reminders and timers, also repeating | Working. Simple ones need no model (4 ms). Shown on open pages and as a Mac notification; missed ones are shown later |
-| **iPhone app** (`phone/`, native, Swift) | Written on 2026-12-23, compiles for the iPhone and the simulator (3.5 MB). Its line to the Pi (sign-in, answers, voice), its battery-saving microphone, its ring and its reading of text are tested on the Mac; the app itself has not run yet, neither in the simulator nor on an iPhone. See "The iPhone app" in `NOTES.md` |
+| **iPhone app** (`phone/`, native, Swift) | Runs in the simulator (iPhone 18 Pro Max) since 2026-12-23 and was tried there with real ears: talk, "stop", "bye", name, Dynamic Island, locked phone, live camera, chats, charts, long talks. Not yet on a real iPhone. See "The iPhone app" in `NOTES.md` |
+| **Glasses** (`core/web/glasses/`, `glasses/`): Even Realities G2 with the ring R1, as a home: clock, menu, answers, eyes, ways, long talks, light, music | Works in a stand-in for the glasses in the browser, checked against the G2's limits. Not yet on the real glasses: needs Even's SDK (download, the author's yes). See "Glasses" in `NOTES.md` |
+| **Long talks** (`core/talks.py`): who said what, translated into English, with sound, date and time, in `~/Cauta/Talks` on the Mac. Works without a network and sends later | Working from the iPhone app (simulator) and the stand-in glasses, with a made-up meeting in three languages. See `NOTES.md` |
+| Charts, key figures, steps and tables inside answers, sources as cards, suggestions for the next question | Working on the web page and the iPhone. The real Sonnet uses them by itself (2026-12-23) |
 | Diary, habits, reminders from what was said | Working on the Pi. Setting `diary` is `shared` and the Drive copy is on, both at the author's wish (2026-12-23) |
 | Backup | Every day a copy of the database on the Pi (14 kept); memory, diary and conversations also in Google Drive, folder `Cauta` (`core/backup.py`). Not encrypted, and voice clips are not in it (D-022 still open) |
 | Phone and Mac together | Only one device listens and answers at a time (`take_floor` in `core/app.py`) |
@@ -125,7 +128,9 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 - **iPhone app** with talking while locked, live camera, lock screen and reminders; the Pi can use the phone through the tool `iphone` (`core/phone.py`).
 
 **Needs the author, in this order:**
-1. iPhone app: allow the simulator in Claude's simulator panel, so it can be tested there first. Then Xcode > Settings > Accounts (Apple ID), the team number into `phone/Local.xcconfig` (not in git), iPhone by cable, Developer Mode on, `phone/install.sh`. Free: 7 days for each installation. Developer Program: 99 dollars a year. No https needed.
+1. iPhone app: Xcode > Settings > Accounts (Apple ID), the team number into `phone/Local.xcconfig` (not in git), iPhone by cable, Developer Mode on, `phone/install.sh`. Free: 7 days for each installation. Developer Program: 99 dollars a year. No https needed.
+   Glasses: a yes for Even's SDK (`glasses/get-sdk.sh`) and its command line program, then `evenhub login` by the author. Steps in `glasses/README.md`.
+   Mac app in the green look: a yes for replacing the installed one (macOS then asks for the microphone again).
 2. Try interrupting in the real room; record the voice again with `docs/VOICE-RECORDING.md`.
 3. "Your town" in Settings for the weather.
 4. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
