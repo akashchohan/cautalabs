@@ -141,6 +141,12 @@ class Diary:
         days = [file.stem for file in sorted(self.folder.glob("????-??-??.md"))[-2:]]
         return "\n\n".join(self.page(day, titles_too=False)[:2500] for day in days)
 
+    def idea(self) -> str:
+        """The first suggestion for today, written yesterday evening."""
+        file = self.folder / f"{datetime.now().date() - timedelta(days=1)}.md"
+        ideas = file.read_text().partition("## For tomorrow")[2] if self.choice == "shared" and file.exists() else ""
+        return next((line[2:] for line in ideas.splitlines() if line.startswith("- ")), "")
+
     # ---- In the evening ----
 
     async def _evening(self, now: datetime) -> None:

@@ -110,6 +110,12 @@ class DiaryTest(unittest.IsolatedAsyncioTestCase):
         self.diary.write("2026-12-22")
         self.diary.add_thought("2026-12-22", "## In short\n\nYou learned about echo.")
         self.diary.write("2026-12-22")
+        with patch("core.diary.datetime", wraps=datetime) as clock:
+            clock.now.return_value = NINE + timedelta(days=1)
+            self.diary.add_thought("2026-12-22", "## In short\n\nYou learned about echo.\n\n## For tomorrow\n\n- Try the ring mic.\n- Rest.")
+            self.assertEqual(self.diary.idea(), "")  # private: no suggestions
+            self.store.save_setting("diary", "shared")
+            self.assertEqual(self.diary.idea(), "Try the ring mic.")
         self.assertEqual(self.memory.read("diary/2026-12-22.md").count("You learned about echo."), 1)
         with self.assertRaises(MemoryProblem):
             self.memory.write("diary/2026-12-22.md", "x")

@@ -1937,8 +1937,8 @@ async function showGlance() {
   drawGlance(now);
 }
 let glanced = "";
-function drawGlance({ weather, lamp: light, reminder, diary }) {
-  const looks = JSON.stringify([weather, light, reminder, diary]);
+function drawGlance({ weather, lamp: light, reminder, diary, idea }) {
+  const looks = JSON.stringify([weather, light, reminder, diary, idea]);
   if (looks === glanced) return;
   glanced = looks;
   const facts = [];
@@ -1958,6 +1958,7 @@ function drawGlance({ weather, lamp: light, reminder, diary }) {
   }
   if (reminder) add("i-clock", new Date(reminder.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), reminder.text, () => showLive(true));
   if (diary) add("i-diary", diary.minutes < 60 ? `${diary.minutes} min` : `${Math.floor(diary.minutes / 60)} h ${diary.minutes % 60} min`, "At your Mac today", () => openMemory(`diary/${new Date().toLocaleDateString("sv")}.md`));
+  if (idea) add("i-work", "For today", idea.text, () => busy || sendNext(`You suggested for today: ${idea.text} Help me with that.`));
   byId("glance").replaceChildren(...facts);
 }
 setInterval(() => document.hidden || showGlance().catch(() => {}), 300000);

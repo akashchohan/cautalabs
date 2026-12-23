@@ -389,6 +389,8 @@ async def glance(request: web.Request) -> web.Response:
     sky, lamp = await asyncio.gather(sky_over(town) if town else asyncio.sleep(0), light(), return_exceptions=True)
     today = round(app[DIARY].minutes(datetime.now().date().isoformat())) if app[DIARY].choice != "off" else 0
     facts = {"weather": sky, "lamp": lamp, "reminder": next(iter(app[REMINDERS].coming()), None), "diary": {"minutes": today} if today >= 5 else None}
+    if idea := app[DIARY].idea():
+        facts["idea"] = {"text": idea}
     return web.json_response({name: fact for name, fact in facts.items() if isinstance(fact, dict)})
 
 
