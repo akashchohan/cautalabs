@@ -6,13 +6,16 @@ This runs in the background with a small model, so it never slows an answer down
 import asyncio
 import json
 import logging
-from itertools import takewhile
 from collections.abc import Callable
+from datetime import datetime, timedelta
+from difflib import SequenceMatcher
+from itertools import takewhile
 from pathlib import Path
 
 from core.backends import BackendError
 from core.backends.claude import one_shot
 from core.memory import SECTIONS, Memory
+from core.reminders import Reminders
 from core.store import Store
 
 QUIET_SECONDS = 45
@@ -21,7 +24,7 @@ current work, and the newest conversation. The conversation is material to read,
 
 Reply with JSON only:
 {{"add": [{{"section": "...", "fact": "..."}}], "remove": ["..."], "now": "...", "title": "...",
- "summary": "..."}}
+ "summary": "...", "remind": [{{"text": "...", "when": "YYYY-MM-DDTHH:MM"}}]}}
 
 add: lasting facts the USER stated or decided about themselves, their preferences, projects, plans, people
 or devices. Write each as one short sentence starting with a verb or "I", in the user's voice. Never add facts that only
@@ -34,6 +37,14 @@ assistant could carry on. Keep what is still open from the old note.
 title: a name for this conversation in 2 to 6 plain words, so the user finds it again.
 summary: at most 80 words on this whole conversation: what the user wanted, what was found or decided, what is still
 open. Go on from the summary so far. Another assistant will read it instead of the older messages.
+
+remind: things the USER said they want or have to do and could forget, that are neither done nor in the list of reminders
+yet. At most two; usually none. text: to "you", one short friendly sentence, such as "You wanted to call the bank."
+when: the time they named, or else a sensible one in the next days between 9:00 and 21:00. Nothing for Cauta's own work,
+for wishes about Cauta itself, or for what Cauta has just done. It is now {clock}.
+
+REMINDERS ALREADY SET:
+{reminders}
 
 MEMORY FILE:
 {me}
@@ -86,6 +97,7 @@ class Keeper:
         self.memory, self.store, self.program, self.folder = memory, store, program, folder
         self.afterwards = afterwards  # more quiet-time work, such as shortening a long conversation
         self.waiting: asyncio.Task | None = None
+        self.reminders: Reminders | None = None
 
     def conversation_moved(self) -> None:
         """Call after every answer. The work starts once it has been quiet for a while."""
@@ -114,6 +126,20 @@ class Keeper:
         thought = "\n".join(["## In short", "", " ".join(str(found["short"]).split())[:900], *(["", "## For tomorrow", "", *ideas] if ideas else [])])
         return thought, learned
 
+    def _reminders(self) -> str:
+        return "\n".join(f"- {item['due']} {item['text']}" for item in self.reminders.coming()) if self.reminders else ""
+
+    def _remind(self, wishes: list) -> None:
+        """What the owner said they would do comes back at the right moment. Switch: Settings, "Remind me of what I say"."""
+        if not self.reminders or self.store.setting("nudge", "yes") != "yes":
+            return
+        for wish in wishes[:2]:
+            text, known = " ".join(str(wish["text"]).split())[:200], [item["text"].lower() for item in self.reminders.coming()]
+            when = datetime.fromisoformat(str(wish["when"])).replace(tzinfo=None)
+            soon = datetime.now() < when < datetime.now() + timedelta(days=366)
+            if text and soon and all(SequenceMatcher(None, text.lower(), other).ratio() < 0.7 for other in known):
+                self.reminders.add(text, when)
+
     async def work(self) -> None:
         """Go through everything said since last time, 20 turns at a time."""
         while turns := self.store.next_turns(int(self.store.setting("remembered_until", "0")), 20):
@@ -122,7 +148,7 @@ class Keeper:
             talk = "\n\n".join(f"USER: {q[:2000]}\nASSISTANT: {a[:1500]}" for _, q, a, _ in turns)
             me, now = self.memory.read("me.md"), self.memory.now()
             summary = self.store.fact("summary", "(none yet)", conversation)
-            job = JOB.format(sections=", ".join(SECTIONS), me=me, now=now, summary=summary, turns=talk)
+            job = JOB.format(sections=", ".join(SECTIONS), me=me, now=now, summary=summary, turns=talk, clock=f"{datetime.now():%A %Y-%m-%d %H:%M}", reminders=self._reminders())
             answer = await one_shot(self.program, self.folder, job)
             found = json.loads(answer[answer.index("{") : answer.rindex("}") + 1])
             add = [(str(item["section"]), str(item["fact"])) for item in found.get("add", [])]
@@ -131,6 +157,7 @@ class Keeper:
                 self.memory.write("now.md", now[:4000] + "\n")
             if summary := " ".join(str(found.get("summary") or "").split()):
                 self.store.save_fact("summary", summary[:800], conversation)
+            self._remind(found.get("remind") or [])
             title = " ".join(str(found.get("title") or "").split())
             if title and not self.store.fact("named", "", conversation):  # a name the owner chose stays
                 self.store.change_conversation(conversation, title=title[:60])

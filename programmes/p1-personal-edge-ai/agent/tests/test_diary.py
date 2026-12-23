@@ -1,12 +1,15 @@
 """Run with: uv run python -m unittest tests.test_diary"""
 
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from core.backup import Backup
 from core.diary import Diary
 from core.memory import Memory, MemoryProblem
 from core.store import Store
@@ -103,14 +106,29 @@ class DiaryTest(unittest.IsolatedAsyncioTestCase):
         self.store.save_setting("diary_drive", "yes")
         self.store.save_setting("diary_told", "2026-12-21")
         await self.diary._evening(NINE + timedelta(days=1))  # the Mac slept in the evening: the next morning
-        self.assertEqual((len(self.told), len(self.thought), self.mac.jobs[0]["day"]), (1, 1, "2026-12-22"))
+        self.assertEqual((len(self.told), len(self.thought), self.mac.jobs), (1, 1, []))
 
     async def test_the_last_hours_reach_the_copy(self):
-        self.store.save_setting("diary_drive", "yes")
         self.watch(VIDEO, 30)
-        await self.diary._close(NINE + timedelta(days=1))
-        await self.diary._close(NINE + timedelta(days=1))
-        self.assertEqual([job["day"] for job in self.mac.jobs], ["2026-12-22"])
+        self.diary._close(NINE + timedelta(days=1))
+        backup = Backup(self.store, self.memory, self.mac, self.memory.folder.parent / "backup")
+        self.assertEqual(await backup.to_drive(), 0)  # only if the owner wants it
+        self.store.save_setting("diary_drive", "yes")
+        self.assertGreaterEqual(await backup.to_drive(), 2)
+        self.assertEqual({job["name"] for job in self.mac.jobs} & {"Diary/2026-12-22.md", "Memory/me.md"}, {"Diary/2026-12-22.md", "Memory/me.md"})
+        self.assertEqual(await backup.to_drive(), 0)  # nothing changed
+
+    def test_the_database_is_copied_whole_and_old_copies_go(self):
+        folder = self.memory.folder.parent / "backup"
+        backup = Backup(self.store, self.memory, self.mac, folder)
+        self.store.save_setting("sign", "here")
+        for day in range(1, 18):
+            self.assertTrue(backup.copy_database(f"2026-12-{day:02}"))
+        self.assertFalse(backup.copy_database("2026-12-17"))
+        files = sorted(folder.iterdir())
+        self.assertEqual((len(files), files[0].name, files[0].stat().st_mode & 0o777), (14, "cauta-2026-12-04.db", 0o600))
+        with closing(sqlite3.connect(files[-1])) as copy:
+            self.assertEqual(copy.execute("SELECT value FROM settings WHERE name = 'sign'").fetchone(), ("here",))
 
     def test_habits_go_along_only_when_shared(self):
         self.diary.learn(["Starts at about nine."])
@@ -147,11 +165,11 @@ class OnMacTest(unittest.TestCase):
 
     def test_a_copy_for_drive_needs_a_real_day_and_a_drive(self):
         with tempfile.TemporaryDirectory() as home, patch.object(on_mac.Path, "home", return_value=Path(home)):
-            for day in ("../x", "2026-12-22"):
+            for name in ("../x.md", "Diary/../../x.md", "Diary/2026-12-22.md"):
                 with self.assertRaises(ValueError):
-                    on_mac.to_drive(day, "x")
+                    on_mac.to_drive(name, "x")
             (Path(home) / "Library/CloudStorage/GoogleDrive-me/My Drive").mkdir(parents=True)
-            on_mac.to_drive("2026-12-22", "a day")
+            on_mac.to_drive("Diary/2026-12-22.md", "a day")
             self.assertEqual(next(Path(home).rglob("*.md")).read_text(), "a day")
 
 

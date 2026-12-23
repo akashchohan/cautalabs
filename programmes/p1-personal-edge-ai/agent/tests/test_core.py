@@ -508,6 +508,38 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(await again.receive_json(), {"final": "hi"})
             await again.close()
 
+    async def test_phone_and_mac_never_answer_together(self):
+        await self.log_in()
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+
+        async def ask(page):
+            reply = await self.client.post("/commands", json={"text": "Hey Cauta, what's the time?" if page == "mac" else "Hey Cauta what is the time", "spoken": True, "page": page})
+            return "ignored" not in await reply.text()
+
+        self.assertEqual([await ask("phone"), await ask("mac"), await ask("phone")], [True, False, True])
+        async with self.helper(EARS, lambda message: [{"final": "hi"}] if "audio" in message else []):
+            mac = await self.client.ws_connect("/listen?waits=1&page=mac", headers=ours)
+            phone = await self.client.ws_connect("/listen?phone=1&page=phone", headers=ours)
+            for line in (mac, phone):
+                await line.send_bytes(b"\0" * 3200)
+            self.assertEqual(await phone.receive_json(), {"final": "hi"})  # it has the floor
+            with self.assertRaises(TimeoutError):
+                await mac.receive_json(timeout=0.2)
+            await mac.close()
+            mac = await self.client.ws_connect("/listen?page=mac", headers=ours)
+            await mac.send_str("mine")  # the button takes over
+            await mac.send_bytes(b"\0" * 3200)
+            self.assertEqual(await mac.receive_json(), {"final": "hi"})
+            await phone.send_str("quiet")  # a page that only waits takes nothing
+            await phone.send_bytes(b"\0" * 3200)
+            await mac.send_str("free")
+            with self.assertRaises(TimeoutError):
+                await phone.receive_json(timeout=0.2)
+            await phone.send_bytes(b"\0" * 3200)
+            self.assertEqual(await phone.receive_json(), {"final": "hi"})
+            await mac.close()
+            await phone.close()
+
     async def test_every_page_shows_the_same(self):
         await self.log_in()
         news = await self.client.get("/news?page=web")
@@ -788,6 +820,8 @@ class CoreTest(AioHTTPTestCase):
         memory = self.client.app[MEMORY]
         self.assertIn("## People\n- My sister is called Mina.", memory.read("me.md"))
         self.assertEqual(memory.read("now.md"), "Planning a trip.\n")
+        [reminder] = self.client.app[REMINDERS].coming()  # too far away, or twice the same: not set
+        self.assertEqual(reminder["text"], "You wanted to call Mina!")
         self.assertIn("my sister is Mina", memory.search("sister"))
         self.assertEqual(memory.search('zebra") --')[:13], "Nothing found")
         day = next(file["name"] for file in memory.list() if file["name"].startswith("days/"))

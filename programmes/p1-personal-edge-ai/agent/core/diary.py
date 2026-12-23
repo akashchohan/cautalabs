@@ -59,7 +59,7 @@ class Diary:
                 looks += 1
                 if looks % 15 == 0:  # every five minutes
                     self.write(datetime.now().date().isoformat())
-                await self._close(datetime.now())
+                self._close(datetime.now())
                 await self._evening(datetime.now())
                 self._trouble("")
             except (LinkError, ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
@@ -174,7 +174,7 @@ class Diary:
     # ---- In the evening ----
 
     async def _evening(self, now: datetime) -> None:
-        """Once a day: finish the page, let a model think about it if it may, copy it if wished, and say that it is there."""
+        """Once a day: finish the page, let a model think about it if it may, and say that it is there."""
         day = (now if now.hour >= EVENING else now - timedelta(days=1)).date().isoformat()
         if self.store.setting("diary_told") >= day:
             return
@@ -184,23 +184,17 @@ class Diary:
         self.write(day)
         if self.choice == "shared":
             await self.think(day, self.page(day, titles_too=False))
-        await self._copy(day)
         if now.hour >= EVENING:
             await self.announce({"id": 0, "text": f"Your day is written down: {_length(self.minutes(day))} at your Mac. It's in Memory, under Diary.", "due": _write(now)})
 
-    async def _close(self, now: datetime) -> None:
-        """After midnight: yesterday's page once more, with its last hours. Tried again until the Mac has the copy."""
+    def _close(self, now: datetime) -> None:
+        """After midnight: yesterday's page once more, with its last hours."""
         day = (now - timedelta(days=1)).date().isoformat()
         if self.store.setting("diary_closed") >= day:
             return
         if self._rows(day):
             self.write(day)
-            await self._copy(day)
         self.store.save_setting("diary_closed", day)
-
-    async def _copy(self, day: str) -> None:
-        if self.store.setting("diary_drive", "no") == "yes":
-            await self.mac.ask({"do": "diary_copy", "day": day, "words": (self.folder / f"{day}.md").read_text()}, 30)
 
     def add_thought(self, day: str, words: str) -> None:
         file = self.folder / f"{day}.md"

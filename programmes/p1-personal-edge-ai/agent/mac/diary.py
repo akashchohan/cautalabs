@@ -54,14 +54,14 @@ def look() -> dict:
     return seen
 
 
-def to_drive(day: str, text: str) -> str:
-    """One readable file for each day in the owner's Google Drive, where the Drive app keeps it on this Mac."""
-    if not re.fullmatch(r"\d{4}-\d\d-\d\d", day):
-        raise ValueError("That is not a day")
+def to_drive(name: str, text: str) -> str:
+    """One readable page in the folder "Cauta" of the owner's Google Drive, where the Drive app keeps it on this Mac."""
+    if not re.fullmatch(r"(Memory|Files|Conversations|Diary)/\w[\w .,'()-]{0,80}\.(md|txt|csv)", name):
+        raise ValueError("That is not a page of Cauta's")
     drive = next(iter(sorted(Path.home().glob("Library/CloudStorage/GoogleDrive-*/My Drive"))), None)
     if not drive:
         raise ValueError("Google Drive is not set up on this Mac")
-    folder = drive / "Cauta diary"
-    folder.mkdir(exist_ok=True)
-    (folder / f"{day}.md").write_text(text)
+    file = drive / "Cauta" / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text)
     return "Saved."

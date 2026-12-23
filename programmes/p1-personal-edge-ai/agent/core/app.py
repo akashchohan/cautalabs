@@ -10,6 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -20,6 +21,7 @@ from core.actions import run_on_pi
 from core.backends import MANNER, BackendError, unmarked
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
+from core.backup import Backup
 from core.bulb import BulbError, Light
 from core.camera import DIRECTIONS, Camera, CameraError
 from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
@@ -59,8 +61,11 @@ MEMORY = web.AppKey("memory", Memory)
 KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
 DIARY = web.AppKey("diary", Diary)
+BACKUP = web.AppKey("backup", Backup)
+FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the microphones of the others are deaf
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
-LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, waits or talks
+LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, phone, waits or talks
+SPOKEN = web.AppKey("spoken", list)  # sentences said in the last seconds: when, on which page, the words
 MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
 ROOM = web.AppKey("room", RoomMicrophone)
 LENDING = web.AppKey("lending", dict)  # the task that lends the webcam to the Mac
@@ -69,6 +74,9 @@ CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
 # of it is old web pages and screens. Gemini reports all steps of an answer together, so its limit is higher.
 LONG_CONVERSATION, LONG_FOR_GEMINI = 40_000, 120_000
 LONGEST_PIECE = 600  # characters of speech in one piece; the page sends a long answer in several
+FLOOR_SECONDS = 20  # after its last word, only the device you talked with hears you
+ANSWER_SECONDS = 90  # the longest an answer may take until it is heard
+TWICE_SECONDS = 4  # two devices that heard the same sentence ask within this time
 SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at once
 GUARD = web.AppKey("guard", Guard)
 PASSWORD = web.AppKey("password", Path)
@@ -241,6 +249,11 @@ async def add_command(request: web.Request) -> web.Response:
     if not 1 <= len(text) <= MAX_LENGTH:
         raise web.HTTPBadRequest(text=f"A command needs 1 to {MAX_LENGTH} characters")
 
+    if wish.get("spoken") and heard_twice(request.app, text, page):
+        return web.Response(text='{"type": "ignored"}\n', content_type="application/x-ndjson")
+    if wish.get("spoken"):
+        take_floor(request.app, page, ANSWER_SECONDS)
+
     store = request.app[STORE]
     if again and (again != store.newest() or store.get(again)["text"] != text):
         raise web.HTTPConflict(text="Only the newest answer can be made again")
@@ -271,6 +284,7 @@ async def add_command(request: web.Request) -> web.Response:
         store.forget(again)  # the new answer takes the place of the old one
     if who == "ignored":  # it was not meant for Cauta, so nothing of it is kept
         store.forget(command_id)
+        take_floor(request.app, page, 0)
         await send({"type": "ignored"})
         return reply
     if overheard is not None:
@@ -596,6 +610,7 @@ async def show_status(request: web.Request) -> web.Response:
             "diary": request.app[DIARY].choice,
             "diary_trouble": request.app[DIARY].trouble or "",
             "diary_drive": store.setting("diary_drive", "no"),
+            "nudge": store.setting("nudge", "yes"),
             "light": request.app[LIGHT].known,
             "recordings": request.app[RECORDINGS].count(),
             "mac": request.app[MAC].connected,
@@ -608,7 +623,7 @@ async def save_choice(request: web.Request) -> web.Response:
     name, value = request.match_info["name"], request.match_info["value"]
     model = request.app[STORE].setting("model", "auto")
     efforts = OFFERED.get(model, EFFORTS)
-    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no"), "lend": ("yes", "no"), "diary": CHOICES, "diary_drive": ("yes", "no"), "reach": tuple(HEARING)}.get(name, ()):
+    if value not in {"model": MODELS, "effort": efforts, "control": ("ask", "full"), "keep_voice": ("yes", "no"), "lend": ("yes", "no"), "diary": CHOICES, "diary_drive": ("yes", "no"), "nudge": ("yes", "no"), "reach": tuple(HEARING)}.get(name, ()):
         raise web.HTTPBadRequest(text="Unknown choice")
     # Each model remembers its own effort.
     request.app[STORE].save_setting(f"effort_{model}" if name == "effort" else name, value)
@@ -805,6 +820,25 @@ async def list_voices(request: web.Request) -> web.Response:
         raise web.HTTPServiceUnavailable(text=str(error))
 
 
+def heard_twice(app: web.Application, text: str, page: str) -> bool:
+    """The phone and the Mac can both hear one sentence. The first to ask gets the answer, the other stays silent."""
+    now, words = time.monotonic(), re.sub(r"[^a-z0-9 ]", "", text.lower())
+    lately = app[SPOKEN] = [said for said in app[SPOKEN] if now - said[0] < TWICE_SECONDS]
+    if any(other != page and SequenceMatcher(None, words, before).ratio() > 0.75 for _, other, before in lately):
+        return True
+    lately.append((now, page, words))
+    return False
+
+
+def take_floor(app: web.Application, page: str, seconds: float) -> None:
+    app[FLOOR].update(page=page, until=time.monotonic() + seconds)
+
+
+def has_floor(app: web.Application, page: str) -> bool:
+    """Phone and Mac never answer together: while you talk with one, the other hears nothing."""
+    return app[FLOOR]["page"] == page or time.monotonic() > app[FLOOR]["until"]
+
+
 def must_be_our_page(request: web.Request) -> None:
     """Another website could open a line with the owner's cookie, so the page's address must match."""
     if urlsplit(request.headers.get("Origin", "")).netloc != request.host:
@@ -832,7 +866,7 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
     if app_page:
         for other in [other for other, kind in lines.items() if kind == "waits"]:
             await other.send_json({"elsewhere": True})
-    lines[line] = "app" if app_page else "waits" if waits else "talks"
+    lines[line] = "app" if app_page else "phone" if request.query.get("phone") == "1" else "waits" if waits else "talks"
     try:
         return await hear(request, line)
     finally:
@@ -842,7 +876,7 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
 async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
     recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
-    webcam = request.query.get("mic") == "pi"
+    webcam, page = request.query.get("mic") == "pi", request.query.get("page", "")
 
     def owner() -> dict:
         return {"owner": recordings.owner(), "near": recordings.owner(room=True) if webcam else None, "used": recordings.used()}
@@ -865,7 +899,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     recordings.learn(voices, room=webcam)
                     ears.send(number, {"learning": False, **owner()})
                     voices.clear()
-            elif message.get("partial") and request.app[MAC].connected and lines[line] != "waits":
+            elif message.get("partial") and request.app[MAC].connected and lines[line] not in ("waits", "phone"):
                 look_at_mac(request.app)
             elif "final" in message:
                 if (voice := message.pop("print", None)) and recordings.owner():
@@ -898,7 +932,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
         try:
             async with aclosing(request.app[ROOM].listen()) as pieces:
                 async for piece in pieces:
-                    if not any(deaf.values()):
+                    if not any(deaf.values()) and has_floor(request.app, page):
                         sound.add(piece)
                         ears.send(number, {"audio": base64.b64encode(piece).decode()})
                         await line.send_json({"loud": round(loudness(piece), 3)})
@@ -907,7 +941,9 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
         except (LinkError, ConnectionError):
             pass
 
-    passing = [asyncio.create_task(pass_on()), asyncio.create_task(watch_calls())]
+    passing = [asyncio.create_task(pass_on())]
+    if lines[line] != "phone":  # a call on the Mac says nothing about the phone
+        passing.append(asyncio.create_task(watch_calls()))
     if webcam:
         passing.append(asyncio.create_task(from_the_room()))
     try:
@@ -915,6 +951,11 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
             if message.type == web.WSMsgType.TEXT:
                 # Cauta's own voice, which the microphone may hear too. "mine": it speaks with a copy of the owner's voice
                 if message.data in ("speaking", "speaking mine", "quiet"):
+                    floor = request.app[FLOOR]
+                    if message.data != "quiet" and has_floor(request.app, page):
+                        take_floor(request.app, page, ANSWER_SECONDS)
+                    elif floor["page"] == page and time.monotonic() < floor["until"]:  # a silent page that only waits takes nothing
+                        take_floor(request.app, page, FLOOR_SECONDS)
                     ears.send(number, {"speaking": message.data != "quiet", "mine": message.data == "speaking mine"})
                     if message.data == "quiet":  # its answer may hold the names you say next
                         ears.send(number, {"names": expected_words(request.app)})
@@ -926,6 +967,13 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 if message.data in ("mute", "unmute"):
                     deaf["muted"] = message.data == "mute"
                     continue
+                if message.data == "mine":  # you pressed the button here
+                    take_floor(request.app, page, FLOOR_SECONDS)
+                    continue
+                if message.data == "free":  # the talk is over
+                    if has_floor(request.app, page):
+                        take_floor(request.app, page, 0)
+                    continue
                 if message.data.startswith("awake "):  # a talk begins, so the chosen voice wakes up now
                     if (voice := request.app[VOICE]).connected:
                         waking, _ = voice.open()
@@ -934,7 +982,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     continue
                 voices.clear()
                 ears.send(number, {"learning": message.data == "learn"})
-            if message.type == web.WSMsgType.BINARY:
+            if message.type == web.WSMsgType.BINARY and has_floor(request.app, page):
                 sound.add(message.data)
                 ears.send(number, {"audio": base64.b64encode(message.data).decode()})
     except LinkError:
@@ -1192,6 +1240,7 @@ async def warm_up(app: web.Application) -> None:
         logging.warning("%s. Fixed commands still work.", error)
     app[REMINDERS].task = asyncio.create_task(app[REMINDERS].run())
     app[DIARY].task = asyncio.create_task(app[DIARY].run())
+    app[BACKUP].task = asyncio.create_task(app[BACKUP].run())
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
     if app[STORE].setting("lend", "no") == "yes":
         app[LENDING]["task"] = asyncio.create_task(lend_webcam(app))
@@ -1203,6 +1252,7 @@ async def close_all(app: web.Application) -> None:
     app[KEEPER].stop()
     app[REMINDERS].task.cancel()
     app[DIARY].task.cancel()
+    app[BACKUP].task.cancel()
     if lending := app[LENDING].get("task"):
         lending.cancel()
     for link in (VOICE, EARS, MAC_EARS, MAC):
@@ -1229,6 +1279,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[RECORDINGS] = Recordings(home / "recordings")
     app[LAST_SAID] = {}
     app[LINES] = {}
+    app[SPOKEN] = []
+    app[FLOOR] = {"page": "", "until": 0.0}
     app[MAC_VIEW] = {}
     app[LENDING] = {}
     app[ROOM] = RoomMicrophone()
@@ -1242,7 +1294,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock", app[LIGHT])
     app[PAGES] = {}
     app.on_shutdown.append(say_goodbye)
-    app[REMINDERS] = app[TOOLS].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
+    app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
+    app[BACKUP] = Backup(app[STORE], app[MEMORY], app[MAC], home / "backup")
     app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
     app[GUARD] = Guard()
     app[PASSWORD] = database.parent / "password"

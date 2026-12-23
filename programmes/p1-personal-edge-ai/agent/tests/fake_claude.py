@@ -6,6 +6,7 @@ import os
 import re
 import select
 import sys
+from datetime import datetime, timedelta
 
 
 def say(**event):
@@ -18,8 +19,9 @@ if sys.argv[1:] == ["auth", "status"]:
 
 if "--no-session-persistence" in sys.argv:  # the memory keeper
     job = sys.stdin.read()
+    soon = (datetime.now() + timedelta(days=1)).isoformat(timespec="minutes")
     facts = [{"section": "People", "fact": "My sister is called Mina."}] if "Mina" in job else []
-    say(result="Here: " + json.dumps({"add": facts, "remove": [], "now": "Planning a trip.", "title": "Sister", "summary": "About Mina."}))
+    say(result="Here: " + json.dumps({"add": facts, "remove": [], "now": "Planning a trip.", "title": "Sister", "summary": "About Mina.", "remind": [{"text": "You wanted to call Mina.", "when": "2099-01-01T10:00"}, {"text": "You wanted to call Mina!", "when": soon}]}))
     sys.exit()
 
 effort = sys.argv[sys.argv.index("--effort") + 1]

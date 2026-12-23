@@ -380,7 +380,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
     const reply = await ask("/commands", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, page: PAGE, cut: cutAt, ...(overheard === null ? {} : { overheard }), ...(instead ? { again: Number(instead.dataset.id) } : {}) }),
+      body: JSON.stringify({ text, spoken, page: PAGE, cut: cutAt, ...(overheard === null ? {} : { overheard }), ...(instead ? { again: Number(instead.dataset.id) } : {}) }),
     });
     const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
     let half = "";
@@ -985,7 +985,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   waiting = quietly;
   const audio = webcam ? null : new AudioContext({ sampleRate: 16000 });
   await audio?.audioWorklet.addModule("/web/mic.js");
-  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen?${new URLSearchParams({ app: inApp ? 1 : 0, waits: quietly ? 1 : 0, mic: webcam ? WEBCAM : "" })}`);
+  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen?${new URLSearchParams({ page: PAGE, app: inApp ? 1 : 0, waits: quietly ? 1 : 0, mic: webcam ? WEBCAM : "" })}`);
   const mic = audio && new AudioWorkletNode(audio, "mic");
   const source = audio?.createMediaStreamSource(stream);
   source?.connect(mic);
@@ -1028,7 +1028,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
     if (byId("learn").open) return;
     heard(partial ?? "", final, (news.alike ?? 1) >= 0.3); // a yes needs a voice that fits; the name alone is not enough
   });
-  line.addEventListener("open", () => { if (byId("learn").open) line.send("learn"); else if (!waiting) wakeVoice(); mood(); });
+  line.addEventListener("open", () => { if (byId("learn").open) line.send("learn"); else if (!waiting) { line.send("mine"); wakeVoice(); } mood(); });
   line.addEventListener("close", () => { // the Pi restarted, or the network blinked: keep listening
     if (listening?.line !== line) return;
     const onlyName = waiting;
@@ -1209,6 +1209,7 @@ async function beginTalk() {
 }
 function endTalk() {
   hush();
+  if (listening?.line.readyState === WebSocket.OPEN) listening.line.send("free"); // now the other devices may hear you again
   apart?.close();
   showTalk(false);
   stopListening();
@@ -1465,10 +1466,12 @@ const DIARY = {
   private: ["Only on my Pi", "Which app is in front, and in Chrome the page, the site and what you search for. Never private windows, sign-in pages, banks, mail or messages. No model sees it. Each day gets a page in Memory."],
   shared: ["Cauta may use it", "The same, and Claude or Gemini may read it to help you, so it then goes to the cloud. In the evening you get the day in short and ideas for tomorrow."],
 };
-function showDiary({ diary, diary_drive: drive, diary_trouble: trouble }) {
+byId("nudge").addEventListener("change", event => ask(`/choice/nudge/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
+function showDiary({ nudge, diary, diary_drive: drive, diary_trouble: trouble }) {
   fill("diary", Object.keys(DIARY), diary, value => DIARY[value][0]);
   byId("diary-note").textContent = DIARY[diary][1] + (trouble && diary !== "off" ? ` Right now it can't look: ${trouble}` : "");
   byId("diary-drive").checked = drive === "yes";
+  byId("nudge").checked = nudge === "yes";
   byId("diary-more").hidden = diary === "off";
 }
 byId("diary-drive").addEventListener("change", event => ask(`/choice/diary_drive/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
