@@ -153,6 +153,7 @@ class Vox:
     def __init__(self):
         self.model = load_model(self.MODEL)
         self.heard: dict[str, mx.array] = {}  # each speaker's recording, as the model reads it
+        self.read: dict[int, mx.array] = {}  # the same after the first, slow step
 
     def clip(self, speaker: str, mood: str = "") -> tuple[mx.array, str]:
         """Its own short recording of each speaker, made once, so the voice stays the same person. No real person."""
@@ -199,9 +200,12 @@ class Vox:
         scale = m.args.lm_config.scale_emb if m.args.lm_config.use_mup else 1.0
         told = m.base_lm.embed_tokens(words) * scale
         kind, cond = told.dtype, recording[None, -1]
-        heard = m.enc_to_lm_proj(m.feat_encoder(mx.concatenate([mx.zeros((words.shape[1], *recording.shape[1:])), recording])[None].astype(kind)))
+        if id(recording) not in self.read:  # the slow part of reading a recording is done once: 0.07 to 0.1 s less for every sentence
+            self.read[id(recording)] = m.enc_to_lm_proj(m.feat_encoder(recording[None].astype(kind)))
+            mx.eval(self.read[id(recording)])
+        sound = self.read[id(recording)]
+        heard = mx.concatenate([mx.zeros((1, words.shape[1], sound.shape[-1]), dtype=sound.dtype), sound], axis=1)
         is_sound = (mx.arange(heard.shape[1]) >= words.shape[1])[None, :, None].astype(kind)
-        heard = heard * is_sound
         out, cache = m.base_lm(mx.concatenate([told, heard[:, words.shape[1] :]], axis=1))
         out = m.fsq_layer(out) * is_sound + out * (1 - is_sound)
         rest, rest_cache = m.residual_lm(m.fusion_concat_proj(mx.concatenate([out, heard], axis=-1)))
