@@ -611,6 +611,7 @@ async def show_status(request: web.Request) -> web.Response:
             "diary_trouble": request.app[DIARY].trouble or "",
             "diary_drive": store.setting("diary_drive", "no"),
             "nudge": store.setting("nudge", "yes"),
+            "backup_trouble": store.setting("backup_trouble"),
             "light": request.app[LIGHT].known,
             "recordings": request.app[RECORDINGS].count(),
             "mac": request.app[MAC].connected,

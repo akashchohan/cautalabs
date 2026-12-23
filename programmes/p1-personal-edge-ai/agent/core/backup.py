@@ -26,12 +26,21 @@ class Backup:
 
     async def run(self) -> None:
         while True:
+            wait = EVERY
             try:
                 await asyncio.to_thread(self.copy_database, date.today().isoformat())
                 await self.to_drive()
+                self._trouble("")
             except (OSError, sqlite3.Error, LinkError, MemoryProblem, ValueError) as error:
-                logging.info("The backup waits: %s", str(error) or type(error).__name__)
-            await asyncio.sleep(EVERY)
+                wait = 30  # the Mac connects a moment after a start
+                self._trouble(str(error) or type(error).__name__)
+            await asyncio.sleep(wait)
+
+    def _trouble(self, words: str) -> None:
+        """Why the last copy failed, for Settings. Empty: all is well."""
+        if words != self.store.setting("backup_trouble"):
+            self.store.save_setting("backup_trouble", words[:200])
+            logging.info("The backup: %s", words or "works again")
 
     def copy_database(self, day: str) -> bool:
         """SQLite's own copy, which is whole even while Cauta writes."""

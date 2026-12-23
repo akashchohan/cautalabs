@@ -1467,11 +1467,13 @@ const DIARY = {
   shared: ["Cauta may use it", "The same, and Claude or Gemini may read it to help you, so it then goes to the cloud. In the evening you get the day in short and ideas for tomorrow."],
 };
 byId("nudge").addEventListener("change", event => ask(`/choice/nudge/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
-function showDiary({ nudge, diary, diary_drive: drive, diary_trouble: trouble }) {
+function showDiary({ backup_trouble: waits, nudge, diary, diary_drive: drive, diary_trouble: trouble }) {
   fill("diary", Object.keys(DIARY), diary, value => DIARY[value][0]);
   byId("diary-note").textContent = DIARY[diary][1] + (trouble && diary !== "off" ? ` Right now it can't look: ${trouble}` : "");
   byId("diary-drive").checked = drive === "yes";
   byId("nudge").checked = nudge === "yes";
+  byId("drive-note").hidden = !(waits && drive === "yes");
+  byId("drive-note").textContent = `The copy is waiting: ${waits}`;
   byId("diary-more").hidden = diary === "off";
 }
 byId("diary-drive").addEventListener("change", event => ask(`/choice/diary_drive/${event.target.checked ? "yes" : "no"}`, { method: "PUT" }).then(showStatus));
