@@ -22,6 +22,7 @@ class Recordings:
         self.list = folder / "words.jsonl"
         self.print = folder / "voice-print.json"
         self.print_room = folder / "voice-print-room.json"  # the same voice through the webcam, which changes it
+        self.print_worn = folder / "voice-print-worn.json"  # and through the glasses
         self.print_used = folder / "voice-print-used.json"  # the same voice in everyday sentences, which helps most
 
     # ---- Recognising the owner ----
@@ -40,6 +41,12 @@ class Recordings:
         for file in files:
             file.write_text(json.dumps({"voice": [round(n / size, 6) for n in total], "sentences": len(voices)}))
             file.chmod(0o600)
+
+    def worn(self) -> list[float] | None:
+        return json.loads(self.print_worn.read_text())["voice"] if self.print_worn.exists() else None
+
+    def learn_worn(self, voice: list[float]) -> None:
+        self.print_worn.write_text(json.dumps({"voice": voice}))
 
     def used(self) -> list[float] | None:
         return json.loads(self.print_used.read_text())["voice"] if self.print_used.exists() else None

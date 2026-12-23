@@ -37,16 +37,26 @@ class NameTest(unittest.TestCase):
             self.assertEqual(ears.with_name(said), said)
 
     def test_a_short_call_needs_less_of_a_match_but_only_with_the_name(self):
-        def says(text, alike, reader=None):
+        def says(text, alike, reader=None, **glasses):
             voices = SimpleNamespace(print_of=lambda sound: np.array([alike, (1 - alike**2) ** 0.5]))
             listener = ears.Listener.__new__(ears.Listener)
             listener.models = SimpleNamespace(voices=voices, reader=reader, english=None)
             listener.owner, listener.used, listener.near, listener.learning = np.array([1.0, 0.0]), None, None, False
-            listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(16000, dtype=np.float32)], None
+            listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(ears.WINDOW, dtype=np.float32)] * glasses.get("long", 1), None
             listener.began, listener.heard, listener.quiet, listener.names, listener.closed = 0, 16000, 0.0, ["Cauta"], 0
             listener.later = None  # an ordinary talk, nothing is written down
             listener._read = lambda: text
+            listener.worn, listener.pressed, listener.roles = bool(glasses), glasses.get("pressed", False), glasses.get("roles", {"self": 0, "other": 0})
             return listener._finish()[0]
+
+        # Through the glasses: a press or the Even app says who speaks. Without either, the voice decides, a little milder.
+        self.assertEqual(says("What is this", 0.05, pressed=True)["final"], "What is this")
+        self.assertEqual(says("What is this", 0.05, roles={"self": 30, "other": 4})["final"], "What is this")
+        self.assertTrue(says("What is this", 0.4, pressed=True, roles={"self": 2, "other": 30})["other"])
+        self.assertEqual(says("What is this", 0.23, pressed=False)["final"], "What is this")
+        self.assertTrue(says("What is this", 0.12, pressed=False)["other"])
+        self.assertIn("worn", says("What is this", 0.25, pressed=True, long=30))
+        self.assertNotIn("worn", says("What is this", 0.05, pressed=True, long=30))  # nothing is learned from a voice that is not alike
 
         self.assertEqual(says("Hey Cauta", 0.22)["final"], "Hey Cauta")
         self.assertTrue(says("Hey Cauta", 0.1)["other"])  # a stranger

@@ -226,7 +226,8 @@ const paint = (id, art) => once(async () => {
   const answer = await bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: id, containerName: NAMES[id], imageData: await draws.png(art) }));
   worked(sdk.ImageRawDataUpdateResult?.isSuccess(answer) ?? true);
 });
-let time = 0, failed = 0;
+let time = 0, drawnAt = 0, failed = 0;
+const PACE = { calm: 1, listening: 2.6, thinking: 3.4, speaking: 2.6 }; // how far the ring moves in a second, however many pictures get through
 async function paintAlong() {
   for (; ;) {
     const mine = plan, { mood, sign, turn } = view, { ring, sign: art } = PLANS[mine] ?? {};
@@ -234,7 +235,9 @@ async function paintAlong() {
     const ringIs = mood === "arrow" ? `arrow ${turn}` : mood;
     try {
       if (ring && view.plan === mine && (moves || painted.ring !== ringIs)) {
-        if (moves) time += mood === "calm" ? .16 : .35;
+        const at = performance.now();
+        if (moves) time += Math.min(.4, (at - drawnAt) / 1000) * PACE[mood];
+        drawnAt = at;
         if (["arrow", "there"].includes(mood)) draws.arrow(ring, turn, mood === "there"); else draws.ring(ring, time, mood);
         await paint(RING, ring);
         if (plan === mine) painted.ring = ringIs;
@@ -246,7 +249,7 @@ async function paintAlong() {
       }
       failed = 0;
     } catch { await rest(Math.min(1000 * 2 ** failed++, 15000)); } // the glasses are away or in their case
-    await rest(moves ? 280 : 200); // the words come first, so the ring moves calmly
+    await rest(!moves ? 200 : mood === "calm" ? 160 : 50); // a short breath, so the words and the sound get through too
   }
 }
 
@@ -257,9 +260,9 @@ async function needMicrophone() { // open exactly while a question or a long tal
   const wanted = !!(talk || keeper.now);
   if (wanted === microphone) return true;
   microphone = wanted;
-  return await Promise.resolve(bridge.audioControl(wanted)).catch(() => false) !== false || !wanted;
+  return await Promise.resolve(wanted ? bridge.audioControl(true, sdk.AudioInputSource?.Glasses ?? "glasses") : bridge.audioControl(false)).catch(() => false) !== false || !wanted;
 }
-async function listen(place = "") {
+async function listen(place = "", pressed = false) {
   if (lost && !place) return trouble("No line to your Pi just now. Writing a talk down and the way go on without it.");
   const line = new WebSocket(`${base.replace(/^http/, "ws")}/glasses/listen?page=${PAGE}&phone=1`, ["cauta", key]);
   line.binaryType = "arraybuffer";
@@ -267,7 +270,7 @@ async function listen(place = "") {
   menus = []; reader = null; now.mood === "done" || (page = 0);
   const since = Date.now() - spokeAt;
   let silence = setTimeout(() => { if (talk === own) { flow = false; endTalk(); } }, flow && !place ? NOBODY_MS : NO_WORDS_MS);
-  line.onopen = () => line.send("mine");
+  line.onopen = () => { line.send("mine"); if (pressed) line.send("pressed"); };
   line.onmessage = ({ data }) => {
     const { partial, final, error, other } = JSON.parse(data);
     if (talk !== own) return;
@@ -287,7 +290,7 @@ async function listen(place = "") {
   if (!await needMicrophone() && talk === own) { endTalk(); trouble("The microphone did not start."); }
 }
 const BYE = /^((ok|okay|alright|thanks|thank you|cauta|and|so|well) )*(stop listening|stop|good ?bye|bye( bye)*|good ?night|see you( later| soon| tomorrow)?|that's (all|it)|that is all|go to sleep)( (cauta|thanks|thank you|now|for now))*$/;
-const talkOn = () => { flow = true; spokeAt = Date.now(); listen(); };
+const talkOn = () => { flow = true; spokeAt = Date.now(); listen("", true); };
 function carryOn() { // listen again as soon as the answer is there and nothing else is open
   const free = !talk && !asking && !keeper.now && !menus.length && !reader && !mine && !now.ask && !problem && !lost && key;
   if (flow && free && (now.mood === "done" || now.mood === "rest" || awayAt === now.number)) listen();
@@ -314,7 +317,7 @@ const LOCAL = [
   [/^help$|^(show )?(me )?the guide$/, () => { reader = GUIDE; page = 0; }],
 ];
 const THING = "(?:this|that|it|these|those|here|there)(?: (?:sign|menu|page|text|letter|label|screen|board|note|plant|thing|one|building|word|words|over there|in front of me|in my hand|here|for me|to me))*";
-const SEES = new RegExp(`^(?:look|(?:(?:have|take) a )?look at .+|(?:can|could) you (?:see|read) ${THING}|what(?:'s| is| are) ${THING}|what(?:'s| is) in front of me|what (?:do|can) you see.*|what am i (?:looking at|seeing|holding)|what (?:does|do) ${THING} (?:say|mean)|what kind of .+ is (?:this|that)|read ${THING}|who(?:'s| is) (?:this|that)|translate ${THING}|translate the (?:sign|menu|page|text|letter|label)|how much (?:is|does) (?:this|that)(?: cost)?|what colou?r is (?:this|that|it))$`, "i");
+const SEES = new RegExp(`^(?:look|(?:(?:have|take) a )?look at .+|(?:can|could) you (?:see|read) ${THING}|what(?:'s| is| are) ${THING}|what(?:'s| is) in front of me|(?:so |but |and )?what (?:do |can )?(?:you|i|we) (?:can |could |am |are )?(?:see|seeing|looking at)\\b.*|what am i (?:looking at|seeing|holding)|what (?:does|do) ${THING} (?:say|mean)|what kind of .+ is (?:this|that)|read ${THING}|who(?:'s| is) (?:this|that)|translate ${THING}|translate the (?:sign|menu|page|text|letter|label)|how much (?:is|does) (?:this|that)(?: cost)?|what colou?r is (?:this|that|it))$`, "i");
 
 async function say(text, more = {}) {
   const tidy = text.toLowerCase().replace(/^(hey |ok |okay )?cauta[, ]+/, "").replace(/[.?!]+$/, "").trim(), way = NAVIGATE.exec(text.replace(/^(hey |ok |okay )?cauta[, ]+/i, ""));
@@ -325,10 +328,17 @@ async function say(text, more = {}) {
   asking = true;
   if (more.overheard === undefined) { now = { ...now, mood: "thinking", heard: text, doing: more.see ? "Looking" : "", answer: "" }; page = 0; awayAt = -1; menus = []; reader = null; lastChange = Date.now(); draw(); }
   try {
+    // With the Even app on the screen, no other app can use the camera, so it takes the picture itself at once.
+    const NO_PICTURE = "There is no picture. In your iPhone's Settings, open the Even app and allow the camera.";
+    if (more.see && !more.picture && facts.eyes !== "room" && document.visibilityState === "visible") {
+      const picture = await photo();
+      if (!picture) { asking = false; now.mood = "rest"; return trouble(NO_PICTURE); }
+      more = { ...more, see: undefined, picture };
+    }
     let reply = await send("/ask", "POST", { text, page: PAGE, spoken: true, ...more });
     if (reply.status === 428) { // Cauta is not open on the iPhone, so the Even app takes the picture
       const picture = await photo();
-      if (!picture) { asking = false; now.mood = "rest"; return trouble("There is no picture. Allow the camera for the Even app, or open Cauta on your iPhone."); }
+      if (!picture) { asking = false; now.mood = "rest"; return trouble("The iPhone sees only with an app open. Open the Even app or Cauta on it, then ask again."); }
       reply = await send("/ask", "POST", { text, page: PAGE, spoken: true, picture });
     }
     if (!reply.ok) throw new Error(await reply.text());
@@ -429,7 +439,7 @@ async function openMenu() {
   ]);
 }
 const places = () => open("Take me somewhere", [
-  ...[["Walk", "walk"], ["Bike", "bike"], ["Car", "car"]].map(([name, how]) => ({ name, note: "say where", act: () => listen(how) })),
+  ...[["Walk", "walk"], ["Bike", "bike"], ["Car", "car"]].map(([name, how]) => ({ name, note: "say where", act: () => listen(how, true) })),
   ...settings.places.map(({ name, how }) => ({ name, note: how, act: () => guide(name, how) })),
 ]);
 async function lamp(change) {
@@ -549,6 +559,8 @@ bridge.onEvenHubEvent(event => {
   if (sound) {
     const bytes = sound instanceof Uint8Array ? sound : new Uint8Array(sound);
     keeper.hear(bytes);
+    const role = event.audioEvent.speakerRole ?? "unknown"; // who speaks: the wearer, or somebody else
+    if (talk?.line.readyState === WebSocket.OPEN && talk.role !== role) talk.line.send(`role ${talk.role = role}`);
     if (talk?.line.readyState === WebSocket.OPEN) { talk.early?.forEach(piece => talk.line.send(piece)); talk.early = null; talk.line.send(bytes); } else if (talk) (talk.early ??= []).push(bytes); // the first words, while the line opens
     return;
   }

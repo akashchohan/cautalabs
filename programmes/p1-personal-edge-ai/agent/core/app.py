@@ -1021,10 +1021,11 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
 async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
     recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
-    webcam, page = request.query.get("mic") == "pi", request.query.get("page", "")
+    webcam, page, worn = request.query.get("mic") == "pi", request.query.get("page", ""), bool(request.get("glasses"))
 
     def owner() -> dict:
-        return {"owner": recordings.owner(), "near": recordings.owner(room=True) if webcam else None, "used": recordings.used()}
+        near = recordings.owner(room=True) if webcam else recordings.worn() if worn else None
+        return {"owner": recordings.owner(), "near": near, "used": recordings.used(), "worn": worn}
 
     try:
         number, words = ears.open()
@@ -1050,6 +1051,8 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 if request.app[MAC].connected and lines[line] not in ("waits", "phone"):
                     look_at_mac(request.app)
             elif "final" in message:
+                if (voice := message.pop("worn", None)) and worn:
+                    recordings.learn_worn(voice)
                 if (voice := message.pop("print", None)) and recordings.owner():
                     recordings.learn_more(voice)
                 said = request.app[LAST_SAID]
@@ -1115,6 +1118,9 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     continue
                 if message.data in ("mute", "unmute"):
                     deaf["muted"] = message.data == "mute"
+                    continue
+                if message.data in ("pressed", "role self", "role other", "role unknown"):  # the glasses: a press, and who speaks now
+                    ears.send(number, {"pressed": True} if message.data == "pressed" else {"role": message.data[5:]})
                     continue
                 if message.data == "mine":  # you pressed the button here
                     take_floor(request.app, page, FLOOR_SECONDS)

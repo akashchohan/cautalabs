@@ -58,6 +58,9 @@ CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still s
 # sentences and 24 strangers: a stranger gets in 0 to 2% of the time. With 0.4, the limit before, the owner's short
 # sentences missed it in 17% of the cases, and an iPhone's microphone takes away another 0.1 to 0.2.
 SAME_VOICE, MAYBE_SAME = 0.3, 0.26
+# Through the glasses the owner reached only 0.28 and 0.33 in short sentences (2026-12-23). But the glasses know who speaks:
+# the Even app marks sound from the wearer, and a press of the ring says that the next sentence is meant for Cauta.
+WORN_VOICE, WORN_LEARNS = 0.22, 0.2
 CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a stranger must know the name as well
 # While Cauta speaks, its own voice can come back through the microphone. So every 0.13 s the last 0.7 s are compared
 # with the owner. Measured: Cauta alone stays below 0.25 in 95% of the looks and below 0.37 in 99%; the owner talking over
@@ -183,7 +186,8 @@ class Reader:
         return found.text.strip(), language or "English"
 
     def _read(self, sound: np.ndarray, names: list[str]) -> str:
-        return self.model.generate(sound, language="English", hotwords=names, max_tokens=400).text.strip()
+        longest = min(400, 30 + int(len(sound) / RATE * 12))  # in noise it can go on writing for seconds, and everybody waits
+        return self.model.generate(sound, language="English", hotwords=names, max_tokens=longest).text.strip()
 
 
 class English:
@@ -300,6 +304,8 @@ class Listener:
         self.hints = 0  # how many looks in a row sounded like the owner
         self.used: np.ndarray | None = None  # the owner's voice in everyday sentences, from the Pi
         self.near: np.ndarray | None = None  # the owner's voice through this microphone, learned while they talk
+        self.worn = self.pressed = False  # the microphone sits in the owner's glasses; they pressed, and this is the first sentence
+        self.role, self.roles = "", {"self": 0, "other": 0}  # who speaks now, says the Even app, and how much of this sentence
         self.later: Callable[[dict], None] | None = None  # set while a whole talk is written down, whoever speaks
 
     def write_down(self, later: Callable[[dict], None]) -> None:
@@ -414,9 +420,16 @@ class Listener:
             self.search = self.models.reader.start(self.latest, ["Cauta", "stop", "pause", "wait"])
         return news
 
-    def _learn_microphone(self, voice: np.ndarray) -> None:
+    def _wearer(self) -> bool | None:
+        """Does the wearer of the glasses speak? None: nobody knows, so the voice decides."""
+        mine, others = self.roles["self"], self.roles["other"]
+        if mine + others > 8:  # windows of 32 ms
+            return mine >= others
+        return True if self.pressed else None
+
+    def _learn_microphone(self, voice: np.ndarray, surely: bool = False) -> None:
         """Only from sentences that fit the owner's own print, so nobody else can slip in step by step."""
-        if float(voice @ self.owner) >= SURELY:
+        if surely or float(voice @ self.owner) >= SURELY:
             mixed = voice if self.near is None else self.near * 0.8 + voice * 0.2
             self.near = mixed / np.linalg.norm(mixed)
 
@@ -457,6 +470,8 @@ class Listener:
                 continue
             self.stream.accept_waveform(RATE, piece)
             self.pieces.append(piece)
+            if speaking and self.role in self.roles:
+                self.roles[self.role] += 1
             if speaking:
                 self.quiet = 0.0
                 self._read_ahead()
@@ -487,6 +502,7 @@ class Listener:
         self.stream.accept_waveform(RATE, np.concatenate([LEAD, self.before]))
         self.pieces, self.began = [self.before], self.heard - len(self.before)
         self.told, self.seen, self.quiet, self.wait, self.loudest = "", "", 0.0, 0.0, 0.0
+        self.roles = {"self": 0, "other": 0}
         self.checks, self.other = 0, True  # a stranger until the first check says otherwise
 
     def _breaks_in(self, speaking: bool) -> float | None:
@@ -537,7 +553,8 @@ class Listener:
             return False
         if self.checks < len(CHECK_SECONDS) and self._speech() > CHECK_SECONDS[self.checks]:
             self.checks += 1
-            self.other = self._alike(self.models.voices.print_of(self._sound())) < MAYBE_SAME
+            wearer = self._wearer() if self.worn else None
+            self.other = not wearer if wearer is not None else self._alike(self.models.voices.print_of(self._sound())) < (WORN_VOICE if self.worn else MAYBE_SAME)
         return self.other
 
     def _read(self) -> str:
@@ -585,6 +602,7 @@ class Listener:
         if self.closed:  # nothing is checked, learned or kept from it
             self._drop_reading()
             return [{"final": stop[0].strip(), "alike": 0.0}] if (stop := STOP.search(text) or CALLED.search(text)) else []
+        quick = text
         if not text and not (text := self._missed(sound)):
             self.reading = None
             return []
@@ -598,9 +616,20 @@ class Listener:
                 self._learn_microphone(voice)
                 if float(voice @ self.owner) >= SURELY:
                     facts["print"] = [round(float(n), 5) for n in voice]  # the Pi learns from it too
-            unsure = facts["alike"] < (SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME)
+            unsure = facts["alike"] < (WORN_VOICE if self.worn else SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME)
+            if self.worn:
+                wearer = self._wearer()
+                if not quick and unsure and sum(self.roles.values()) <= 8:  # a click or a gust, not what the press was for
+                    self._drop_reading()
+                    return []
+                self.pressed = False
+                unsure = not wearer if wearer is not None else unsure
+                if wearer and float(voice @ self.owner) >= WORN_LEARNS and self._speech() > CHECK_SECONDS[0]:
+                    self._learn_microphone(voice, True)
+                    facts["worn"] = [round(float(n), 5) for n in self.near]  # the Pi keeps it for the next time
             if unsure and not (facts["alike"] >= CALLED_VOICE and self._is_called(text, sound)):
-                logging.info("Someone else spoke, alike %.2f, loudness %.4f", facts["alike"], np.sqrt(np.mean(sound**2)))
+                where = f", glasses {self.roles}" if self.worn else ""
+                logging.info("Someone else spoke, alike %.2f, loudness %.4f%s", facts["alike"], np.sqrt(np.mean(sound**2)), where)
                 self._drop_reading()
                 return [{"other": True, "alike": facts["alike"]}]
         if self.models.reader and not self.learning:
@@ -615,7 +644,7 @@ class Listener:
                 logging.exception("The careful reader failed, so the quick text is used")
             self.reading = None
         took, loud = (time.perf_counter() - start) * 1000, np.sqrt(np.mean(sound**2))
-        logging.info("Finished a sentence in %.0f ms, alike %s, loudness %.4f", took, facts.get("alike"), loud)
+        logging.info("Finished a sentence in %.0f ms, alike %s, loudness %.4f%s", took, facts.get("alike"), loud, f", glasses {self.roles}" if self.worn else "")
         return [{"final": text, **facts}]
 
 
@@ -647,6 +676,11 @@ def serve(models: Models) -> None:
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
                     listeners[number].near = np.array(message["near"]) if message.get("near") else None
                     listeners[number].used = np.array(message["used"]) if message.get("used") else None
+                    listeners[number].worn = bool(message.get("worn"))
+                if message.get("pressed"):
+                    listeners[number].pressed = True
+                if "role" in message:
+                    listeners[number].role = message["role"]
                 if message.get("write_down"):
                     listeners[number].write_down(lambda news, number=number, tell=tell: tell(number, news))
                 if message.get("last_words"):

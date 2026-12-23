@@ -6,7 +6,7 @@ export function canvas(wide, high) {
   art.width = wide; art.height = high; pen.lineCap = pen.lineJoin = "round";
   return { art, pen, wide, high, clear() { pen.fillStyle = "#000"; pen.fillRect(0, 0, wide, high); } };
 }
-export const png = ({ art }) => new Promise(done => art.toBlob(async blob => done(new Uint8Array(await blob.arrayBuffer())), "image/png"));
+export const png = ({ art }) => Uint8Array.from(atob(art.toDataURL("image/png").split(",")[1]), letter => letter.charCodeAt(0)); // at once: toBlob lets a moving ring wait 50 ms
 
 // Cauta's three bands, leaning back and turning in space: what is near is brighter and thicker.
 export function ring(page, time, mood) {

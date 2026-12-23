@@ -38,7 +38,7 @@ const pretend = globalThis.pretend = {
   send: kind => tell("sysEvent", { eventType: kind || undefined, eventSource: 2 }),
   double: kind => { pretend.send(kind); tell("textEvent", { eventType: kind || undefined, containerID: 2, containerName: "body" }); }, // one press, reported twice
   choose: name => tell("menuItemClickEvent", { itemID: pretend.menu.indexOf(name) + 1 }),
-  hear: bytes => pretend.microphone && tell("audioEvent", { audioPcm: globalThis._listenEvenAppMessage ? Array.from(bytes) : bytes }),
+  hear: (bytes, speakerRole) => pretend.microphone && tell("audioEvent", { speakerRole, source: "glasses", audioPcm: globalThis._listenEvenAppMessage ? Array.from(bytes) : bytes }),
   go: fix => globalThis._listenEvenAppMessage ? push("appLocationChanged", { accuracy: 5, ...fix }) : moved({ accuracy: 5, ...fix }),
   battery: batteryLevel => globalThis._listenEvenAppMessage ? push("deviceStatusChanged", { sn: "pretend", connectType: "connected", batteryLevel }) : status({ batteryLevel }), here: null, camera: null, moving: false,
   text: () => [...boxes.values()].map(box => box.content).filter(content => content?.trim()).join("\n"),
