@@ -807,7 +807,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
     webcam = request.query.get("mic") == "pi"
 
     def owner() -> dict:
-        return {"owner": recordings.owner(), "near": recordings.owner(room=True) if webcam else None}
+        return {"owner": recordings.owner(), "near": recordings.owner(room=True) if webcam else None, "used": recordings.used()}
 
     try:
         number, words = ears.open()
@@ -830,6 +830,8 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
             elif message.get("partial") and request.app[MAC].connected and lines[line] != "waits":
                 look_at_mac(request.app)
             elif "final" in message:
+                if (voice := message.pop("print", None)) and recordings.owner():
+                    recordings.learn_more(voice)
                 said = request.app[LAST_SAID]
                 said.update(text=message["final"], sound=sound.cut(message.pop("from", 0), message.pop("to", 0)))
             await line.send_json({name: value for name, value in message.items() if name != "id"})

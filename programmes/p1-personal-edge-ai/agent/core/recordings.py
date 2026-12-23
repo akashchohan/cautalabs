@@ -12,6 +12,8 @@ RATE = 16000
 KEEP_BYTES = RATE * 2 * 90  # the last 90 seconds of an open microphone, in memory only
 ENOUGH = 5  # sentences needed to learn a voice
 
+SHARE = 0.01  # how much one more sentence changes the everyday print
+
 
 class Recordings:
     def __init__(self, folder: Path):
@@ -20,6 +22,7 @@ class Recordings:
         self.list = folder / "words.jsonl"
         self.print = folder / "voice-print.json"
         self.print_room = folder / "voice-print-room.json"  # the same voice through the webcam, which changes it
+        self.print_used = folder / "voice-print-used.json"  # the same voice in everyday sentences, which helps most
 
     # ---- Recognising the owner ----
 
@@ -38,7 +41,20 @@ class Recordings:
             file.write_text(json.dumps({"voice": [round(n / size, 6) for n in total], "sentences": len(voices)}))
             file.chmod(0o600)
 
+    def used(self) -> list[float] | None:
+        return json.loads(self.print_used.read_text())["voice"] if self.print_used.exists() else None
+
+    def learn_more(self, voice: list[float]) -> None:
+        """Every sentence that is surely the owner's moves this print a little. The ears decide what is sure."""
+        old = json.loads(self.print_used.read_text()) if self.print_used.exists() else {"voice": [0.0] * len(voice), "sentences": 0}
+        share = max(1 / (old["sentences"] + 1), SHARE)
+        mixed = [a * (1 - share) + b * share for a, b in zip(old["voice"], voice, strict=True)]
+        size = sum(number * number for number in mixed) ** 0.5
+        self.print_used.write_text(json.dumps({"voice": [round(n / size, 6) for n in mixed], "sentences": old["sentences"] + 1}))
+        self.print_used.chmod(0o600)
+
     def forget(self) -> None:
+        self.print_used.unlink(missing_ok=True)
         self.print.unlink(missing_ok=True)
         self.print_room.unlink(missing_ok=True)
 

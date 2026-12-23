@@ -52,6 +52,7 @@ CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still s
 # How alike two voices must be, for normal and for very short sentences. Measured with 24 people:
 # the owner is missed 1 to 2% of the time, and a stranger gets in 2 to 4% of the time.
 SAME_VOICE, MAYBE_SAME = 0.4, 0.3
+CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a stranger must know the name as well
 # While Cauta speaks, its own voice can come back through the microphone. So every 0.13 s the last 0.7 s are compared
 # with the owner. Measured: Cauta alone stays below 0.25 in 95% of the looks and below 0.37 in 99%; the owner talking over
 # it reaches 0.3 to 0.55 within half a second. One clear look stops Cauta, or two weaker ones in a row.
@@ -65,7 +66,12 @@ SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough
 SOUNDS_LIKE = "cauter|couter|kauter|kouter|cowter|kaota|kata|cata|cauda|cauta|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kota|couda|cautia|gouda"
 WORDS_LIKE = "head ?quarters?|kodak|coda|carter|karter|cotter|kotta|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
 ASKS = "what|who|where|when|why|how|look|play|open|stop|can|could|will|would|turn|show|tell|find|search|is (?:it|there|my|the)|are (?:you|there)|do (?:you|i)|does|did|please|go|set|send|read|remind|pause|let's|i"
-NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE})(?=[,.]? (?:{ASKS})\b|[.,!?]*$))", re.IGNORECASE)
+KIN = r"[ck]h?(?:au|ou|ow|oo|ao|aw|a|o|u)[uw]?(?:tt?|d)h?(?:a|er|ah|u|o|ar|or|ia|ua)"  # Kota, Coda, Cooter, Kauter ...
+NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE}|{KIN})(?=[,.]? (?:{ASKS})(?:s|ed)?\b|[.,!?]*$))\b", re.IGNORECASE)
+# Further on in a sentence the name counts only where you would call somebody: after "hey", or between pauses.
+OTHERS = "counter|carter|quota|cola|coder|dakota|aikota|cauchy|kaua"
+CALLS = re.compile(rf"(^|[.,!?] )(?:(?:hey|hay|hi|ok|okay|hello)[ ,.]+(?:{KIN}|{OTHERS})|a (?:{KIN}|{OTHERS})(?=\W*$))\b", re.IGNORECASE)
+AFTER_PAUSE = re.compile(rf"([,.!?] )(?:{KIN}|{OTHERS})(?=[.!?]*$|, (?!and\b|or\b))", re.IGNORECASE)
 FLUSH = np.zeros(int(RATE * 0.8), dtype=np.float32)  # silence that pushes out the last words
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
       os.environ.get("CAUTA_PI", "cauta@rasp5"), "exec cauta/.venv/bin/python cauta/core/bridge.py "
@@ -221,7 +227,12 @@ def better(careful: str, quick: str, names: list[str] = (), seconds: float = 0.0
 
 def with_name(text: str) -> str:
     """Write "Cauta" where a model wrote something that only sounds like it."""
-    return NAME.sub(lambda m: f"{m[1]} Cauta".replace("Hay", "Hey") if m[1] else "Cauta", text)
+    text = NAME.sub(lambda m: f"{m[1]} Cauta".replace("Hay", "Hey") if m[1] else "Cauta", text)
+    return AFTER_PAUSE.sub(r"\1Cauta", CALLS.sub(r"\1Hey Cauta", text))
+
+
+def calls(text: str) -> bool:
+    return re.search(r"\bcauta\b", text, re.IGNORECASE) is not None
 
 
 class Models:
@@ -259,11 +270,12 @@ class Listener:
         self.latest = np.zeros(0, dtype=np.float32)  # the last second and a bit, whoever it was
         self.windows = 0
         self.hints = 0  # how many looks in a row sounded like the owner
+        self.used: np.ndarray | None = None  # the owner's voice in everyday sentences, from the Pi
         self.near: np.ndarray | None = None  # the owner's voice through this microphone, learned while they talk
 
     def _alike(self, voice: np.ndarray) -> float:
         """How much this voice is the owner's. Another microphone changes a voice, so both prints count."""
-        return max(float(voice @ self.owner), float(voice @ self.near) if self.near is not None else 0.0)
+        return max(float(voice @ known) for known in (self.owner, self.used, self.near) if known is not None)
 
     def _learn_microphone(self, voice: np.ndarray) -> None:
         """Only from sentences that fit the owner's own print, so nobody else can slip in step by step."""
@@ -400,6 +412,16 @@ class Listener:
         text = with_name(self._in_english(text))
         return text if SHORT.fullmatch(text) else ""
 
+    def _is_called(self, text: str, sound: np.ndarray) -> bool:
+        """Does it say "Cauta"? A short call says little about whose voice it is, so the name helps to decide."""
+        if calls(text) or not self.models.reader:
+            return calls(text)
+        self.reading = self.reading or self.models.reader.start(sound, self.names)
+        try:
+            return calls(with_name(self.reading.result(timeout=READER_SECONDS)))
+        except Exception:  # too slow, or it failed
+            return False
+
     def _in_english(self, text: str) -> str:
         return self.models.english(text) if self.models.english and HINDI.search(text) else text
 
@@ -420,7 +442,10 @@ class Listener:
             facts["alike"] = round(self._alike(voice), 2)
             if self._speech() > SURE_SECONDS:
                 self._learn_microphone(voice)
-            if facts["alike"] < (SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME):
+                if float(voice @ self.owner) >= SURELY:
+                    facts["print"] = [round(float(n), 5) for n in voice]  # the Pi learns from it too
+            unsure = facts["alike"] < (SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME)
+            if unsure and not (facts["alike"] >= CALLED_VOICE and self._is_called(text, sound)):
                 logging.info("Someone else spoke, alike %.2f, loudness %.4f", facts["alike"], np.sqrt(np.mean(sound**2)))
                 self._drop_reading()
                 return [{"other": True, "alike": facts["alike"]}]
@@ -460,6 +485,7 @@ def serve(models: Models) -> None:
                 if "owner" in message:  # the Pi keeps the owner's voice and sends it for each microphone
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
                     listeners[number].near = np.array(message["near"]) if message.get("near") else None
+                    listeners[number].used = np.array(message["used"]) if message.get("used") else None
                 if "names" in message:
                     listeners[number].names = message["names"]
                 if "speaking" in message:

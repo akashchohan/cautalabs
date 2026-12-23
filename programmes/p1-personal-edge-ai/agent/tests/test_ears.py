@@ -4,14 +4,61 @@
 
 import sys
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "jetson"))
 try:
     import ears
+    import numpy as np
 except ImportError:
     ears = None
+
+
+@unittest.skipUnless(ears, "only in the ears' own Python")
+class NameTest(unittest.TestCase):
+    def test_the_name_is_found_where_you_call_it(self):
+        for said, meant in (
+            ("Hey, Kota. Turn off the light.", "Hey Cauta. Turn off the light."),
+            ("Turn off the light, Carter.", "Turn off the light, Cauta."),
+            ("What time is it, Cooter?", "What time is it, Cauta?"),
+            ("Can you please, counter, turn off the light?", "Can you please, Cauta, turn off the light?"),
+            ("So listen, hey Coda, open my email.", "So listen, Hey Cauta, open my email."),
+            ("A quota.", "Hey Cauta."),
+            ("Coto plays some music.", "Cauta plays some music."),
+        ):
+            self.assertEqual(ears.with_name(said), meant)
+
+    def test_other_words_stay(self):
+        for said in ("Call Dan, Carter, and Mia.", "Put it on the counter.", "My friend Carter called.", "The quota is full.",
+                     "A sink, a counter, and a fridge.", "Catalogue all of it.", "He is in Dakota."):  # fmt: skip
+            self.assertEqual(ears.with_name(said), said)
+
+    def test_a_short_call_needs_less_of_a_match_but_only_with_the_name(self):
+        def says(text, alike, reader=None):
+            voices = SimpleNamespace(print_of=lambda sound: np.array([alike, (1 - alike**2) ** 0.5]))
+            listener = ears.Listener.__new__(ears.Listener)
+            listener.models = SimpleNamespace(voices=voices, reader=reader, english=None)
+            listener.owner, listener.used, listener.near, listener.learning = np.array([1.0, 0.0]), None, None, False
+            listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(16000, dtype=np.float32)], None
+            listener.began, listener.heard, listener.quiet, listener.names = 0, 16000, 0.0, ["Cauta"]
+            listener._read = lambda: text
+            return listener._finish()[0]
+
+        self.assertEqual(says("Hey Cauta", 0.22)["final"], "Hey Cauta")
+        self.assertTrue(says("Hey Cauta", 0.1)["other"])  # a stranger
+        self.assertTrue(says("Open the door", 0.22)["other"])  # perhaps the owner, but no name
+        self.assertEqual(says("Open the door", 0.35)["final"], "Open the door")
+        heard = Future()
+        heard.set_result("Hey, Kota.")
+        self.assertEqual(says("Hey", 0.22, SimpleNamespace(start=lambda *_: heard)).get("other"), None)
+
+    def test_the_everyday_voice_counts_too(self):
+        listener = ears.Listener.__new__(ears.Listener)
+        listener.owner, listener.used, listener.near = np.array([1.0, 0.0]), np.array([0.0, 1.0]), None
+        self.assertEqual(listener._alike(np.array([0.6, 0.8])), 0.8)
 
 
 @unittest.skipUnless(ears, "only in the ears' own Python")

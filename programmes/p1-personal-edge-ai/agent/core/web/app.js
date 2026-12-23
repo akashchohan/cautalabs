@@ -964,7 +964,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
     }
     if (news.learned) return learned(news);
     if (byId("learn").open) return;
-    heard(partial ?? "", final);
+    heard(partial ?? "", final, (news.alike ?? 1) >= 0.3); // a yes needs a voice that fits; the name alone is not enough
   });
   line.addEventListener("open", () => { if (byId("learn").open) line.send("learn"); else if (!waiting) wakeVoice(); mood(); });
   line.addEventListener("close", () => { // the Pi restarted, or the network blinked: keep listening
@@ -1033,17 +1033,18 @@ function withoutEcho(text) {
   }
   return text;
 }
-// The name at the start or the end of a sentence wakes it. In the middle it is only talk about Cauta.
-const WAKES = /^(\w+ ){0,2}cauta\b|\bcauta$/;
+// The name at the start or the end of a sentence wakes it. In the middle it must be a call ("please, Cauta, turn...")
+// or stand in a request. Otherwise it is only talk about Cauta.
+const WAKES = /^(\w+ ){0,2}cauta\b|\bcauta( please)?$/, CALLS = /[.,!?] (hey |hi |ok |okay )?cauta\b[.,!?]/i;
 
 // Words arrive while you speak. final is the whole sentence, once you have finished.
-function heard(partial, final) {
+function heard(partial, final, sure = true) {
   const broke = performance.now() - cutInAt < 15000; // you have just talked over it
   if (broke && final) final = withoutEcho(final);
   const words = plain(final ?? partial), text = words.join(" ");
   if (!words.length) return;
   if (waiting) {
-    if (!WAKES.test(text) && !broke) return;
+    if (!WAKES.test(text) && !broke && !(NAMED.test(text) && (CALLS.test(final ?? "") || ASKS.test(text)))) return;
     waiting = false;
     wokenByName = true;
     lastTalk = performance.now();
@@ -1060,7 +1061,7 @@ function heard(partial, final) {
   if (talkingNow && (halt ? spokenLately.slice(-40).includes(words.at(-1)) : isEcho(words))) return;
   if (question) { // it waits for your yes. A yes counts only from a voice it knows
     if (final && NO.test(text)) question.answer("no");
-    else if (final && YES.test(text)) knowsVoice ? question.answer("yes") : setState("cloud", "Press Yes. By voice it works once I know your voice");
+    else if (final && YES.test(text) && sure) knowsVoice ? question.answer("yes") : setState("cloud", "Press Yes. By voice it works once I know your voice");
     if (final || YES.test(text) || NO.test(text)) return;
   }
   const meant = meantForCauta(text);

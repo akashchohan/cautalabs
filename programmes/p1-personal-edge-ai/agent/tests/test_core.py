@@ -15,6 +15,7 @@ from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
+from core.recordings import Recordings
 from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, ROOM, MEMORY, STORE, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
@@ -844,6 +845,21 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual((status["reach"], status["knows_webcam_voice"]), ("near", True))
         recordings.forget()
         self.assertIsNone(recordings.owner(room=True))
+
+    def test_the_everyday_voice_is_learned_from_sentences(self):
+        with tempfile.TemporaryDirectory() as folder:
+            recordings = Recordings(Path(folder) / "r")
+            self.assertIsNone(recordings.used())
+            recordings.learn_more([1.0, 0.0])
+            self.assertEqual(recordings.used(), [1.0, 0.0])
+            recordings.learn_more([0.0, 1.0])
+            self.assertEqual([round(n, 2) for n in recordings.used()], [0.71, 0.71])
+            for _ in range(200):
+                recordings.learn_more([1.0, 0.0])
+            self.assertGreater(recordings.used()[0], 0.95)
+            self.assertEqual(recordings.print_used.stat().st_mode & 0o777, 0o600)
+            recordings.forget()
+            self.assertIsNone(recordings.used())
 
     async def test_the_webcam_is_lent_only_while_an_app_wants_it(self):
         await self.log_in()
