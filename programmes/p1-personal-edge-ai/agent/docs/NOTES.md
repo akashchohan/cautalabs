@@ -218,3 +218,12 @@ A home-screen app and a tab need https for the microphone. While talking the scr
 - Sound from the microphone goes to the Pi and to the Mac or Jetson only. Only sentences really sent to Cauta are saved, on the Pi (switch in the sound menu). The last 90 s are held in memory, not on disk.
 - When you switch between Claude and Gemini, the new one gets up to 6 recent questions and answers.
 - Speech is made on the Mac and never sent to the cloud.
+
+## The iPhone app (`phone/`)
+
+- **Why native:** iOS stops a web page's microphone when the phone locks. An app with background audio may go on, needs no https, and iOS removes Cauta's own sound from the microphone.
+- **Files:** `Cauta/Cauta.swift` decides (talk, name, reconnect, approvals), `Rules.swift` holds the same talk rules as `core/web/app.js` (change both), `Sound.swift` microphone and loudspeaker, `Pi.swift` the line to the Pi, `Eyes.swift` the live camera, `Hands.swift` what Cauta may do on the phone, `Live/` lock screen and Control Center. Chats, memory and settings are the web page inside the app.
+- **Battery:** while it waits for its name, nothing goes over the network until somebody near the phone speaks; the last second is kept, so the name is not cut. On the Mac, with 4 real sentences in 10 minutes of noise: 21 to 25 s sent instead of 600, and at most a tenth of a second lost. It stops by itself at 20% or in Low Power Mode. The real use of battery is not measured yet; the app shows "Waiting used x% in y h" in the talk window.
+- **Live camera:** the phone reads text, codes and things by itself, free. A model gets one picture of 768 px (about 600 tokens) with a question. "Watch along" sends a new one only when the view has really changed, at most every 6 s, and ends after 5 minutes.
+- **Using the phone** (tool `iphone`): look, open an address or app, run a Shortcut, location, calendar, add an event, battery, clipboard. iOS does not let an app tap inside other apps, read messages or see which apps are used. When the phone is locked, "open" becomes a notification to tap.
+- **Way of the work:** `core/phone.py` puts a job on the news line (`/news`) of the page whose name starts with `phone-`; the app answers with `POST /phone/<number>`.

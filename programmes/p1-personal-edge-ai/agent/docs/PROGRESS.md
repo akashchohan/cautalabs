@@ -44,6 +44,10 @@ Last updated: 2026-12-23
 | Conversations: list, search, rename, switch, continue; above 40,000 tokens they are summarised in a quiet moment. Each has a short summary, shown in the list and given to a model that joins late | Working, tested with real models |
 | Voice clips of what the author said to Cauta | Saved on the Pi. "Delete that recording" removes the newest. The copy to Google Drive is not set up: it needs the author's sign-in |
 | Reminders and timers, also repeating | Working. Simple ones need no model (4 ms). Shown on open pages and as a Mac notification; missed ones are shown later |
+| **iPhone app** (`phone/`, native, Swift) | Written on 2026-12-23, compiles. Its line to the Pi (sign-in, answers, voice) and its battery-saving microphone are tested on the Mac; the app itself has not run on an iPhone yet. See "The iPhone app" in `NOTES.md` |
+| Diary, habits, reminders from what was said | Working on the Pi. Setting `diary` is `shared` and the Drive copy is on, both at the author's wish (2026-12-23) |
+| Backup | Every day a copy of the database on the Pi (14 kept); memory, diary and conversations also in Google Drive, folder `Cauta` (`core/backup.py`). Not encrypted, and voice clips are not in it (D-022 still open) |
+| Phone and Mac together | Only one device listens and answers at a time (`take_floor` in `core/app.py`) |
 | Jetsons | `cauta@jetson` runs the ears (`jetson/`), at every start. `pjetson@jetson2` is free. Both: Orin Nano Super, 8 GB, JetPack 6.2 |
 | New look: glass, menus, Live panel, moving ring, microphone and speaker choice | Working on the Mac and phone size, renewed in the night of 2026-12-23. Not yet seen on the Pi's own screen |
 
@@ -63,7 +67,7 @@ page (any device) --Tailscale--> core/app.py on the Pi --> core/router.py
 | On the Pi | Where |
 | --- | --- |
 | Running copy of the code | `/home/cauta/cauta` |
-| Conversations, settings, password fingerprint, private sockets | `/home/cauta/.local/share/cauta/` (no backup yet) |
+| Conversations, settings, password fingerprint, private sockets | `/home/cauta/.local/share/cauta/`, daily copies in `backup/` there |
 | Memory: `me.md`, `now.md`, `files/`, `days/`, `diary/`, older versions in `.old/` | `/home/cauta/.local/share/cauta/memory/`, also in the page under Memory |
 | Voice clips by day, `words.jsonl` with their text, `voice-print.json` to recognise the owner | `/home/cauta/.local/share/cauta/recordings/` |
 | Copy of the database and memory from before the conversations change | `/home/cauta/backup/` |
@@ -84,6 +88,7 @@ mac/start-at-login.sh ears                 # hearing on the Mac (first run: mac/
 jetson/deploy.sh                           # ears on the Jetson, after setup-user.sh
 ./desktop-icon.sh                          # set up the Pi's desktop (once)
 ssh cauta@rasp5 'systemctl status cauta'
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project phone/Cauta.xcodeproj -scheme Cauta -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO build   # does the iPhone app compile
 mac/app/build.sh dmg                       # build dist/Cauta.dmg (without `dmg` also dist/Cauta.app; not while that one runs)
 open -a OBS                              # only to look at it: Cauta starts and closes OBS itself when an app needs the camera
 mac/programs.sh                            # give the installed app new Mac programs (deploy.sh does this too)
@@ -115,18 +120,21 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 - **The loop is gone.** Cauta heard its own copy of the author's voice as commands. Now it takes its own sound out of the microphone (`jetson/echo.py`), and while it speaks only "stop / wait / pause", its name, or somebody clearly talking over it count. Rehearsed through the whole chain with a pretend room: 8 of 8 interruptions caught after about 0.6 s, none by itself in 105 s. **First thing to try with the author:** interrupt it in the real room.
 - **Feelings in the author's own voice** (happy, gentle, serious, surprised): the real recording first, then the feeling. The first sound now comes after 0.35 s (plain) or 0.45 s (with a feeling).
 - **New look and phone version:** start page with weather, light, next reminder and diary; answers appear evenly at 60 pictures a second; windows rise from below on a phone. The look before it: `git tag look-before-2026-12-23`. To go back: `git checkout look-before-2026-12-23 -- core/web` and `./deploy.sh`. The weather needs "Your town" in Settings.
-- **Diary** (`core/diary.py`, `mac/diary.py`): which app is in front, and in Chrome the page, site and search words, every 20 s; a page for each day in Memory. Setting `diary`: off, private (now), shared (models may read it, and write "In short" and "For tomorrow" at 21:00). A copy in Google Drive is a switch in Settings, off.
-- **Phone in the pocket:** the screen stays on while talking and it listens again after a lock or another app. An app on the home screen loses the microphone when the phone locks; a Safari tab may keep it (bugs.webkit.org 226620). Only a native app is dependable.
+- **Diary** (`core/diary.py`, `mac/diary.py`): which app is in front, and in Chrome the page, site and search words (never private windows), every 20 s; a page for each day in Memory, and "What I've learned about your days" from the last week.
+- **Reminders from talks** (`core/keeper.py`, setting `nudge`): "I must send the form before Friday" becomes a reminder by itself, two at most for each talk.
+- **iPhone app** with talking while locked, live camera, lock screen and reminders; the Pi can use the phone through the tool `iphone` (`core/phone.py`).
 
 **Needs the author, in this order:**
-1. https for the iPhone's microphone: `ssh -t rasp5@rasp5 'sudo tailscale serve --bg http://100.x.y.z:8420'` with the Pi's own Tailscale address (check the syntax in Tailscale's documentation first). The Pi's name then appears in public certificate lists.
+1. iPhone app: Xcode > Settings > Accounts (Apple ID), the team number into `phone/Local.xcconfig` (not in git), iPhone by cable, Developer Mode on. Free: 7 days for each installation. Developer Program: 99 dollars a year. No https needed.
 2. Try interrupting in the real room; record the voice again with `docs/VOICE-RECORDING.md`.
-3. Diary: may the models use it, the Drive copy, and which mail account (sign-in by the author, reading only).
-4. The iPhone app: Xcode (the author downloads it), then a free Apple account (7 days for each installation) or the Developer Program (99 dollars a year).
-5. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
-6. Push to GitHub after a check of every outgoing commit.
+3. "Your town" in Settings for the weather.
+4. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
+5. Mail for the diary: which account (sign-in by the author, reading only).
+6. Faces of friends: a yes for the download of a face model (`CLONE.md`).
+7. Push to GitHub after a check of every outgoing commit.
+8. Only for the web page's microphone on the iPhone: https with `sudo tailscale serve --bg http://<the Pi's Tailscale address>:8420`. The Pi's name then appears in public certificate lists.
 
-**The clone, step by step:** (a) better recordings; (b) the diary and the memory teach it what the author does; (c) it drafts replies in the author's style, and the author sends them; (d) it answers calls: it says at once that it is the author's AI assistant, promises nothing, pays nothing, and writes a summary for the author; (e) the face, last. Calls need a phone line a program can answer (a number from a provider, or the Mac's own call apps), because iPhones do not let apps answer normal calls.
+**The clone** (habits, style, voice, face, calls): the plan is in `CLONE.md`.
 
 **2026-12-23, 01:55:** deep voice, buddy personality, live weather (`core/weather.py`), "okay" and "bye" (all in `NOTES.md`, Voice). Installed. Then, at the author's wish, the copy of their own voice became the usual voice ("My voice"), with protection against taking itself for the owner. To try in a real talk: interrupting it, and a spoken yes.
 
