@@ -38,7 +38,7 @@ final class Sound: @unchecked Sendable {
                 rests = calm
                 running = true
                 watch()
-                do { try choose(); try build(); done.resume() } catch { halt(); done.resume(throwing: error) }
+                do { try choose(); try build(); Mix.shared.open(onPiece); done.resume() } catch { halt(); done.resume(throwing: error) }
             }
         }
     }
@@ -56,6 +56,7 @@ final class Sound: @unchecked Sendable {
     func stop() { work.async { [self] in halt() } }
 
     private func halt() {
+        if running { Mix.shared.open(nil) }
         running = false
         #if targetEnvironment(simulator)
         pretend?.cancel()
@@ -103,10 +104,10 @@ final class Sound: @unchecked Sendable {
     private func run() throws {
         #if targetEnvironment(simulator)
         pretend?.cancel()
-        pretend = Pretend.microphone { [weak self] piece, loud in self?.onPiece?(piece, loud) }
+        pretend = Pretend.microphone { [weak self] piece, loud in self?.phone(piece, loud) }
         engine.mainMixerNode.outputVolume = 0 // the simulator is for looking; it must not talk in the room
         #else
-        let microphone = engine.inputNode, pack = Packer { [weak self] piece, loud in self?.onPiece?(piece, loud) }
+        let microphone = engine.inputNode, pack = Packer { [weak self] piece, loud in self?.phone(piece, loud) }
         microphone.removeTap(onBus: 0)
         microphone.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in pack.add(buffer, to: Sound.heard) }
         #endif
@@ -118,6 +119,9 @@ final class Sound: @unchecked Sendable {
         Probe.say("sound on: saving \(rests), microphone \(engine.inputNode.outputFormat(forBus: 0)), out \(engine.outputNode.inputFormat(forBus: 0)), route \(AVAudioSession.sharedInstance().currentRoute.inputs.map(\.portName)) to \(AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName)), volume \(AVAudioSession.sharedInstance().outputVolume)")
         #endif
     }
+
+    /// From the iPhone's own microphone: passed on unless the Cauta Ear is nearer to you (Ear.swift).
+    private func phone(_ piece: Data, _ loud: Float) { if Mix.shared.takesPhone { onPiece?(piece, loud) } }
 
     private func connect() {
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!

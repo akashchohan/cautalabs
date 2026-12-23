@@ -271,6 +271,7 @@
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = "App-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Cauta;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Cauta hears you through the Cauta Ear, your small Bluetooth microphone.";
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Cauta can tell you what is coming up and add events you ask for.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Cauta looks through the camera when you open Live or ask it to look. One picture goes along with each question.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Cauta runs on the Raspberry Pi in your own network.";
@@ -292,6 +293,7 @@
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = "App-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Cauta;
+				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Cauta hears you through the Cauta Ear, your small Bluetooth microphone.";
 				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Cauta can tell you what is coming up and add events you ask for.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Cauta looks through the camera when you open Live or ask it to look. One picture goes along with each question.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Cauta runs on the Raspberry Pi in your own network.";

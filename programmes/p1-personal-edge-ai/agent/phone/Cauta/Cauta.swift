@@ -698,6 +698,7 @@ final class Cauta {
 
     /// The ears must know when Cauta speaks, above all with a copy of your voice.
     private func tellMood() {
+        Mix.shared.speaking(playing > 0)
         let speaks = playing > 0 ? (voice == ("vox", "me") ? "speaking mine" : "speaking") : "quiet"
         if speaks != tookSpeaking, listens { tookSpeaking = speaks; gate.text(speaks) }
     }
