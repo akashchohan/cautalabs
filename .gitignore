@@ -47,6 +47,7 @@ secrets.h
 # Cauta's private data: conversations, memory, logs
 *.db
 *.db-*
+bulbs.json
 *.sqlite
 *.sqlite3
 *.sqlite3-*
