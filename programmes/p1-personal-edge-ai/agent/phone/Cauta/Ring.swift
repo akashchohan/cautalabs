@@ -115,13 +115,13 @@ final class RingPainter: NSObject, MTKViewDelegate {
         float inside = 1 - smoothstep(radius - .06, radius, far);
         float lens = inside * (.05 + .16 * pow(saturate(far / radius), 3) + now.loud * .3 * (1 - far / radius));
         lens += inside * .13 * smoothstep(.55, .0, length(p - float2(-.16, -.3)));
-        light += mix(float3(.42, .5, 1), float3(.45, .85, 1), saturate(.5 - p.y)) * lens;
+        light += mix(float3(.05, .7, .58), float3(.62, 1, .84), saturate(.5 - p.y)) * lens;
         cover = lens * .8;
         // Light around the ring, which grows with the voice; while Cauta speaks, waves run outwards.
         float away = far - radius, halo = exp(-abs(away) * (9 - now.loud * 3.5)) * (.26 + now.loud * .5);
         halo += now.wave * .16 * pow(saturate(.5 + .5 * sin(away * 34 - now.time * 5)), 6) * smoothstep(.0, .08, away) * exp(-away * 6);
         halo *= smoothstep(1., .6, far);
-        float3 aura = mix3(float3(.27, .72, 1), float3(.45, .42, 1), float3(1, .44, .62), .5 + .5 * sin(at + now.time * .3));
+        float3 aura = mix3(float3(.2, .95, .62), float3(.03, .66, .6), float3(.62, 1, .46), .5 + .5 * sin(at + now.time * .3));
         light += aura * halo; cover += halo * mix(.75, .9, now.dark);
         for (int n = 0; n < 3; n++) {
             float phase = n == 0 ? 0. : n == 1 ? 1.9 : 3.9, way = n == 1 ? -1. : 1.;
@@ -132,9 +132,9 @@ final class RingPainter: NSObject, MTKViewDelegate {
             float slope = deep * (3 * cos(turn) * sway - .4 * sin(at - phase + now.time * .6) * sin(turn)) / max(far, .2);
             float off = (far - here) / sqrt(1 + slope * slope), near = abs(off);
             float line = .5 + .5 * dot(p, float2(.62, .62)) + .12 * sin(at * 2 + now.time * .5);
-            float3 tint = n == 0 ? mix3(float3(.56, .97, .88), float3(.27, .72, 1), float3(.35, .42, 1), line)
-                        : n == 1 ? mix3(float3(1, .75, .6), float3(1, .44, .57), float3(.54, .42, 1), line)
-                        : mix(float3(.16, .3, .66), float3(1), now.dark);
+            float3 tint = n == 0 ? mix3(float3(.78, 1, .9), float3(.2, .95, .62), float3(.02, .56, .56), line)
+                        : n == 1 ? mix3(float3(.94, 1, .7), float3(.55, .98, .42), float3(.04, .7, .42), line)
+                        : mix(float3(.02, .3, .22), float3(1), now.dark);
             float body = 1 - smoothstep(wide - edge, wide + edge, near), round = saturate(off / wide * .5 + .5);
             // A glass thread: darker at its lower side, one sharp streak of light on the upper.
             float shade = .72 + .38 * sqrt(saturate(1 - pow(off / wide, 2))), streak = exp(-pow((round - .7) * 7, 2)) * (n == 2 ? 0. : .55);

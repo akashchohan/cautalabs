@@ -2,8 +2,8 @@
 import SwiftUI
 
 extension Font {
-    /// The name and big words. All of Cauta's letters have round ends.
-    static func grand(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
+    /// Big words and short labels: calm, with round ends. Only the name has letters of its own (Wordmark).
+    static func grand(_ size: CGFloat) -> Font { .system(size: size, weight: .medium, design: .rounded) }
     /// What you read: a little larger and stronger than usual. It follows the text size you chose for the iPhone.
     static let read = Font.system(.title3, design: .rounded, weight: .medium)
     static let small = Font.system(.subheadline, design: .rounded, weight: .medium)
@@ -69,6 +69,28 @@ private struct Flow: TextRenderer {
                     soft.draw(letter)
                 }
             }
+        }
+    }
+}
+
+/// The name in its own letters: every round part is the same perfect circle, like the ring (brand/cauta-name.svg).
+struct Wordmark: View {
+    var high: CGFloat = 20
+    var body: some View { Name().stroke(style: StrokeStyle(lineWidth: high * 30 / 292, lineCap: .round, lineJoin: .round)).frame(width: high * 1158 / 292, height: high).accessibilityLabel("Cauta") }
+
+    private struct Name: Shape {
+        func path(in place: CGRect) -> Path {
+            let k = place.height / 292, base = 177.0 // the middle of the circles
+            func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: (x + 15) * k, y: (base + y) * k) }
+            var path = Path()
+            func line(_ x: Double, _ from: Double, _ to: Double) { path.move(to: at(x, from)); path.addLine(to: at(x, to)) }
+            path.addArc(center: at(100, 0), radius: 100 * k, startAngle: .degrees(-46), endAngle: .degrees(46), clockwise: true)
+            for x in [253.5, 928.4] { path.addEllipse(in: CGRect(origin: at(x, -100), size: CGSize(width: 200 * k, height: 200 * k))); line(x + 200, -100, 100) }
+            path.move(to: at(537.5, -100)); path.addLine(to: at(537.5, 14))
+            path.addArc(center: at(623.5, 14), radius: 86 * k, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: true)
+            line(709.5, -100, 100)
+            line(773 + 46, -162, 100); path.move(to: at(773, -100)); path.addLine(to: at(865, -100))
+            return path
         }
     }
 }

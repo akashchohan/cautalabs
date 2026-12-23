@@ -97,11 +97,11 @@ private struct Row: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                Text(chat.title).font(.read).lineLimit(1)
+                Text(chat.title).font(.grand(19)).lineLimit(1)
                 Spacer(minLength: 12)
                 Text(chat.time, format: Calendar.current.isDateInToday(chat.time) ? .dateTime.hour().minute() : .dateTime.day().month()).font(.small).foregroundStyle(.secondary)
             }
-            if !chat.about.isEmpty { Text(chat.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            if !chat.about.isEmpty { Text(chat.about).font(.system(.subheadline, design: .rounded)).foregroundStyle(.secondary).lineLimit(2) }
         }
         .padding(.horizontal, 18).padding(.vertical, 15).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.brand[1].opacity(chat.open ? 0.25 : 0), in: RoundedRectangle(cornerRadius: 24, style: .continuous))

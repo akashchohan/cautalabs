@@ -37,13 +37,13 @@ extension Notification.Name {
 }
 
 extension Color {
-    static let brand = [Color(red: 0.27, green: 0.72, blue: 1), Color(red: 0.35, green: 0.42, blue: 1), Color(red: 0.54, green: 0.42, blue: 1), Color(red: 1, green: 0.44, blue: 0.57)]
+    static let brand = [Color(red: 0.36, green: 0.96, blue: 0.66), Color(red: 0.08, green: 0.76, blue: 0.5), Color(red: 0.03, green: 0.58, blue: 0.55), Color(red: 0.72, green: 1, blue: 0.5)] // mint, emerald, teal, lime: the light of the G2 glasses
     /// Green: on, and at home. Blue: in the cloud. Grey: only waiting for its name.
     static func mood(_ mood: String) -> Color {
         switch mood {
-        case "listening", "home": Color(red: 0.21, green: 0.88, blue: 0.54)
-        case "cloud": Color(red: 0.38, green: 0.71, blue: 1)
-        case "speaking": Color(red: 0.62, green: 0.55, blue: 1)
+        case "listening", "home": Color(red: 0.3, green: 0.95, blue: 0.55)
+        case "cloud": Color(red: 0.24, green: 0.84, blue: 0.86)
+        case "speaking": Color(red: 0.72, green: 1, blue: 0.5)
         default: .gray
         }
     }

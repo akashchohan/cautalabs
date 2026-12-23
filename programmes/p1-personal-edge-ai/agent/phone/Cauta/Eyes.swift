@@ -243,7 +243,7 @@ struct LiveView: View {
                 #else
                 Preview(session: eyes.lens.session).ignoresSafeArea()
                 #endif
-            } else { Text("Allow the camera in Settings > Apps > Cauta").font(.title3).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
+            } else { Text("Allow the camera in Settings > Apps > Cauta").font(.read).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
             VStack { // so white words stay readable on a bright picture
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom).frame(height: 170)
                 Spacer()
@@ -253,7 +253,7 @@ struct LiveView: View {
                 HStack {
                     round("xmark", "Close") { cauta.looking = false }
                     Spacer()
-                    Toggle(isOn: $eyes.watches) { Label("Watch along", systemImage: "eye") }.toggleStyle(.button).font(.headline).tint(eyes.watches ? .orange : .white).padding(6).glass(Capsule())
+                    Toggle(isOn: $eyes.watches) { Label("Watch along", systemImage: "eye") }.toggleStyle(.button).font(.grand(17)).tint(eyes.watches ? .orange : .white).padding(6).glass(Capsule())
                     round("arrow.triangle.2.circlepath.camera", "Other camera") { eyes.lens.turn() }
                 }
                 Spacer()
@@ -261,7 +261,7 @@ struct LiveView: View {
                 if let question = cauta.question { Ask(question: question) }
                 if !cauta.tells.isEmpty || !answer.isEmpty { Text(cauta.tells.isEmpty ? answer : cauta.tells).font(.read).lineSpacing(5).lineLimit(8).padding(20).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 28, style: .continuous)) }
                 HStack(spacing: 22) {
-                    Button { cauta.ask("What is this? Tell me what helps most.", spoken: false) } label: { Label("What's this?", systemImage: "sparkles").font(.title3.weight(.semibold)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(Soft()).glass(Capsule()).disabled(cauta.busy)
+                    Button { cauta.ask("What is this? Tell me what helps most.", spoken: false) } label: { Label("What's this?", systemImage: "sparkles").font(.grand(19)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(Soft()).glass(Capsule()).disabled(cauta.busy)
                     Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 84, height: 84) }.buttonStyle(Soft()).accessibilityLabel("Talk")
                 }
             }.padding(.horizontal, 16).padding(.bottom, 14)
@@ -293,7 +293,7 @@ struct LiveView: View {
             Spacer(minLength: 0)
         }.buttonStyle(Soft()).foregroundStyle(.white).animation(.silk, value: eyes.people)
     }
-    private func chip(_ icon: String, _ words: String) -> some View { Label(words, systemImage: icon).font(.headline).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 11).glass(Capsule()) }
+    private func chip(_ icon: String, _ words: String) -> some View { Label(words, systemImage: icon).font(.small).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 11).glass(Capsule()) }
     private func round(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) { Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 50, height: 50).glass(Circle()) }.buttonStyle(Soft()).foregroundStyle(.white).accessibilityLabel(name)
     }

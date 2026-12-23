@@ -17,7 +17,7 @@ struct CautaApp: App {
         WindowGroup {
             Group { if cauta.signedIn { Home() } else { SignIn() } }
                 .environment(cauta)
-                .tint(Color.brand[1]).fontDesign(.rounded)
+                .tint(Color.brand[1]).font(.read)
                 .onReceive(NotificationCenter.default.publisher(for: .talk)) { _ in Task { await cauta.beginTalk() } }
                 .onOpenURL { if $0.host() == "talk" { Task { await cauta.beginTalk() } } }
         }
