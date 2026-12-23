@@ -807,7 +807,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
         while True:
             await asyncio.sleep(CALL_SECONDS)
             try:
-                call = (await request.app[MAC].ask({"do": "call"}, 3))["text"]
+                call = (await request.app[MAC].ask({"do": "call", "app": lines[line] == "app"}, 3))["text"]
             except (LinkError, KeyError):
                 call = ""
             if call != known:

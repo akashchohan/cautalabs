@@ -44,6 +44,11 @@ def cable_used() -> bool:
     return False
 
 
+def call(cauta_is_the_app: bool) -> str:
+    """The app you are in a call with. A page that records is a call too, unless it may be Cauta's own page in a tab."""
+    return calls.call() or ("your browser" if calls.in_a_browser() and (cauta_is_the_app or cable_used()) else "")
+
+
 _cameras = ctypes.CDLL("/System/Library/Frameworks/CoreMediaIO.framework/CoreMediaIO")
 _size, _where = ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(sound.Address)
 _cameras.CMIOObjectGetPropertyDataSize.argtypes = [ctypes.c_uint32, _where, ctypes.c_uint32, ctypes.c_void_p, _size]

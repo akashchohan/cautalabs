@@ -39,8 +39,19 @@ def read(thing: int, name: str, answer) -> bool:
     return sound.AudioObjectGetPropertyData(thing, byref(Address(code(name), code("glob"), 0)), 0, None, byref(size), byref(answer)) == 0
 
 
+system = ctypes.CDLL(None)
+system.responsibility_get_pid_responsible_for_pid.argtypes = [c_int32]
+
+
+def belongs_to_cauta(process: int) -> bool:
+    """Cauta's own window shows a web page, so its sound comes from a helper of the web engine, as in Safari."""
+    path = ctypes.create_string_buffer(4096)
+    system.proc_pidpath(c_int32(system.responsibility_get_pid_responsible_for_pid(process)), path, c_uint32(4096))
+    return path.value.endswith(b"/Cauta.app/Contents/MacOS/Cauta")
+
+
 def using_the_microphone() -> list[str]:
-    """The bundle names of all programs that are recording."""
+    """The bundle names of all programs that are recording, except Cauta itself."""
     size, where = c_uint32(0), Address(code("prs#"), code("glob"), 0)
     if sound.AudioObjectGetPropertyDataSize(SYSTEM, byref(where), 0, None, byref(size)) != 0:
         return []
@@ -49,8 +60,12 @@ def using_the_microphone() -> list[str]:
         return []
     found = []
     for program in programs:
-        recording, text = c_int32(0), c_void_p()
-        if program and read(program, "piri", recording) and recording.value and read(program, "pbid", text) and text.value:
+        recording, process, text = c_int32(0), c_int32(0), c_void_p()
+        if not (program and read(program, "piri", recording) and recording.value):
+            continue
+        if read(program, "ppid", process) and belongs_to_cauta(process.value):
+            continue
+        if read(program, "pbid", text) and text.value:
             words = ctypes.create_string_buffer(300)
             if texts.CFStringGetCString(text, words, 300, 0x08000100):
                 found.append(words.value.decode())
@@ -68,7 +83,7 @@ def call() -> str:
 
 
 def in_a_browser() -> bool:
-    """A page is recording: perhaps a call in WhatsApp Web or Meet, perhaps Cauta's own page."""
+    """A page is recording: perhaps a call in WhatsApp Web or Meet, perhaps Cauta's page in a tab."""
     return any(bundle.startswith(BROWSERS) for bundle in using_the_microphone())
 
 

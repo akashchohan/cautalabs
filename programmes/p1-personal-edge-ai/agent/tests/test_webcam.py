@@ -57,6 +57,15 @@ class WebcamTest(unittest.TestCase):
             self.picture.look(now)
         self.assertEqual(self.stopped, [])
 
+    def test_a_page_that_records_is_a_call_but_not_cautas_own_tab(self):
+        self.page = True
+        with patch.object(webcam, "cable_used", lambda: False):
+            self.assertEqual((webcam.call(True), webcam.call(False)), ("your browser", ""))
+        with patch.object(webcam, "cable_used", lambda: True):
+            self.assertEqual(webcam.call(False), "your browser")
+        self.call = "Zoom"
+        self.assertEqual(webcam.call(True), "Zoom")
+
     def test_the_sound_is_on_every_channel(self):
         every = webcam.everywhere(b"\1\0\2\0")
         self.assertEqual(every, b"\1\0" * webcam.CHANNELS + b"\2\0" * webcam.CHANNELS)

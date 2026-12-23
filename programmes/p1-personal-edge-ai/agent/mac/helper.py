@@ -16,7 +16,6 @@ import subprocess
 import threading
 import time
 
-import calls
 import sound
 import webcam
 from browser import Browser, NeedsYes
@@ -157,7 +156,7 @@ ACTIONS = {
     "applescript": lambda job: script(job["script"]) or "Done.",
     "notify": lambda job: notify(job["text"]),
     "wants": lambda job: lender.wants(bool(job.get("known")), bool(job.get("lend"))),
-    "call": lambda job: calls.call(),  # which app you are in a call with
+    "call": lambda job: webcam.call(bool(job.get("app"))),  # which app you are in a call with
     "browser": chrome.do,  # gives text, and sometimes a picture
     "screen": screen.do,  # the same, for every other app
     "may": lambda job: {"text": json.dumps(screen.may(bool(job.get("ask"))))},

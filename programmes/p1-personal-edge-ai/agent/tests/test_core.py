@@ -554,11 +554,12 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual(await line.receive_json(), {"partial": "hello"})
             self.assertEqual(await line.receive_json(), {"final": "hello there"})
             await line.close()
-            async with self.helper(MAC, lambda job: [{"text": "Zoom"}]):
+            async with self.helper(MAC, lambda job: [{"text": "your browser" if job.get("app") else "Zoom"}]):
                 with patch("core.app.CALL_SECONDS", 0.01):
-                    line = await self.client.ws_connect("/listen", headers=ours)
-                    self.assertEqual(await line.receive_json(), {"call": "Zoom"})
-                    await line.close()
+                    for page, call in (("/listen", "Zoom"), ("/listen?app=1", "your browser")):
+                        line = await self.client.ws_connect(page, headers=ours)
+                        self.assertEqual(await line.receive_json(), {"call": call})
+                        await line.close()
         line = await self.client.ws_connect("/listen", headers=ours)
         self.assertIn("not connected", (await line.receive_json())["error"])
 
