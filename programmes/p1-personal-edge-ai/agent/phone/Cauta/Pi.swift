@@ -122,8 +122,18 @@ final class Pi: @unchecked Sendable {
         return Speech(words: words, ask: ask, web: web)
     }
 
-    func listen(onlyName: Bool) -> URLSessionWebSocketTask {
-        var ask = request("listen", "GET", ["phone": "1", "page": page, "waits": onlyName ? "1" : "0"])
+    func listen(onlyName: Bool) -> URLSessionWebSocketTask { socket(request("listen", "GET", ["phone": "1", "page": page, "waits": onlyName ? "1" : "0"])) }
+    /// Where a long talk goes.
+    func talk() -> URLSessionWebSocketTask { socket(request("talk", "GET")) }
+
+    func words(of file: String) async throws -> String {
+        let (data, answer) = try await web.data(for: request("memory/file", "GET", ["name": file]))
+        try Pi.check(answer)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func socket(_ wish: URLRequest) -> URLSessionWebSocketTask {
+        var ask = wish
         var parts = URLComponents(url: ask.url!, resolvingAgainstBaseURL: false)!
         parts.scheme = parts.scheme == "https" ? "wss" : "ws"
         ask.url = parts.url

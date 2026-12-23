@@ -69,16 +69,16 @@ struct DrawingView: View {
                 case "stats": stats(drawing)
                 default: steps(drawing)
                 }
-                if let note = drawing.note, !note.isEmpty { Text(note).font(.cauta(.footnote, .regular)).foregroundStyle(.secondary) }
+                if let note = drawing.note, !note.isEmpty { Text(note).font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft) }
                 if drawing.series != nil {
-                    Button { withAnimation(.silk) { numbers.toggle() } } label: { Label(numbers ? "Hide numbers" : "Numbers", systemImage: numbers ? "chevron.up" : "chevron.down").font(.cauta(.footnote)).foregroundStyle(.secondary).frame(minHeight: 32).contentShape(Rectangle()) }.buttonStyle(Soft())
+                    Button { withAnimation(.silk) { numbers.toggle() } } label: { Label(numbers ? "Hide numbers" : "Numbers", systemImage: numbers ? "chevron.up" : "chevron.down").font(.cauta(.footnote)).foregroundStyle(Color.soft).frame(minHeight: 32).contentShape(Rectangle()) }.buttonStyle(Soft())
                     if numbers { table(drawing) }
                 }
             }
             .padding(20).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .transition(.opacity.combined(with: .scale(0.97)))
         } else if writing {
-            Label("Drawing", systemImage: "chart.xyaxis.line").font(.small).foregroundStyle(.secondary).symbolEffect(.pulse)
+            Label("Drawing", systemImage: "chart.xyaxis.line").font(.small).foregroundStyle(Color.soft).symbolEffect(.pulse)
                 .frame(maxWidth: .infinity, minHeight: 150).glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
         } else {
             ScrollView(.horizontal) { Text(text).font(.callout.monospaced()).textSelection(.enabled).padding(16) }.background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -105,7 +105,7 @@ struct DrawingView: View {
             }
             .chartXScale(domain: 0...max(1, places.count - 1), range: .plotDimension(padding: 6))
             .chartYScale(domain: from...(high > from ? high + (high - from) * 0.04 : from + 1))
-            .chartXAxis { AxisMarks(values: marks(places)) { mark in AxisValueLabel(anchor: mark.index == 0 ? .topLeading : mark.index == mark.count - 1 ? .topTrailing : .top) { if let place = mark.as(Int.self), places.indices.contains(place) { Text(places[place]).font(.cauta(.caption1, .regular)).lineLimit(1).fixedSize() } } } }
+            .chartXAxis { AxisMarks(values: marks(places)) { mark in AxisValueLabel(anchor: mark.index == 0 ? .topLeading : mark.as(Int.self) == places.count - 1 ? .topTrailing : .top) { if let place = mark.as(Int.self), places.indices.contains(place) { Text(places[place]).font(.cauta(.caption1, .regular)).lineLimit(1).fixedSize() } } } }
             .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { mark in AxisGridLine().foregroundStyle(.secondary.opacity(0.18)); AxisValueLabel { if let value = mark.as(Double.self) { Text(drawing.tell(value)).font(.cauta(.caption1, .regular)) } } } }
             .chartXSelection(value: $touched.animation(.snappy))
             .sensoryFeedback(.selection, trigger: touched)
@@ -116,7 +116,7 @@ struct DrawingView: View {
     private func marks(_ places: [String]) -> [Int] {
         let longest = places.map(\.count).max() ?? 1, fit = max(2, min(places.count, 30 / max(4, longest + 1)))
         guard places.count > 1 else { return [0] }
-        return Array(Set((0..<fit).map { Int((Double($0) / Double(fit - 1) * Double(places.count - 1)).rounded()) })).sorted()
+        return Array(stride(from: 0, to: places.count, by: (places.count - 2) / (fit - 1) + 1)) // the same distance between all of them
     }
 
     private func bars(_ drawing: Drawing) -> some View { // lying bars: long names always fit
@@ -161,10 +161,10 @@ struct DrawingView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10, alignment: .top)], alignment: .leading, spacing: 10) {
             ForEach(Array((drawing.items ?? []).prefix(8).enumerated()), id: \.offset) { _, item in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name?.text ?? "").font(.cauta(.footnote, .regular)).foregroundStyle(.secondary)
+                    Text(item.name?.text ?? "").font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft)
                     Text(item.value?.text ?? "").font(.grand(26)).minimumScaleFactor(0.6).lineLimit(2)
-                    if let note = item.note?.text, !note.isEmpty { Text(note).font(.cauta(.footnote, .regular)).foregroundStyle(.secondary) }
-                }.fixedSize(horizontal: false, vertical: true).padding(15).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    if let note = item.note?.text, !note.isEmpty { Text(note).font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft) }
+                }.fixedSize(horizontal: false, vertical: true).padding(15).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color.brand[1].opacity(0.12), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
         }
     }
@@ -181,7 +181,7 @@ struct DrawingView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         if let when = item.when?.text, !when.isEmpty { Text(when).font(.cauta(.footnote)).foregroundStyle(colour(0)) }
                         Text(item.name?.text ?? "").font(.cauta(.body))
-                        if let text = item.text?.text, !text.isEmpty { Text(text).font(.cauta(.body, .regular)).foregroundStyle(.secondary) }
+                        if let text = item.text?.text, !text.isEmpty { Text(text).font(.cauta(.body, .regular)).foregroundStyle(Color.soft) }
                     }.padding(.bottom, number < items.count - 1 ? 18 : 0).frame(maxWidth: .infinity, alignment: .leading)
                 }.fixedSize(horizontal: false, vertical: true)
             }
@@ -191,7 +191,7 @@ struct DrawingView: View {
     private func table(_ drawing: Drawing) -> some View {
         ScrollView(.horizontal) {
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 9) {
-                if drawing.names.count > 1 { GridRow { Text(""); ForEach(drawing.names, id: \.self) { Text($0).foregroundStyle(.secondary) } } }
+                if drawing.names.count > 1 { GridRow { Text(""); ForEach(drawing.names, id: \.self) { Text($0).foregroundStyle(Color.soft) } } }
                 ForEach(Array(drawing.places.enumerated()), id: \.offset) { place, name in
                     GridRow { Text(name); ForEach(Array((drawing.series ?? []).prefix(4).enumerated()), id: \.offset) { _, one in Text(place < one.y.count ? one.y[place]?.number.map(drawing.tell) ?? "–" : "–").monospacedDigit().gridColumnAlignment(.trailing) } }
                 }
@@ -214,7 +214,7 @@ private struct Bar: View {
 private struct Names: View {
     let names: [String]
     var body: some View {
-        Wrap(gap: 16) { ForEach(Array(names.enumerated()), id: \.offset) { number, name in HStack(spacing: 7) { Circle().fill(colour(number)).frame(width: 10, height: 10); Text(name).foregroundStyle(.secondary) } } }.font(.cauta(.subheadline, .regular))
+        Wrap(gap: 16) { ForEach(Array(names.enumerated()), id: \.offset) { number, name in HStack(spacing: 7) { Circle().fill(colour(number)).frame(width: 10, height: 10); Text(name).foregroundStyle(Color.soft) } } }.font(.cauta(.subheadline, .regular))
     }
 }
 

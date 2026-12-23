@@ -196,7 +196,8 @@ class Talks:
             news = await words.get()
             if "said" in news:
                 talk.write({**{name: news[name] for name in ("said", "who", "language", "english") if name in news}, "at": round(news["at"] + began, 1), "to": round(news["to"] + began, 1)})
-            elif "partial" in news:
+            elif "partial" in news and next((line["language"] for line in reversed(talk.lines) if "said" in line), "English") == "English":
+                # The quick words are English only; in another language they would be nonsense.
                 talk.tell({"partial": news["partial"]})
             elif "error" in news:
                 raise LinkError(news["error"])

@@ -24,8 +24,9 @@ final class Sound: @unchecked Sendable {
 
     static func allowed() async -> Bool { await AVAudioApplication.requestRecordPermission() }
 
-    func start() throws {
-        saving = false
+    /// calm: only listen, as for a long talk: the room as it is, little battery, and your music stays as it was.
+    func start(calm: Bool = false) throws {
+        saving = calm
         try choose()
         try build()
         running = true

@@ -50,6 +50,9 @@ final class Cauta {
     /// Go on listening for "Cauta" after a quiet minute, also with the phone locked.
     var stays: Bool { didSet { UserDefaults.standard.set(stays, forKey: "stays") } }
 
+    /// Answers are only written, on the glasses and here: nothing is said aloud.
+    var onGlasses = UserDefaults.standard.bool(forKey: "glasses") { didSet { UserDefaults.standard.set(onGlasses, forKey: "glasses"); if onGlasses { hush() } } }
+
     var mood: Mood {
         if playing > 0 { return .speaking }
         if busy { return cloud ? .cloud : .home }
@@ -177,6 +180,8 @@ final class Cauta {
     // MARK: Listening
 
     func beginTalk() async {
+        if Talks.shared.going { trouble = "I'm writing a talk down. Stop that first."; return }
+        trouble = ""
         fromButton = true
         talking = true
         hears = ""; tells = ""
@@ -578,7 +583,7 @@ final class Cauta {
     func greet(_ name: String) { if listens, !waiting, !busy, playing == 0 { sound.save(false); say(["Hey \(name)!", "\(name), good to see you.", "Oh, hi \(name)!"].randomElement()!) } }
 
     private func say(_ words: String) {
-        guard listens, !Rules.readable(words).isEmpty else { return }
+        guard listens, !onGlasses, !Rules.readable(words).isEmpty else { return }
         spokenLately = Array((spokenLately + Rules.plain(Rules.readable(words))).suffix(120))
         queue.append(pi.speech(words, voice: voice.kind, speaker: voice.speaker))
         playing += 1

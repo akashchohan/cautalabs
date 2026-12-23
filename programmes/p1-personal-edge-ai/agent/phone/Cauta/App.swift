@@ -22,7 +22,7 @@ struct CautaApp: App {
                 .onOpenURL { if $0.host() == "talk" { Task { await cauta.beginTalk() } } }
         }
         .onChange(of: phase, initial: true) { _, now in
-            if now == .active { Task { await cauta.open() } }
+            if now == .active { Talks.shared.send(); Task { await cauta.open() } }
             if now == .background { // fetch new reminders now and then, whenever iOS allows it
                 let later = BGAppRefreshTaskRequest(identifier: "refresh")
                 later.earliestBeginDate = .now + 1800

@@ -40,6 +40,8 @@ extension Notification.Name {
 
 extension Color {
     static let brand = [Color(red: 0.36, green: 0.96, blue: 0.66), Color(red: 0.08, green: 0.76, blue: 0.5), Color(red: 0.03, green: 0.58, blue: 0.55), Color(red: 0.72, green: 1, blue: 0.5)] // mint, emerald, teal, lime: the light of the G2 glasses
+    /// For words that matter less. Lighter than Apple's grey, so they stay readable on dark glass.
+    static let soft = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.72, green: 0.8, blue: 0.76, alpha: 1) : UIColor(red: 0.3, green: 0.38, blue: 0.34, alpha: 1) })
     /// Green: on, and at home. Blue: in the cloud. Grey: only waiting for its name.
     static func mood(_ mood: String) -> Color {
         switch mood {

@@ -29,7 +29,7 @@ struct ChatsView: View {
     var body: some View {
         NavigationStack {
             List {
-                if !trouble.isEmpty { Text(trouble).font(.read).foregroundStyle(.secondary).plain() }
+                if !trouble.isEmpty { Text(trouble).font(.read).foregroundStyle(Color.soft).plain() }
                 ForEach(days, id: \.name) { day in
                     Section {
                         ForEach(day.chats) { chat in
@@ -39,9 +39,9 @@ struct ChatsView: View {
                                     Button("Rename", systemImage: "pencil") { name = chat.title; naming = chat }.tint(Color.brand[1])
                                 }
                         }
-                    } header: { Text(day.name).font(.small).foregroundStyle(.secondary) }
+                    } header: { Text(day.name).font(.small).foregroundStyle(Color.soft) }
                 }
-                if found?.isEmpty == true, trouble.isEmpty { Text(words.isEmpty ? "Your talks will be here." : "Nothing found.").font(.read).foregroundStyle(.secondary).plain() }
+                if found?.isEmpty == true, trouble.isEmpty { Text(words.isEmpty ? "Your talks will be here." : "Nothing found.").font(.read).foregroundStyle(Color.soft).plain() }
             }
             .listStyle(.plain).scrollContentBackground(.hidden).background { Aurora(mood: .off) }
             .animation(.silk, value: found)
@@ -99,9 +99,9 @@ private struct Row: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(chat.title).font(.grand(19)).lineLimit(1)
                 Spacer(minLength: 12)
-                Text(chat.time, format: Calendar.current.isDateInToday(chat.time) ? .dateTime.hour().minute() : .dateTime.day().month()).font(.small).foregroundStyle(.secondary)
+                Text(chat.time, format: Calendar.current.isDateInToday(chat.time) ? .dateTime.hour().minute() : .dateTime.day().month()).font(.small).foregroundStyle(Color.soft)
             }
-            if !chat.about.isEmpty { Text(chat.about).font(.cauta(.subheadline, .regular)).foregroundStyle(.secondary).lineLimit(2) }
+            if !chat.about.isEmpty { Text(chat.about).font(.cauta(.subheadline, .regular)).foregroundStyle(Color.soft).lineLimit(2) }
         }
         .padding(.horizontal, 18).padding(.vertical, 15).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.brand[1].opacity(chat.open ? 0.25 : 0), in: RoundedRectangle(cornerRadius: 24, style: .continuous))

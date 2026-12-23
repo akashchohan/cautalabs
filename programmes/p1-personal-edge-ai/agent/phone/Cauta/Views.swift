@@ -8,6 +8,19 @@ extension View {
     }
 }
 
+extension View {
+    /// A table wider than the phone goes out softly on the right while there is more of it.
+    @ViewBuilder func fadesAtEnd() -> some View { if #available(iOS 18, *) { modifier(FadeAtEnd()) } else { self } }
+}
+@available(iOS 18, *)
+private struct FadeAtEnd: ViewModifier {
+    @State private var more = false
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: Bool.self) { $0.contentSize.width - $0.contentOffset.x > $0.containerSize.width + 6 } action: { more = $1 }
+            .mask { HStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .black.opacity(more ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: 44) }.animation(.smooth, value: more) }
+    }
+}
+
 /// Soft light behind everything. It changes only with the mood, so it costs no battery.
 struct Aurora: View {
     var mood = Cauta.Mood.off
@@ -49,7 +62,7 @@ struct SignIn: View {
                 VStack(spacing: 22) {
                     Ring(mood: busy ? .cloud : .waiting).frame(width: 210).padding(.top, 40)
                     Wordmark(high: 46).padding(.bottom, 6)
-                    Text("Your own agent, on your own Pi.\nSwitch Tailscale on, then sign in.").font(.read).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("Your own agent, on your own Pi.\nSwitch Tailscale on, then sign in.").font(.read).foregroundStyle(Color.soft).multilineTextAlignment(.center)
                     VStack(spacing: 14) {
                         TextField("Address of your Pi", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).field()
                         SecureField("Cauta's password", text: $password).textContentType(.password).focused($typing).submitLabel(.go).onSubmit(go).field()
@@ -58,7 +71,7 @@ struct SignIn: View {
                     Button(action: go) { Text(busy ? "Signing in" : "Sign in").font(.grand(20)).frame(maxWidth: .infinity).padding(.vertical, 17) }
                         .foregroundStyle(Color(red: 0.01, green: 0.12, blue: 0.09)).background(LinearGradient(colors: [Color.brand[3], Color.brand[0], Color.brand[1]], startPoint: .leading, endPoint: .trailing), in: Capsule())
                         .disabled(busy || password.isEmpty).opacity(password.isEmpty ? 0.5 : 1)
-                    Text("Your password goes only to your Pi and is not kept on this phone.").font(.cauta(.footnote, .regular)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    Text("Your password goes only to your Pi and is not kept on this phone.").font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft).multilineTextAlignment(.center)
                 }.padding(26)
             }.scrollDismissesKeyboard(.interactively)
         }
@@ -87,6 +100,8 @@ struct Home: View {
     @State private var text = ""
     @State private var corner: Corner?
     @State private var chats = false
+    @State private var writing = false
+    @State private var talks = Talks.shared
     @FocusState private var typing: Bool
     @Namespace private var space
 
@@ -106,6 +121,7 @@ struct Home: View {
         .animation(.silk, value: fresh)
         .fullScreenCover(isPresented: $cauta.looking) { LiveView().environment(cauta) }
         .sheet(isPresented: $chats) { ChatsView().environment(cauta).presentationDragIndicator(.visible).presentationCornerRadius(34) }
+        .fullScreenCover(isPresented: $writing) { TalksView().environment(cauta) }
         .fullScreenCover(item: $corner) { WebCorner(corner: $0).environment(cauta) }
     }
 
@@ -117,12 +133,16 @@ struct Home: View {
             }
             .contentTransition(.opacity).animation(.smooth, value: cauta.note).transition(.blurReplace) }
             Spacer(minLength: 0)
+            if talks.going { Button { writing = true } label: { Label(Talks.clock(talks.seconds), systemImage: "record.circle").font(.small).monospacedDigit().padding(.horizontal, 15).frame(height: 48).glass(Capsule()) }.accessibilityLabel("The talk I write down") }
             if !fresh { Button { Task { await cauta.newChat() } } label: { Image(systemName: "square.and.pencil").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("New chat") }
             Button { typing = false; chats = true } label: { Image(systemName: "bubble.left.and.bubble.right").font(.headline).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("Chats")
             Menu {
+                Button("Write a long talk down", systemImage: "waveform.badge.mic") { writing = true }
+                Divider()
                 ForEach(Corner.allCases) { place in Button(place.name, systemImage: place.icon) { corner = place } }
                 Divider()
                 Toggle("Keep listening for “Cauta”", isOn: Bindable(cauta).stays)
+                Toggle("Answers only on my glasses", systemImage: "eyeglasses", isOn: Bindable(cauta).onGlasses)
                 if !cauta.spent.isEmpty { Text(cauta.spent) }
             } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("More").tint(.primary)
         }
@@ -136,7 +156,8 @@ struct Home: View {
             Spacer()
             Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 330) }.buttonStyle(Soft()).accessibilityLabel("Talk to Cauta")
             Text(greeting).font(.grand(38))
-            Text(cauta.glance.isEmpty ? "Tap the ring and talk." : cauta.glance).font(.read).foregroundStyle(.secondary).multilineTextAlignment(.center).contentTransition(.opacity).animation(.smooth, value: cauta.glance)
+            Text(cauta.glance.isEmpty ? "Tap the ring and talk." : cauta.glance).font(.read).foregroundStyle(Color.soft).multilineTextAlignment(.center).contentTransition(.opacity).animation(.smooth, value: cauta.glance)
+            Button { writing = true } label: { Label(talks.going ? "Writing down  \(Talks.clock(talks.seconds))" : "Write a long talk down", systemImage: "waveform.badge.mic").font(.small).monospacedDigit().padding(.horizontal, 20).padding(.vertical, 13).glass(Capsule()) }.buttonStyle(Soft()).padding(.top, 6)
             Spacer()
         }.padding(.horizontal, 30)
     }
@@ -151,6 +172,7 @@ struct Home: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
+        .mask { VStack(spacing: 0) { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 22); Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16) }.padding(.horizontal, -30) }
     }
 
     private var bottom: some View {
@@ -162,8 +184,8 @@ struct Home: View {
                         .buttonStyle(Soft()).accessibilityLabel("Talk to Cauta")
                 }
                 HStack(alignment: .bottom, spacing: 2) {
-                    Button { typing = false; cauta.looking = true } label: { Image(systemName: "camera.fill").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(Soft()).foregroundStyle(.secondary).padding(.vertical, 7).padding(.leading, 7).accessibilityLabel("Live camera")
-                    TextField("Ask Cauta", text: $text, axis: .vertical).font(.read).lineLimit(1...6).focused($typing).padding(.vertical, 15)
+                    Button { typing = false; cauta.looking = true } label: { Image(systemName: "camera.fill").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(Soft()).foregroundStyle(Color.soft).padding(.vertical, 7).padding(.leading, 7).accessibilityLabel("Live camera")
+                    TextField("Ask Cauta", text: $text, prompt: Text("Ask Cauta").foregroundStyle(Color.soft), axis: .vertical).font(.read).lineLimit(1...6).focused($typing).padding(.vertical, 15)
                     Button(action: send) {
                         Image(systemName: cauta.busy && text.isEmpty ? "stop.fill" : "arrow.up").font(.title3.weight(.bold)).frame(width: 44, height: 44)
                             .foregroundStyle(canSend ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.tertiary)).background(canSend ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary), in: Circle())
@@ -203,7 +225,7 @@ struct TurnView: View, Equatable {
                             Link(destination: source.url) {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(source.name).font(.small).lineLimit(1)
-                                    Text(verbatim: "\(number + 1)  " + (source.url.host() ?? "")).font(Font.cauta(.caption1, .regular)).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(verbatim: "\(number + 1)  " + (source.url.host() ?? "")).font(Font.cauta(.caption1, .regular)).foregroundStyle(Color.soft).lineLimit(1)
                                 }.frame(width: 190, alignment: .leading).padding(14).glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
                             }.buttonStyle(Soft())
                         }
@@ -252,7 +274,7 @@ private struct Paragraph: View {
             Divider().padding(.vertical, 4)
         } else if let found = words.firstMatch(of: /^(\s*)([-*•]|\d+[.)])\s+(.*)/) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(mark("\(found.2)")).foregroundStyle(.secondary).monospacedDigit()
+                Text(mark("\(found.2)")).foregroundStyle(Color.soft).monospacedDigit()
                 Flowing(words: tidy("\(found.3)"), writing: writing)
             }.font(.read).lineSpacing(6).padding(.leading, CGFloat(found.1.count) * 6)
         } else { Flowing(words: tidy(words), writing: writing).font(.read).lineSpacing(7).textSelection(.enabled) }
@@ -263,11 +285,11 @@ private struct Paragraph: View {
         }
         let grid = Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 12) {
             ForEach(Array(rows.enumerated()), id: \.offset) { number, row in
-                GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(tidy(cell)).font(number == 0 ? .small : .cauta(.body, .regular)).foregroundStyle(number == 0 ? .secondary : .primary) } }
+                GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(tidy(cell)).font(number == 0 ? .small : .cauta(.body, .regular)).foregroundStyle(number == 0 ? Color.soft : .primary) } }
                 if number < rows.count - 1 { Divider() }
             }
         }.padding(18)
-        return Group { if (rows.first?.count ?? 0) > 3 { ScrollView(.horizontal) { grid } } else { grid.frame(maxWidth: .infinity, alignment: .leading) } }
+        return Group { if (rows.first?.count ?? 0) > 3 { ScrollView(.horizontal) { grid }.fadesAtEnd() } else { grid.frame(maxWidth: .infinity, alignment: .leading) } }
             .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
     private func mark(_ sign: String) -> String { sign.first?.isNumber == true ? sign : "•" }
@@ -333,7 +355,7 @@ struct TalkView: View {
 
     private var top: some View {
         HStack {
-            Text(cauta.stays ? "You can lock your phone" : "Ends after a quiet minute").font(.small).foregroundStyle(.secondary)
+            Text(cauta.stays ? "You can lock your phone" : "Ends after a quiet minute").font(.small).foregroundStyle(Color.soft)
             Spacer()
             Button { cauta.talking = false } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 48, height: 48).glass(Circle()) }
                 .buttonStyle(Soft()).accessibilityLabel("Back to the conversation")
@@ -349,7 +371,7 @@ struct TalkView: View {
 
     private var words: some View {
         VStack(spacing: 16) {
-            if !cauta.hears.isEmpty { Text(cauta.hears).font(.read).foregroundStyle(.secondary).lineLimit(3).truncationMode(.head).transition(.blurReplace) }
+            if !cauta.hears.isEmpty { Text(cauta.hears).font(.read).foregroundStyle(Color.soft).lineLimit(3).truncationMode(.head).transition(.blurReplace) }
             if !cauta.tells.isEmpty { Text(cauta.tells).font(.grand(27)).lineSpacing(5).lineLimit(7).minimumScaleFactor(0.7).id(cauta.tells).transition(.blurReplace) }
         }
         .multilineTextAlignment(.center).padding(.horizontal, 28).padding(.top, 24).frame(maxWidth: .infinity, minHeight: 190, alignment: .top)
