@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#000000">
   <script>document.documentElement.dataset.theme = localStorage.getItem("theme") ?? "auto"; // before anything is drawn</script>
@@ -41,11 +41,18 @@
     <symbol id="i-micoff" viewBox="0 0 24 24"><path d="M9 9.500V11a3 3 0 0 0 5 2.200M15 10V6.500a3 3 0 0 0-5.800-1M5.500 11.500a6.500 6.500 0 0 0 10.500 5M18.500 11.500a6 6 0 0 1-.4 2.200M12 18v3M4.500 4l15 16"/></symbol>
     <symbol id="i-again" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.100-5L19 9M19 4.500V9h-4.500"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="10.500" height="10.500" rx="2"/><path d="M6 15H4.500V4.500H15V6"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17.500V5.500l10-2v12"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/></symbol>
+    <symbol id="i-news" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c5 5 5 12 0 17M12 3.500c-5 5-5 12 0 17"/></symbol>
+    <symbol id="i-work" viewBox="0 0 24 24"><path d="M12 3.500l1.900 5.600 5.600 1.900-5.600 1.900L12 18.500l-1.900-5.600L4.500 11l5.600-1.900zM19 16.500v4M17 18.500h4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/></symbol>
+    <symbol id="i-cloudy" viewBox="0 0 24 24"><path d="M7 18.500a4 4 0 0 1-.500-8 6 6 0 0 1 11.500 1.500 3.300 3.300 0 0 1-.500 6.500z"/></symbol>
+    <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 14.500a4 4 0 0 1-.500-8A6 6 0 0 1 18 8a3.300 3.300 0 0 1-.500 6.500M8.500 17.500l-1 3M12.500 17.500l-1 3M16.500 17.500l-1 3"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   </svg>
   <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
 
-  <nav class="rail glass" aria-label="Main menu">
+  <nav class="rail" aria-label="Main menu">
     <img src="/web/icon.svg" alt="Cauta" width="44" height="44">
     <button id="new"><svg><use href="#i-new"/></svg><span>New</span></button>
     <button id="open-chats"><svg><use href="#i-chats"/></svg><span>Chats</span></button>
@@ -57,11 +64,13 @@
   </nav>
 
   <header>
-    <p id="state" class="glass" role="status">Ready</p>
+    <button id="state-button" title="What Cauta is doing"><span id="state" role="status">Ready</span></button>
     <button id="following" class="pill glass" hidden title="Stop following">Camera is following you</button>
-    <button id="theme-button" class="pill round glass" aria-label="Light or dark"><svg><use href="#i-sun"/></svg></button>
-    <button id="model-button" class="pill glass" popovertarget="model-menu"><span id="model-name">Auto</span><svg><use href="#i-down"/></svg></button>
-    <button id="sound-button" class="pill glass" popovertarget="sound-menu" aria-label="Sound"><svg><use href="#i-sound"/></svg><svg><use href="#i-down"/></svg></button>
+    <div class="controls glass">
+    <button id="theme-button" class="pill round" aria-label="Light or dark"><svg><use href="#i-sun"/></svg></button>
+    <button id="model-button" class="pill" popovertarget="model-menu"><span id="model-name">Auto</span><svg><use href="#i-down"/></svg></button>
+    <button id="sound-button" class="pill round" popovertarget="sound-menu" aria-label="Voice and sound"><svg><use href="#i-sound"/></svg></button>
+    </div>
   </header>
 
   <div id="light-menu" class="menu glass" popover aria-label="Light">
@@ -131,18 +140,19 @@
       <div id="stage"></div>
       <h1 id="hello">Hello.</h1>
       <p>Say “Cauta”, or press the ring, and just talk.</p>
+      <div id="glance" aria-label="At a glance"></div>
       <div class="ideas">
-        <button>What do you see?</button>
-        <button>Play some calm piano music</button>
-        <button>Remind me in 20 minutes to stretch</button>
-        <button>Search the web for today's top science news</button>
-        <button>What are we working on?</button>
+        <button data-say="What do you see?"><svg><use href="#i-eye"/></svg><b>What do you see?</b><small>Through the camera</small></button>
+        <button data-say="Play some calm piano music"><svg><use href="#i-music"/></svg><b>Calm music</b><small>Piano, on your Mac</small></button>
+        <button data-say="Search the web for today's top science news"><svg><use href="#i-news"/></svg><b>Science news</b><small>Today's, from the web</small></button>
+        <button data-say="What are we working on?"><svg><use href="#i-work"/></svg><b>Where were we?</b><small>Carry on together</small></button>
       </div>
     </section>
     <div id="log"></div>
   </main>
 
-  <aside id="live" class="glass" aria-label="Live">
+  <aside id="live" aria-label="Live">
+    <button id="live-close" class="icon" aria-label="Close Live"><svg><use href="#i-close"/></svg></button>
     <section><h2>Right now</h2><ol id="steps"><li class="quiet">Nothing is running.</li></ol></section>
     <section id="coming" hidden><h2>Coming up</h2><ul id="reminders"></ul></section>
     <section><h2>Your machines</h2>
@@ -233,6 +243,7 @@
     <article>
       <h3>You</h3>
       <label class="field">Your name<input id="your-name" maxlength="40" autocomplete="off" placeholder="What Cauta calls you"></label>
+      <label class="field">Your town<input id="your-town" maxlength="40" autocomplete="off" placeholder="For the weather"></label>
       <label class="field">Your Chrome profile<input id="your-chrome" maxlength="40" autocomplete="off" placeholder="The name Chrome shows"></label>
       <p id="your-note">Web pages and videos open in this profile. The Mac app and every browser share these settings.</p>
     </article>

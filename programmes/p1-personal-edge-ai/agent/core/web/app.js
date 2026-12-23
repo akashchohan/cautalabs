@@ -75,14 +75,15 @@ function setState(state, words) {
   mood();
 }
 
+const calmly = matchMedia("(prefers-reduced-motion: reduce)");
+const SPRING = getComputedStyle(document.documentElement).getPropertyValue("--spring");
 // The ring shows what Cauta is doing. It sits in the middle at the start, and beside the text later.
-let inMyVoice = false, mineUntil = 0; // until then, what is heard may be Cauta with a copy of your voice
+let inMyVoice = false; // does it speak with a copy of your voice? Then the ears close until it is silent again
 function mood() {
   const state = document.body.dataset.state;
   ring.state = playing ? "speaking" : waiting ? "idle" : state === "idle" && listening ? "listening" : state;
   // The ears must know, because Cauta's own voice can reach the microphone, above all when it is a copy of yours.
   const speaks = playing > 0 && (inMyVoice ? "speaking mine" : "speaking");
-  if (playing && inMyVoice) mineUntil = Infinity; else if (mineUntil === Infinity) mineUntil = performance.now() + 3000;
   if (listening && listening.speaks !== speaks && listening.line.readyState === WebSocket.OPEN) {
     listening.speaks = speaks;
     listening.line.send(speaks || "quiet");
@@ -95,11 +96,15 @@ function showWelcome(on) {
 }
 // There is one ring: in the voice window, in the middle of an empty page, or beside the text.
 function placeRing() {
-  const ringButton = byId("mic");
+  const ringButton = byId("mic"), from = ringButton.getBoundingClientRect();
   if (!byId("talk").hidden) byId("talk-stage").append(ringButton);
   else if (!byId("welcome").hidden) byId("stage").append(ringButton);
   else document.querySelector(".box").prepend(ringButton);
   ring.restart();
+  const to = ringButton.getBoundingClientRect(); // it glides there
+  if (apart || !from.width || !to.width || calmly.matches || Math.hypot(from.x - to.x, from.y - to.y) < 8) return;
+  const x = from.x + from.width / 2 - to.x - to.width / 2, y = from.y + from.height / 2 - to.y - to.height / 2;
+  ringButton.animate([{ transform: `translate(${x}px, ${y}px) scale(${from.width / to.width})` }, { transform: "none" }], { duration: 650, easing: SPRING });
 }
 
 // Live: each thing Cauta does, with the second it happened.
@@ -130,8 +135,16 @@ function split(text) {
 
 // Shows headings, lists, tables, **bold**, `code`, links and code blocks. Everything else stays as typed.
 function write(element, text) {
-  element.replaceChildren();
-  text = unspoken(text);
+  const fresh = make("div");
+  draw(fresh, unspoken(text));
+  const now = [...fresh.childNodes], before = [...element.childNodes].filter(part => part.className !== "photo");
+  now.forEach((part, i) => { // only what changed is put in, so an answer that grows stands still
+    if (!before[i]) element.append(part);
+    else if (!before[i].isEqualNode(part)) before[i].replaceWith(part);
+  });
+  before.slice(now.length).forEach(part => part.remove());
+}
+function draw(element, text) {
   text.split(/```[^\n]*\n([\s\S]*?)(?:```|$)/).forEach((part, i) => {
     if (i % 2) element.append(code(part.trimEnd())); else writeLines(element, part);
   });
@@ -304,7 +317,31 @@ document.querySelector("main").addEventListener("scroll", event => {
   byId("newest").hidden = !byId("welcome").hidden || scrollHeight - scrollTop - clientHeight < 400;
 }, { passive: true });
 byId("newest").addEventListener("click", () => toBottom());
-const toBottom = () => document.querySelector("main").scrollTo({ top: 1e9, behavior: "smooth" });
+const page = document.querySelector("main");
+let sticks = true; // it follows the newest words, until you scroll up to read
+const toBottom = () => { sticks = true; page.scrollTo({ top: 1e9, behavior: "smooth" }); };
+for (const act of ["wheel", "touchmove"]) page.addEventListener(act, () => (sticks = page.scrollHeight - page.scrollTop - page.clientHeight < 60), { passive: true });
+
+// Words come in lumps. They are shown as an even stream, about a third of a second behind.
+function streamer(show) {
+  let words = "", at = 0, before = 0, asked = 0;
+  const step = now => {
+    const left = words.length - at, rate = Math.max(60, left * 3.2);
+    at = Math.min(words.length, at + rate * Math.min(0.1, (now - before) / 1000));
+    before = now;
+    show(words.slice(0, Math.floor(at)));
+    if (sticks) page.scrollTop = 1e9;
+    asked = at < words.length ? requestAnimationFrame(step) : 0;
+  };
+  return {
+    add(all) {
+      words = all;
+      if (document.hidden || calmly.matches) { at = words.length; return show(words); } // nobody is watching
+      if (!asked) { before = performance.now(); asked = requestAnimationFrame(step); }
+    },
+    stop() { cancelAnimationFrame(asked); asked = 0; },
+  };
+}
 
 /* ---- Sending ---- */
 
@@ -335,6 +372,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   byId("tell").textContent = "";
   hush();
   talking = spoken || isSpeaking();
+  const stream = streamer(words => write(answer, words));
   let soFar = "", over = false, picture = null, ignored = false, firstWords = 0;
   // A person hums while thinking. So does Cauta, when the first words take longer than a moment.
   const thinking = setTimeout(() => !soFar && !turn.hidden && hum(), 1000);
@@ -383,18 +421,19 @@ async function send(text, spoken = false, overheard = null, instead = null) {
           open.addEventListener("click", () => openMemory(line.name));
           turn.append(open);
         } else if (line.type === "photo") {
-          picture = make("img");
+          picture = make("img", "photo");
           Object.assign(picture, { src: `data:image/jpeg;base64,${line.data}`, alt: "Photo from Cauta's camera" });
           answer.replaceChildren(picture, waiting);
         } else if (line.type === "words") {
           soFar += line.text;
           firstWords ||= performance.now();
           showSpeed(turn, soFar, firstWords);
-          write(answer, split(soFar).words);
-          if (picture) answer.prepend(picture);
+          waiting.remove();
+          stream.add(split(soFar).words);
           sayNewSentences(split(soFar).words);
         } else if (line.type === "done") {
           showCamera(line.camera);
+          stream.stop();
           over = true;
           addStep("Done");
           finishTurn(turn, line.command, performance.now() - start);
@@ -404,13 +443,14 @@ async function send(text, spoken = false, overheard = null, instead = null) {
           if (sources.length && talking) say("I've put the results on your screen.");
         }
       }
-      toBottom();
+      if (!soFar) toBottom();
     }
     if (!over) throw new Error("The connection closed early. Reload to see the saved answer.");
   } catch (error) {
     answer.append(make("p", "", `Something went wrong: ${error.message}`));
   }
   clearTimeout(thinking);
+  stream.stop();
   waiting.remove();
   busy = false;
   cutAt = "";
@@ -418,7 +458,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   setState("idle", !listening || waiting ? (waiting ? hint() : "Ready") : ignored ? "Listening. That wasn't for me" : "Listening");
   if (ignored) byId("hear").textContent = "";
   showSend();
-  toBottom();
+  if (sticks) toBottom();
   showStatus();
   showReminders().catch(() => {});
 }
@@ -491,7 +531,7 @@ byId("form").addEventListener("submit", event => {
   sendNext(text);
 });
 document.querySelectorAll(".ideas button").forEach(idea =>
-  idea.addEventListener("click", () => busy || sendNext(idea.textContent)));
+  idea.addEventListener("click", () => busy || sendNext(idea.dataset.say)));
 
 /* ---- Reading aloud. The natural voice is made on the Mac; the others are stored on this device. ---- */
 
@@ -719,6 +759,15 @@ function speakers() {
       meter.connect(way);
       output.player = Object.assign(new Audio(), { srcObject: way.stream, autoplay: true });
     }
+    audio.audioWorklet?.addModule("/web/mic.js").then(() => { // the ears take what it plays out of what they hear
+      const tap = output.tap = new AudioWorkletNode(audio, "played", { numberOfOutputs: 0 });
+      meter.connect(tap);
+      tap.port.onmessage = ({ data }) => {
+        if (listening?.webcam && listening.line.readyState === WebSocket.OPEN) {
+          listening.line.send(`played ${data.at} ${Math.round(audio.currentTime * 16000)} ${btoa(String.fromCharCode(...new Uint8Array(data.sound)))}`);
+        }
+      };
+    }).catch(() => {});
     useSpeaker();
     inApp?.postMessage("wake");
   }
@@ -940,7 +989,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   const mic = audio && new AudioWorkletNode(audio, "mic");
   const source = audio?.createMediaStreamSource(stream);
   source?.connect(mic);
-  listening = { line, audio, stream, source, mic }; // held here, or Safari's engine clears them away while they work
+  listening = { line, audio, stream, source, mic, webcam }; // held here, or Safari's engine clears them away while they work
   byId("mic").setAttribute("aria-pressed", !waiting);
   if (!waiting) lastTalk = performance.now();
   justOpened = !waiting; // you pressed the button, so the first sentence is for Cauta
@@ -1074,15 +1123,10 @@ function heard(partial, final, sure = true) {
   }
   clearTimeout(almost);
   const talkingNow = playing > 0, halt = HALT.test(text);
-  if (performance.now() < mineUntil && !halt) { // the voice says nothing now, so the words must be clearly not its own
-    const own = new Set(spokenLately), fresh = words.filter(word => !own.has(word)).length;
-    if (isEcho(words) || (talkingNow && fresh < 3)) return;
-  }
   if (talkingNow && (halt ? spokenLately.slice(-40).includes(words.at(-1)) : isEcho(words))) return;
   if (question) { // it waits for your yes. A yes counts only from a voice it knows
     if (final && NO.test(text)) question.answer("no");
     else if (final && YES.test(text) && sure) knowsVoice ? question.answer("yes") : setState("cloud", "Press Yes. By voice it works once I know your voice");
-    else if (final && YES.test(text)) setState("cloud", "Say yes once more, or press it");
     if (final || YES.test(text) || NO.test(text)) return;
   }
   const meant = meantForCauta(text);
@@ -1527,7 +1571,7 @@ function tag(id, words, kind = "") {
   byId(id).className = `tag ${kind}`;
 }
 
-for (const name of ["name", "chrome"]) byId(`your-${name}`).addEventListener("change", async event => {
+for (const name of ["name", "town", "chrome"]) byId(`your-${name}`).addEventListener("change", async event => {
   await ask("/owner", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [name]: event.target.value }) }).catch(error => (byId("your-note").textContent = error.message));
   showStatus();
 });
@@ -1547,7 +1591,7 @@ async function showStatus() {
     showFull(status.context);
     fill("control", ["ask", "full"], status.control, value => value === "ask" ? "Ask me first" : "Full control");
     byId("control-note").textContent = CONTROL[status.control];
-    for (const name of ["name", "chrome"]) if (document.activeElement !== byId(`your-${name}`)) byId(`your-${name}`).value = status[name] ?? "";
+    for (const name of ["name", "town", "chrome"]) if (document.activeElement !== byId(`your-${name}`)) byId(`your-${name}`).value = status[name] ?? "";
     byId("model-name").textContent = title(status.model);
     const gemini = status.gemini.state;
     tag("gemini-state", gemini, gemini === "signed in" ? "" : "off");
@@ -1648,11 +1692,16 @@ function showTheme(theme = localStorage.getItem("theme") ?? "auto") {
 systemLight.addEventListener("change", () => showTheme());
 showTheme();
 
+const small = matchMedia("(max-width: 62rem)"); // then Live lies over the page, and is not opened by itself
 function showLive(on) {
   document.body.classList.toggle("live", on);
   byId("open-live").setAttribute("aria-pressed", on);
-  localStorage.setItem("live", on ? "yes" : "no");
+  if (!small.matches) localStorage.setItem("live", on ? "yes" : "no");
 }
+small.addEventListener("change", () => small.matches && showLive(false));
+byId("live-close").addEventListener("click", () => showLive(false));
+byId("state-button").addEventListener("click", () => showLive(!document.body.classList.contains("live")));
+page.addEventListener("click", () => small.matches && showLive(false));
 // On a small computer such as the Pi the background stands still, so the rest stays smooth.
 if (navigator.hardwareConcurrency <= 4) document.body.classList.add("calm");
 showLive((localStorage.getItem("live") ?? (innerWidth > 1200 ? "yes" : "no")) === "yes" && innerWidth > 992);
@@ -1791,7 +1840,8 @@ async function openChat(number) { // without a number: a new one
     setState("idle", listening ? hint() : "Ready");
     byId("chats").close();
     showStatus();
-    box.focus();
+    showGlance().catch(() => {});
+    if (matchMedia("(hover: hover)").matches) box.focus(); // on a phone the keyboard would jump up
   } catch (error) {
     byId("state").textContent = error.message;
   }
@@ -1855,6 +1905,74 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
   setTimeout(() => (button.textContent = "Copy"), 2000);
 }));
 
+/* ---- At a glance: a few small facts on the start page. ---- */
+
+async function showGlance() {
+  if (byId("welcome").hidden) return;
+  drawGlance(JSON.parse(localStorage.getItem("glance") ?? "{}")); // at once, as it was last time
+  const now = await (await ask("/glance")).json();
+  localStorage.setItem("glance", JSON.stringify(now));
+  drawGlance(now);
+}
+let glanced = "";
+function drawGlance({ weather, lamp: light, reminder }) {
+  const looks = JSON.stringify([weather, light, reminder]);
+  if (looks === glanced) return;
+  glanced = looks;
+  const facts = [];
+  const add = (icon, words, detail, act) => {
+    const fact = make("button", "fact");
+    fact.innerHTML = `<svg><use href="#${icon}"/></svg><span></span><small></small>`;
+    fact.children[1].textContent = words;
+    fact.children[2].textContent = detail;
+    fact.addEventListener("click", act);
+    facts.push(fact);
+    return fact;
+  };
+  if (weather) add(/rain|drizzle|shower|thunder/.test(weather.sky) ? "i-rain" : /clear/.test(weather.sky) ? "i-sun" : "i-cloudy", `${weather.now}°`, `${title(weather.sky)}, up to ${weather.high}°`, () => busy || sendNext("What will the weather be like today?"));
+  if (light) {
+    const fact = add("i-light", light.on ? title(light.colour || "On") : "Light off", light.on ? `${light.brightness}%` : "Tap to switch on", async () => { await lamp({ on: !light.on }); showGlance(); });
+    fact.style.setProperty("--lamp", light.on ? LAMPS[light.colour] ?? "#ffd9a0" : "transparent");
+  }
+  if (reminder) add("i-clock", new Date(reminder.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), reminder.text, () => showLive(true));
+  byId("glance").replaceChildren(...facts);
+}
+setInterval(() => document.hidden || showGlance().catch(() => {}), 300000);
+
+/* ---- On a phone ---- */
+
+// iPhones draw the keyboard over the page. The page then ends above it, and the menu makes room.
+const seen = window.visualViewport;
+function fitKeyboard() {
+  const covered = innerHeight - seen.height - seen.offsetTop, open = innerWidth < 640 && document.activeElement === box && seen.height < screen.height * 0.75;
+  document.documentElement.style.setProperty("--keyboard", `${open ? Math.max(0, covered) : 0}px`);
+  document.body.classList.toggle("typing", open);
+  if (open) scrollTo(0, 0);
+}
+if (seen) for (const change of ["resize", "scroll"]) seen.addEventListener(change, fitKeyboard);
+box.addEventListener("blur", () => setTimeout(fitKeyboard, 50));
+
+// Windows rise from the bottom there. Pull one down by its top to close it.
+document.querySelectorAll("dialog").forEach(dialog => {
+  let start = null, moved = 0;
+  dialog.addEventListener("pointerdown", event => {
+    if (innerWidth >= 640 || event.target.closest("button, input, textarea, select, a, #stick, .view")) return;
+    if (event.clientY - dialog.getBoundingClientRect().top < 70) start = event.clientY;
+  });
+  dialog.addEventListener("pointermove", event => {
+    if (start === null) return;
+    moved = Math.max(0, event.clientY - start);
+    dialog.style.cssText = `transition: none; translate: 0 ${moved}px`;
+  });
+  for (const end of ["pointerup", "pointercancel"]) dialog.addEventListener(end, () => {
+    if (start === null) return;
+    dialog.style.cssText = "";
+    if (moved > 110) dialog.close();
+    start = null;
+    moved = 0;
+  });
+});
+
 /* ---- Start ---- */
 
 (async () => {
@@ -1867,5 +1985,6 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
   const hour = new Date().getHours();
   byId("hello").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
   showTurns(commands);
+  showGlance().catch(() => {});
   waitForName();
 })();

@@ -37,7 +37,7 @@ class CoreTest(AioHTTPTestCase):
         await self.client.post("/login", data={"password": GOOD})
 
     async def test_nothing_works_without_the_token(self):
-        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("GET", "/light"), ("PUT", "/light"), ("GET", "/conversations"), ("POST", "/conversations"), ("POST", "/stop"), ("DELETE", "/voice-print"), ("GET", "/news"), ("GET", "/reminders"), ("DELETE", "/reminders/1"), ("GET", "/web/app.js")]:
+        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("GET", "/glance"), ("GET", "/light"), ("PUT", "/light"), ("GET", "/conversations"), ("POST", "/conversations"), ("POST", "/stop"), ("DELETE", "/voice-print"), ("GET", "/news"), ("GET", "/reminders"), ("DELETE", "/reminders/1"), ("GET", "/web/app.js")]:
             reply = await self.client.request(method, path)
             self.assertEqual(reply.status, 401, path)
         reply = await self.client.post("/login", data={"password": "wrong"})
@@ -897,6 +897,27 @@ class CoreTest(AioHTTPTestCase):
             before = len(asked)
             await asyncio.sleep(0.2)
             self.assertEqual(len(asked), before)
+
+    async def test_at_a_glance(self):
+        await self.log_in()
+        self.assertEqual(await (await self.client.get("/glance")).json(), {})  # no town, no light, no reminder: nothing, and no error
+        await self.client.put("/owner", json={"town": "Reading, United Kingdom"})
+
+        class Lamp:
+            async def look(self):
+                return {"on": True, "brightness": 30, "colour": "blue"}
+
+        async def sky(town):
+            return {"now": 6, "sky": "cloudy", "high": 12} if town == "Reading, United Kingdom" else None
+
+        with patch.dict(self.client.app._state, {LIGHT: Lamp()}), patch("core.app.sky_over", sky):
+            seen = await (await self.client.get("/glance")).json()
+        self.assertEqual((seen["weather"]["now"], seen["lamp"]["colour"]), (6, "blue"))
+
+    async def test_browsers_ask_for_changed_files(self):
+        await self.log_in()
+        for path in ("/", "/web/app.js"):
+            self.assertEqual((await self.client.get(path)).headers["Cache-Control"], "no-cache")
 
     async def test_the_light_button(self):
         await self.log_in()

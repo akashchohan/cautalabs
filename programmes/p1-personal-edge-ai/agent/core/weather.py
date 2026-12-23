@@ -2,6 +2,7 @@
 open-meteo.com, free for personal use, no account (its data is CC BY 4.0). It gets the name of the place, nothing else."""
 
 import asyncio
+import time
 
 import aiohttp
 
@@ -38,6 +39,22 @@ def tell(place: dict, seen: dict) -> str:
     for day, code, low, high, rain in zip(days["time"], days["weather_code"], days["temperature_2m_min"], days["temperature_2m_max"], days["precipitation_probability_max"]):
         lines.append(f"{day}: {SKY.get(code, 'unclear')}, {low:.0f} to {high:.0f} °C, rain {rain}%")
     return "\n".join(lines) + "\nLive from open-meteo.com. Say only what they asked for."
+
+
+_seen: dict[str, tuple[float, dict]] = {}  # each town's weather and when it was asked for
+
+
+async def sky_over(town: str) -> dict | None:
+    """The weather in a few words, asked for at most every ten minutes."""
+    if town not in _seen or time.monotonic() - _seen[town][0] > 600:
+        name, _, country = town.partition(",")
+        if not (place := pick((await _get(PLACES, name=name, count=10, language="en")).get("results", []), country)):
+            return None
+        seen = await _get(FORECAST, latitude=place["latitude"], longitude=place["longitude"], timezone="auto", forecast_days=1,
+                          current="temperature_2m,weather_code", daily="temperature_2m_max")  # fmt: skip
+        now = seen["current"]
+        _seen[town] = time.monotonic(), {"now": round(now["temperature_2m"]), "sky": SKY.get(now["weather_code"], "unclear"), "high": round(seen["daily"]["temperature_2m_max"][0])}
+    return _seen[town][1]
 
 
 async def weather(name: str, country: str = "") -> str:

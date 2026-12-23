@@ -31,6 +31,18 @@ class WeatherTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("England", await self.ask([OTHER, READING], "Reading", "United Kingdom"))
         self.assertIn("England", await self.ask([OTHER, READING], "Reading", "gb"))
 
+    async def test_the_start_page_asks_only_now_and_then(self):
+        asked = []
+
+        async def get(url, **what):
+            asked.append(url)
+            return {"results": [OTHER, READING]} if url == weather.PLACES else SEEN
+
+        with patch.object(weather, "_get", get), patch.dict(weather._seen, clear=True):
+            for _ in range(2):
+                self.assertEqual(await weather.sky_over("Reading, United Kingdom"), {"now": 6, "sky": "cloudy", "high": 12})
+        self.assertEqual(len(asked), 2)
+
     async def test_a_misheard_name(self):
         self.assertIn("misheard", await self.ask([], "Redding", "United Kingdom"))
 

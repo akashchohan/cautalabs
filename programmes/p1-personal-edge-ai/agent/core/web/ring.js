@@ -23,7 +23,7 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
   const ask = next => (canvas.ownerDocument.defaultView ?? window).requestAnimationFrame(next);
 
   function draw(now) {
-    if (canvas.ownerDocument.hidden || Math.abs(now - before) < (ring.state === "idle" ? 80 : 32)) return; // 30 pictures a second are enough, and 12 while it rests
+    if (canvas.ownerDocument.hidden || Math.abs(now - before) < (ring.state === "idle" ? 30 : 14)) return; // 60 pictures a second, and 30 while it rests
     const step = Math.max(0, Math.min(.1, (now - before) / 1000));
     before = now;
     const size = Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio));
@@ -40,12 +40,16 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
     glow.addColorStop(0, "#46b7ff00"); glow.addColorStop(.42, `rgb(79 192 255 / ${.24 + loud * .4})`); glow.addColorStop(1, "#46b7ff00");
     pen.fillStyle = glow;
     pen.fillRect(0, 0, size, size);
+    const core = pen.createRadialGradient(middle, middle - radius * .3, 0, middle, middle, radius); // a breath of light inside, brighter with the voice
+    core.addColorStop(0, `rgb(140 190 255 / ${.1 + loud * .5})`); core.addColorStop(.7, `rgb(120 110 255 / ${.05 + loud * .25})`); core.addColorStop(1, "#7c6cff00");
+    pen.fillStyle = core;
+    pen.fillRect(0, 0, size, size);
     pen.lineJoin = "round";
     WAVES.forEach((wave, number) => {
       const deep = radius * (depth * 1.6 + loud * .3);
       pen.beginPath();
-      for (let i = 0; i <= 90; i++) {
-        const at = i / 90 * Math.PI * 2;
+      for (let i = 0; i <= 160; i++) {
+        const at = i / 160 * Math.PI * 2;
         const far = radius + deep * Math.sin(3 * at + wave.phase + time * (number % 2 ? -1 : 1)) * (.6 + .4 * Math.cos(at - wave.phase + time * .6));
         pen.lineTo(middle + far * Math.cos(at + angle), middle + far * Math.sin(at + angle));
       }

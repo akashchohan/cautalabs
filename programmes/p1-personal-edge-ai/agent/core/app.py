@@ -35,6 +35,7 @@ from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
 from core.room import RoomError, RoomMicrophone, loudness
 from core.tools import Tools, clock, play
+from core.weather import sky_over
 
 WEB = Path(__file__).parent / "web"
 COOKIE = "cauta_token"
@@ -73,7 +74,7 @@ PASSWORD = web.AppKey("password", Path)
 EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry Pi", "Jetson", "Tailscale", "YouTube",
             "Codex", "Antigravity", "Finder", "Safari", "Chrome", "BBC", "Freeform", "Downloads", "tab", "window", "scroll", "Chrome profile", "AirPods"]  # fmt: skip
 SHARED = ("voice", "speak", "loud", "pace", "answer-when", "wake", "theme")  # choices every page follows
-OWNER = ("name", "chrome")
+OWNER = ("name", "chrome", "town")
 # Put before a sentence that the open microphone picked up without the name "Cauta" in it.
 OVERHEARD = (
     "(The open microphone picked this up without your name in it, {since}. First judge this sentence alone, whatever "
@@ -199,6 +200,12 @@ def stay_logged_in(app: web.Application, response: web.StreamResponse) -> None:
     # httponly: scripts on the page cannot read it.
     # samesite=Strict: other websites cannot make the browser send it.
     response.set_cookie(COOKIE, app[TOKEN], max_age=THIRTY_DAYS, httponly=True, samesite="Strict")
+
+
+async def always_fresh(request: web.Request, reply: web.StreamResponse) -> None:
+    """The browser asks each time whether a file changed. Without this it mixed an old page with a new program."""
+    if request.path == "/" or request.path.startswith("/web/"):
+        reply.headers["Cache-Control"] = "no-cache"
 
 
 async def show_page(request: web.Request) -> web.FileResponse:
@@ -366,6 +373,20 @@ async def light_panel(request: web.Request) -> web.Response:
         raise web.HTTPServiceUnavailable(text=str(error)) from None
     except (ValueError, AttributeError):
         raise web.HTTPBadRequest(text="Send on, brightness or colour") from None
+
+
+async def glance(request: web.Request) -> web.Response:
+    """A few facts for the start page: the weather in the owner's town, the light, the next reminder. What fails is left out."""
+    app = request.app
+
+    async def light() -> dict:
+        async with asyncio.timeout(2):
+            return await app[LIGHT].look()
+
+    town = app[STORE].setting("town")
+    sky, lamp = await asyncio.gather(sky_over(town) if town else asyncio.sleep(0), light(), return_exceptions=True)
+    facts = {"weather": sky, "lamp": lamp, "reminder": next(iter(app[REMINDERS].coming()), None)}
+    return web.json_response({name: fact for name, fact in facts.items() if isinstance(fact, dict)})
 
 
 async def use_camera(camera: Camera, action: str, send: Send) -> str:
@@ -889,6 +910,10 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     if message.data == "quiet":  # its answer may hold the names you say next
                         ears.send(number, {"names": expected_words(request.app)})
                     continue
+                if message.data.startswith("played "):  # what it plays just now, so the ears can take it out
+                    _, at, now, played = message.data.split(" ")
+                    ears.send(number, {"played": played, "at": int(at), "now": int(now)})
+                    continue
                 if message.data in ("mute", "unmute"):
                     deaf["muted"] = message.data == "mute"
                     continue
@@ -977,7 +1002,7 @@ async def save_owner(request: web.Request) -> web.Response:
     for name in OWNER:
         if name in wish:
             value = " ".join(str(wish[name]).split())
-            if not re.fullmatch(r"[\w .'’&()-]{0,40}", value):
+            if not re.fullmatch(r"[\w .,'’&()-]{0,40}", value):
                 raise web.HTTPBadRequest(text="Use up to 40 letters")
             request.app[STORE].save_setting(name, value)
     request.app[MAC].always = {"profile": request.app[STORE].setting("chrome")}
@@ -1201,6 +1226,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
         save_session=lambda session: keep_session(app[STORE], "claude", session),
         tools=app[TOOLS].command,
     )
+    app.on_response_prepare.append(always_fresh)
     app.on_startup.append(warm_up)
     app.on_cleanup.append(close_all)
     app.router.add_get("/login", show_login)
@@ -1212,6 +1238,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/commands", add_command)
     app.router.add_get("/status", show_status)
     app.router.add_put("/choice/{name}/{value}", save_choice)
+    app.router.add_get("/glance", glance)
     app.router.add_get("/light", light_panel)
     app.router.add_put("/light", light_panel)
     app.router.add_post("/camera/aim", aim_camera)
