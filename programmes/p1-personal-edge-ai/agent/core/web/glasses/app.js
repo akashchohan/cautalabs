@@ -14,6 +14,7 @@ const stand = pretend && await import("./pretend.js"); // first, because Even's 
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
+const VERSION = "0.4.3"; // the same as in glasses/app.json
 const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, TOGETHER_MS = 60000;
 const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7;
 
@@ -105,7 +106,7 @@ function look() { // {plan, head, body, foot, mood, sign}
   if (question) return words(mine ? "Cauta" : "May I?", [question.text, question.detail].filter(Boolean).map(drawable).flatMap(text => lines(text)).slice(0, 8).join("\n"), yes ? "     No          ▶ Yes" : "▶ No             Yes");
   if (talk && !answerStays()) {
     if (flow && !talk.words && Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: `○ Listening   ${timeNow()}`, mood: "gone" };
-    return words(talk.place ? "Where to?" : "Listening", lines(drawable(talk.words || (talk.place ? "Say a place, a street,\nor something like \"a pharmacy\"." : ""))).slice(-8).join("\n") || " ", "Press to stop", "listening");
+    return words(!talk.pieces ? "One moment" : talk.place ? "Where to?" : "Listening", lines(drawable(talk.words || (talk.place ? "Say a place, a street,\nor something like \"a pharmacy\"." : ""))).slice(-8).join("\n") || " ", "Press to stop", talk.pieces ? "listening" : "still");
   }
   if (now.note && now.note !== noteSeen) return words("Reminder", lines(drawable(now.note)).slice(0, 8).join("\n"), "Press when seen");
   if (reader) {
@@ -278,48 +279,74 @@ async function paintAlong() {
 
 // ---- Talking ----
 
-let microphone = false;
-async function needMicrophone() { // open exactly while a question or a long talk needs it
-  const wanted = !!(talk || keeper.now);
-  if (wanted === microphone) return true;
-  microphone = wanted;
-  return await Promise.resolve(wanted ? bridge.audioControl(true, sdk.AudioInputSource?.Glasses ?? "glasses") : bridge.audioControl(false)).catch(() => false) !== false || !wanted;
+// The microphone of the glasses stays on while you talk with Cauta, also between two sentences, because switching it is what
+// goes wrong. Sound leaves the phone only while it listens. iOS can stop it at any time without a word (a locked phone,
+// another app), so what counts is whether sound arrives; if not, it is switched off and on again.
+let microphone = false, soundAt = 0, retries = 0, switching = Promise.resolve(true);
+const turnMicrophone = on => Promise.race([Promise.resolve().then(() => on ? bridge.audioControl(true, sdk.AudioInputSource?.Glasses ?? "glasses") : bridge.audioControl(false)).catch(() => false), rest(3000).then(() => false)]);
+function needMicrophone(again = false) { // one change after the other, so that a late "off" never beats an "on"
+  return switching = switching.then(async () => {
+    const wanted = !!(talk || flow || keeper.now);
+    if (again && wanted) { await turnMicrophone(false); microphone = false; }
+    if (wanted === microphone) return true;
+    const fine = await turnMicrophone(wanted) !== false;
+    microphone = wanted && fine;
+    if (wanted) soundAt = Date.now();
+    return fine || !wanted;
+  });
+}
+function watchMicrophone() {
+  needMicrophone();
+  if (!talk && !keeper.now || Date.now() - soundAt < 2500) return;
+  if (talk && ++retries > 3) { const { place } = talk; flow = false; endTalk("no sound"); retries = 0; return trouble(`No sound comes from your glasses.\nOpen the Even app on your iPhone's screen, then press ${place ? "" : "your ring "}again.`); }
+  soundAt = Date.now();
+  needMicrophone(true);
 }
 async function listen(place = "", pressed = false) {
   if (lost && !place) return trouble("No line to your Pi just now. Writing a talk down and the way go on without it.");
   const line = new WebSocket(`${base.replace(/^http/, "ws")}/glasses/listen?page=${PAGE}&phone=1`, ["cauta", key]);
   line.binaryType = "arraybuffer";
-  const own = talk = { line, words: "", place };
+  const own = talk = { line, words: "", place, pressed, began: Date.now(), pieces: 0, peak: 0 };
   menus = []; reader = null; now.mood === "done" || (page = 0);
   const since = Date.now() - spokeAt;
-  let silence = setTimeout(() => { if (talk === own) { flow = false; endTalk(); } }, flow && !place ? NOBODY_MS : NO_WORDS_MS);
-  line.onopen = () => { line.send("mine"); if (pressed) line.send("pressed"); };
+  let silence = setTimeout(() => { if (talk === own) { flow = false; endTalk("nobody spoke"); } }, flow && !place ? NOBODY_MS : NO_WORDS_MS);
+  const late = setTimeout(() => { if (talk === own && !own.opened) line.close(); }, 6000);
+  line.onopen = () => { own.opened = Date.now() - own.began; line.send("mine"); if (pressed) line.send("pressed"); };
   line.onmessage = ({ data }) => {
     const { partial, final, error, other } = JSON.parse(data);
     if (talk !== own) return;
-    if (error) { endTalk(); return trouble(error); }
-    if (other) { talk.words = flow ? "" : "(Someone else spoke)"; return draw(); }
+    if (error) { endTalk("ears away"); return trouble(error); }
+    if (other) { own.others = (own.others ?? 0) + 1; talk.words = flow ? "" : "(Someone else spoke)"; return draw(); }
     if (partial ?? final) { clearTimeout(silence); talk.words = partial ?? final; lastChange = Date.now(); draw(); }
     if (final) {
       const words = final.trim();
-      endTalk(true);
+      own.heard = true;
+      endTalk("", true);
       if (BYE.test(words.toLowerCase().replace(/[.,!?]+/g, ""))) { flow = false; return goHome(); }
       if (flow && since > TOGETHER_MS && !/cauta/i.test(words)) return say(words, { overheard: Math.round(since / 1000) }); // perhaps it was meant for somebody else
       if (words) place ? guide(words.replace(/^(take me |guide me |go )?to /i, "").replace(/[.?!]+$/, ""), place) : say(words);
     }
   };
-  line.onclose = () => { clearTimeout(silence); if (talk === own) endTalk(); };
+  line.onclose = () => {
+    clearTimeout(silence); clearTimeout(late);
+    if (talk !== own) return;
+    endTalk(own.opened === undefined ? "no line" : "line closed");
+    if (own.opened === undefined) { flow = false; trouble("I can't reach your Pi to hear you. Is Tailscale on?"); }
+  };
   draw();
-  if (!await needMicrophone() && talk === own) { endTalk(); trouble("The microphone did not start."); }
+  if (!await needMicrophone()) await needMicrophone(true); // if that fails too, watchMicrophone goes on trying
 }
+// How a listening went, in numbers and never in words, so that "it does not hear me" can be looked into on the Pi.
+const note = facts => { if (key && !lost) send("/note", "POST", { version: VERSION, ...facts }).catch(() => { }); };
 const BYE = /^((ok|okay|alright|thanks|thank you|cauta|and|so|well) )*(stop listening|stop|good ?bye|bye( bye)*|good ?night|see you( later| soon| tomorrow)?|that's (all|it)|that is all|go to sleep)( (cauta|thanks|thank you|now|for now))*$/;
 const talkOn = () => { flow = true; spokeAt = Date.now(); listen("", true); };
 function carryOn() { // listen again as soon as the answer is there and nothing else is open
   const free = !talk && !asking && !keeper.now && !music && !menus.length && !reader && !mine && !now.ask && !problem && !lost && key;
   if (flow && free && (now.mood === "done" || now.mood === "rest" || awayAt === now.number)) listen();
 }
-function endTalk(keepIt = false) {
+function endTalk(why = "", keepIt = false) {
   const { line } = talk ?? {};
+  if (talk) note({ why, ms: Date.now() - talk.began, opened: talk.opened, first: talk.first, pieces: talk.pieces, peak: talk.peak, pressed: talk.pressed, heard: !!talk.heard, others: talk.others ?? 0, role: talk.role, hidden: document.hidden, retries });
   talk = null;
   needMicrophone();
   line?.close();
@@ -631,6 +658,12 @@ bridge.onEvenHubEvent(event => {
   if (sound) {
     const bytes = sound instanceof Uint8Array ? sound : new Uint8Array(sound);
     keeper.hear(bytes);
+    soundAt = Date.now(); retries = 0;
+    if (talk) {
+      if (!talk.pieces++) { talk.first = soundAt - talk.began; draw(); }
+      const wave = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let at = 0; at + 1 < bytes.byteLength; at += 64) talk.peak = Math.max(talk.peak, Math.abs(wave.getInt16(at, true)));
+    }
     const role = event.audioEvent.speakerRole ?? "unknown"; // who speaks: the wearer, or somebody else
     if (talk?.line.readyState === WebSocket.OPEN && talk.role !== role) talk.line.send(`role ${talk.role = role}`);
     if (talk?.line.readyState === WebSocket.OPEN) { talk.early?.forEach(piece => talk.line.send(piece)); talk.early = null; talk.line.send(bytes); } else if (talk) (talk.early ??= []).push(bytes); // the first words, while the line opens
@@ -647,7 +680,7 @@ bridge.onEvenHubEvent(event => {
   else if (kind === 2) turn(1);
   else if (kind === 3) twice();
   else if (kind === 9) { if (!talk && key) { problem = ""; openMenu(); } }
-  else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; shown = {}; painted = {}; failed = 0; glance(); draw(); if (keeper.now) { microphone = false; needMicrophone(); } } // back in front: ask at once
+  else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; shown = {}; painted = {}; failed = 0; glance(); draw(); needMicrophone(true); } // back in front: ask at once
   else if ([5, 6, 7].includes(kind)) { flow = false; if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
 });
 const power = state => { const battery = state?.batteryLevel ?? worn.battery; if (battery !== worn.battery) { worn = { battery }; draw(); } };
@@ -670,7 +703,7 @@ setInterval(() => {
   if ((menus.length || music) && !reader && Date.now() - lastChange > 60000) { menus = []; music = null; }
   if (view.plan === "home" && Date.now() - glancedAt > 60000) glance();
   carryOn();
-  if (keeper.now && Date.now() - keeper.now.heardAt > 4000) { microphone = false; needMicrophone(); } // the phone took it away for a while
+  watchMicrophone();
   draw();
 }, 1000);
 let glancedAt = 0;

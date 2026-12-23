@@ -575,6 +575,8 @@ class Listener:
         if len(HINDI.findall(text)) > 1 and len(text.split()) <= 6 * self._speech() + 2:
             return text
         text = with_name(self._in_english(text))
+        if self.worn and self.roles["self"] > 15 and self._wearer() and 1 < len(text.split()) <= 4 * self._speech() + 2:
+            return text  # half a second or more of the wearer's own voice, says the Even app
         return text if SHORT.fullmatch(text) else ""
 
     def _is_called(self, text: str, sound: np.ndarray) -> bool:
@@ -621,6 +623,7 @@ class Listener:
                 wearer = self._wearer()
                 if not quick and unsure and sum(self.roles.values()) <= 8:  # a click or a gust, not what the press was for
                     self._drop_reading()
+                    logging.info("A noise through the glasses, not a sentence")
                     return []
                 self.pressed = False
                 unsure = not wearer if wearer is not None else unsure

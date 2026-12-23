@@ -8,8 +8,10 @@ It cannot open the pages, the live camera, the memory or the settings.
 import asyncio
 import hashlib
 import hmac
+import json
 import re
 import time
+from pathlib import Path
 
 from aiohttp import web
 
@@ -46,6 +48,16 @@ def plain(text: str) -> str:
     text = re.sub(r"^[ \t]*[-*•][ \t]+", "- ", text, flags=re.M)
     text = re.sub(r"[ \t]*\|[ \t]*", "  ", text)
     return re.sub(r"\n{2,}", "\n", text).strip()
+
+
+NOTES = 300  # lines
+
+
+def keep_note(file: Path, said: dict) -> None:
+    """How a listening went, sent by the glasses app: numbers, yes or no and a few fixed words, never what was said."""
+    plain_facts = {str(name)[:12]: value if isinstance(value, (int, float)) or value is None else str(value)[:20] for name, value in list(said.items())[:16]}
+    old = file.read_text().splitlines()[-NOTES + 1 :] if file.exists() else []
+    file.write_text("\n".join([*old, f"{time.strftime('%Y-%m-%d %H:%M:%S')} {json.dumps(plain_facts)}"]) + "\n")
 
 
 class Show:

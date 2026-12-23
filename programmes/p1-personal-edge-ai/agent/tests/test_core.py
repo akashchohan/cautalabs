@@ -606,6 +606,10 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual((await ask("GET", "/glance"))[1]["phone"]["percent"], 71)
         app[REMOTE].state["battery"] = phone.battery = None
         self.assertFalse((await ask("GET", "/phone-music"))[1]["connected"])
+        self.assertEqual((await ask("POST", "/note", json={"why": "no sound", "ms": 9000, "pieces": 0, "long": "x" * 90}))[0], 200)
+        kept = (app[RECORDINGS].folder.parent / "glasses.log").read_text()
+        self.assertIn('"why": "no sound"', kept)
+        self.assertNotIn("x" * 21, kept)
         with patch.object(phone, "ask", AsyncMock(return_value={"text": "55%"})):  # opening the app is enough
             async with self.client.get("/news?page=phone-1", cookies={"cauta_token": GOOD}):
                 await asyncio.sleep(0.05)

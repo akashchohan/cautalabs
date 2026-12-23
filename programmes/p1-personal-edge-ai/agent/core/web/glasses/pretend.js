@@ -37,6 +37,7 @@ function lay({ containerTotalNum, textObject = [], imageObject = [], menuObject 
 }
 const pretend = globalThis.pretend = {
   slow: 100, // how long one picture takes, in milliseconds
+  refuse: 0, switched: [], // how often the microphone does not start, and what it was told
   wrong: [], calls: 0, pictures: 0, microphone: false, left: false, screen,
   away: false, menu: [], // away: the glasses are in their case
   send: kind => tell("sysEvent", { eventType: kind || undefined, eventSource: 2 }),
@@ -73,7 +74,7 @@ const app = {
     const box = boxes.get(containerID); must(box, `no place for picture ${containerID}`); must(picture.width === box.width && picture.height === box.height, "picture of another size");
     box.picture = picture; paint(); pretend.pictures++; return "success";
   },
-  audioControl: async on => (pretend.microphone = on, true),
+  audioControl: async on => { pretend.switched.push(on); if (on && pretend.refuse > 0) { pretend.refuse--; return false; } pretend.microphone = on; return true; },
   getDeviceInfo: async () => ({ model: "g2", sn: "pretend", status: { sn: "pretend", connectType: "connected", batteryLevel: 88 } }),
   getAppLocation: async ({ accuracy } = {}) => pretend.only && accuracy !== pretend.only ? null : pretend.here,
   startAppLocationUpdates: async () => { pretend.moving = true; },

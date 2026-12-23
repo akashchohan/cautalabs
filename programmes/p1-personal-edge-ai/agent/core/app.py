@@ -195,6 +195,11 @@ async def glasses_music(request: web.Request) -> web.Response:
         raise web.HTTPServiceUnavailable(text=str(error)) from None
 
 
+async def glasses_note(request: web.Request) -> web.Response:
+    glasses.keep_note(request.app[RECORDINGS].folder.parent / "glasses.log", dict(await request.json()))
+    return web.json_response({})
+
+
 async def glasses_phone_state(request: web.Request) -> web.Response:
     return web.json_response(request.app[REMOTE].state)
 
@@ -1702,6 +1707,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_put("/glasses/light", light_panel)
     app.router.add_post("/glasses/music/{action:play|pause|next|previous|mute|unmute}", glasses_music)
     app.router.add_get("/glasses/phone-music", glasses_phone_state)
+    app.router.add_post("/glasses/note", glasses_note)
     app.router.add_post("/glasses/phone-music/{action:play|pause|toggle|next|previous|louder|quieter|now|connect}", glasses_phone_music)
     app.router.add_post("/phone-music/{action:now|connect}", glasses_phone_music)
     app.router.add_get("/glasses/chats", list_conversations)
