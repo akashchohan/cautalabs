@@ -1465,9 +1465,9 @@ const DIARY = {
   private: ["Only on my Pi", "Which app is in front, and in Chrome the page, the site and what you search for. Never private windows, sign-in pages, banks, mail or messages. No model sees it. Each day gets a page in Memory."],
   shared: ["Cauta may use it", "The same, and Claude or Gemini may read it to help you, so it then goes to the cloud. In the evening you get the day in short and ideas for tomorrow."],
 };
-function showDiary({ diary, diary_drive: drive }) {
+function showDiary({ diary, diary_drive: drive, diary_trouble: trouble }) {
   fill("diary", Object.keys(DIARY), diary, value => DIARY[value][0]);
-  byId("diary-note").textContent = DIARY[diary][1];
+  byId("diary-note").textContent = DIARY[diary][1] + (trouble && diary !== "off" ? ` Right now it can't look: ${trouble}` : "");
   byId("diary-drive").checked = drive === "yes";
   byId("diary-more").hidden = diary === "off";
 }
@@ -1505,7 +1505,7 @@ async function openMemory(name = "me.md") {
     ["Conversations", files.filter(file => file.name.startsWith("days/")).reverse()],
   ];
   byId("files").replaceChildren(...groups.flatMap(([heading, list]) => !list.length ? [] : [make("h3", "", heading), ...list.map(file => {
-    const names = { "me.md": "About me", "now.md": "What we're working on" };
+    const names = { "me.md": "About me", "now.md": "What we're working on", "diary/habits.md": "What I've learned about your days" };
     const button = make("button", "", names[file.name] ?? file.name.replace(/^\w+\//, "").replace(/\.md$/, ""));
     button.setAttribute("aria-current", file.name === name);
     button.addEventListener("click", () => openMemory(file.name));
@@ -1521,7 +1521,7 @@ async function openMemory(name = "me.md") {
   byId("file-download").href = address;
   byId("file-download").download = name.split("/").pop();
   byId("file-note").textContent = name === "me.md" ? "Every model reads this. Cauta adds to it after conversations, and you can change it at any time."
-    : name.startsWith("diary/") ? "What you did on your Mac that day. It is kept on your Pi." : name.startsWith("days/") ? "Everything you and Cauta said that day." : "You and Cauta can both change this file.";
+    : name === "diary/habits.md" ? "Written again every evening from your diary." : name.startsWith("diary/") ? "What you did on your Mac that day. It is kept on your Pi." : name.startsWith("days/") ? "Everything you and Cauta said that day." : "You and Cauta can both change this file.";
 }
 // A file is shown nicely, and as plain text only while you change it.
 function editFile(on) {

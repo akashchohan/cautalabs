@@ -39,6 +39,7 @@ class Diary:
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db.executescript(SCHEMA)
         self.task: asyncio.Task | None = None
+        self.trouble: str | None = None
 
     @property
     def choice(self) -> str:
@@ -58,9 +59,18 @@ class Diary:
                 looks += 1
                 if looks % 15 == 0:  # every five minutes
                     self.write(datetime.now().date().isoformat())
+                await self._close(datetime.now())
                 await self._evening(datetime.now())
+                self._trouble("")
             except (LinkError, ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
-                logging.debug("The diary skipped a look: %s", type(error).__name__)
+                self._trouble(str(error) or type(error).__name__)
+
+    def _trouble(self, words: str) -> None:
+        """Why the last look failed, for Settings. Empty: all is well."""
+        if words != self.trouble:
+            self.trouble = words
+            self.store.save_setting("diary_trouble", words[:200])
+            logging.info("The diary: %s", words or "works again")
 
     def note(self, seen: dict, now: datetime) -> None:
         """The same thing still in front makes its line longer. Something else starts a new line."""
@@ -139,7 +149,21 @@ class Diary:
         if self.choice != "shared":
             return ""
         days = [file.stem for file in sorted(self.folder.glob("????-??-??.md"))[-2:]]
-        return "\n\n".join(self.page(day, titles_too=False)[:2500] for day in days)
+        return "\n\n".join([*filter(None, [self.habits()]), *(self.page(day, titles_too=False)[:2500] for day in days)])
+
+    def habits(self) -> str:
+        """What Cauta has learned about the owner's days. Written again every evening."""
+        file = self.folder / HABITS
+        return file.read_text() if file.exists() else ""
+
+    def learn(self, habits: list[str]) -> None:
+        if habits:
+            (self.folder / HABITS).write_text("\n".join(["# What Cauta has learned about your days", "", *[f"- {line}" for line in habits], ""]))
+
+    def week(self, day: str) -> str:
+        """The six days before, shortened, so that a pattern can be seen."""
+        days = [(datetime.fromisoformat(day) - timedelta(days=back)).date().isoformat() for back in range(6, 0, -1)]
+        return "\n\n".join(self.page(day, titles_too=False)[:1500] for day in days if self._rows(day))
 
     def idea(self) -> str:
         """The first suggestion for today, written yesterday evening."""
@@ -160,10 +184,23 @@ class Diary:
         self.write(day)
         if self.choice == "shared":
             await self.think(day, self.page(day, titles_too=False))
-        if self.store.setting("diary_drive", "no") == "yes":
-            await self.mac.ask({"do": "diary_copy", "day": day, "words": (self.folder / f"{day}.md").read_text()}, 30)
+        await self._copy(day)
         if now.hour >= EVENING:
             await self.announce({"id": 0, "text": f"Your day is written down: {_length(self.minutes(day))} at your Mac. It's in Memory, under Diary.", "due": _write(now)})
+
+    async def _close(self, now: datetime) -> None:
+        """After midnight: yesterday's page once more, with its last hours. Tried again until the Mac has the copy."""
+        day = (now - timedelta(days=1)).date().isoformat()
+        if self.store.setting("diary_closed") >= day:
+            return
+        if self._rows(day):
+            self.write(day)
+            await self._copy(day)
+        self.store.save_setting("diary_closed", day)
+
+    async def _copy(self, day: str) -> None:
+        if self.store.setting("diary_drive", "no") == "yes":
+            await self.mac.ask({"do": "diary_copy", "day": day, "words": (self.folder / f"{day}.md").read_text()}, 30)
 
     def add_thought(self, day: str, words: str) -> None:
         file = self.folder / f"{day}.md"
@@ -173,6 +210,7 @@ class Diary:
         return self.db.execute("SELECT * FROM seen WHERE start >= ? AND start < ? ORDER BY id", (day, f"{day}T99")).fetchall()
 
 
+HABITS = "habits.md"
 THOUGHT = "\n---\n\n"
 
 

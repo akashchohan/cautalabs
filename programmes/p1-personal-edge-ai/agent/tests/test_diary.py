@@ -105,6 +105,22 @@ class DiaryTest(unittest.IsolatedAsyncioTestCase):
         await self.diary._evening(NINE + timedelta(days=1))  # the Mac slept in the evening: the next morning
         self.assertEqual((len(self.told), len(self.thought), self.mac.jobs[0]["day"]), (1, 1, "2026-12-22"))
 
+    async def test_the_last_hours_reach_the_copy(self):
+        self.store.save_setting("diary_drive", "yes")
+        self.watch(VIDEO, 30)
+        await self.diary._close(NINE + timedelta(days=1))
+        await self.diary._close(NINE + timedelta(days=1))
+        self.assertEqual([job["day"] for job in self.mac.jobs], ["2026-12-22"])
+
+    def test_habits_go_along_only_when_shared(self):
+        self.diary.learn(["Starts at about nine."])
+        self.assertEqual(self.diary.recent(), "")
+        self.store.save_setting("diary", "shared")
+        self.assertIn("Starts at about nine.", self.diary.recent())
+        self.watch(VIDEO, 30)
+        self.assertIn("youtube.com", self.diary.week("2026-12-23"))
+        self.assertEqual(self.diary.week("2026-12-22"), "")
+
     def test_a_thought_stays_when_the_page_is_counted_again(self):
         self.watch(VIDEO, 30)
         self.diary.write("2026-12-22")

@@ -594,6 +594,7 @@ async def show_status(request: web.Request) -> web.Response:
             "keep_voice": store.setting("keep_voice", "yes"),
             "lend": store.setting("lend", "no"),
             "diary": request.app[DIARY].choice,
+            "diary_trouble": request.app[DIARY].trouble or "",
             "diary_drive": store.setting("diary_drive", "no"),
             "light": request.app[LIGHT].known,
             "recordings": request.app[RECORDINGS].count(),
@@ -1039,7 +1040,10 @@ async def list_reminders(request: web.Request) -> web.Response:
 
 async def think_about_day(app: web.Application, day: str, page: str) -> None:
     try:
-        app[DIARY].add_thought(day, await app[KEEPER].think_about(page))
+        diary = app[DIARY]
+        thought, habits = await app[KEEPER].think_about(page, diary.habits(), diary.week(day))
+        diary.add_thought(day, thought)
+        diary.learn(habits)
     except (BackendError, ValueError, KeyError, TypeError, AttributeError) as error:
         logging.warning("Nobody thought about the day: %s", type(error).__name__)
 
