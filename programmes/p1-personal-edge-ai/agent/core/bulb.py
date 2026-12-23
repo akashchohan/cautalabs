@@ -31,6 +31,7 @@ HELP = {
     2009: "Tuya does not know this Access ID. Copy it again from the project's Overview.",
     1106: "The project may not do this yet. Open Service API in your project, and add IoT Core and Authorization.",
     28841002: "The free IoT Core trial has ended. Extend it in your project, under Service API.",
+    28841107: "This data center is not switched on in your project. That matters only if your Smart Life account is there.",
     28841105: "The project may not do this yet. Open Service API in your project, and add IoT Core and Authorization.",
 }
 
@@ -188,8 +189,9 @@ def main() -> None:
             break
     bulbs = [{"name": d.get("name", ""), "id": d["id"], "key": d["local_key"], "kind": d.get("category", "")} for d in found if d.get("local_key")]
     if not bulbs:
-        raise SystemExit("No bulb came back, so nothing was saved. If it says 0 devices: link your Smart Life account to the project "
-                         "(Devices, Link App Account), and check that the project uses the same data center as your app.")  # fmt: skip
+        raise SystemExit("No bulb came back, so nothing was saved. If you were signed in with 0 devices, your codes are right and only the link is "
+                         "missing: in your project open Devices, Link App Account, Add App Account, and scan the QR code with Smart Life "
+                         "(Me, the scan button). If it is linked already, your app account is in the other data center: switch that one on too.")  # fmt: skip
     places = at_home()
     if len(places) == len(bulbs) == 1:
         bulbs[0]["address"] = places[0]
