@@ -54,9 +54,10 @@ SAME_PERSON = 0.45  # this alike, two sentences of a talk come from one person
 DIP, DIP_SHARE = 3, 0.12  # three windows this much quieter than the loudest one: perhaps the end
 SURE_SECONDS = 1.5  # less speech than this says too little about who is speaking
 CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still speaks
-# How alike two voices must be, for normal and for very short sentences. Measured with 24 people:
-# the owner is missed 1 to 2% of the time, and a stranger gets in 2 to 4% of the time.
-SAME_VOICE, MAYBE_SAME = 0.4, 0.3
+# How alike two voices must be, for normal and for very short sentences. Measured on 2026-12-23 with 140 of the owner's own
+# sentences and 24 strangers: a stranger gets in 0 to 2% of the time. With 0.4, the limit before, the owner's short
+# sentences missed it in 17% of the cases, and an iPhone's microphone takes away another 0.1 to 0.2.
+SAME_VOICE, MAYBE_SAME = 0.3, 0.26
 CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a stranger must know the name as well
 # While Cauta speaks, its own voice can come back through the microphone. So every 0.13 s the last 0.7 s are compared
 # with the owner. Measured: Cauta alone stays below 0.25 in 95% of the looks and below 0.37 in 99%; the owner talking over

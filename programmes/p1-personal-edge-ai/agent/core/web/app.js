@@ -1347,6 +1347,7 @@ function listenForNews() {
         location.reload();
       }, 1000);
     }
+    if (version) shareChoices().catch(() => {}); // the line was gone for a moment: was another voice chosen meanwhile?
     version = data;
   });
   line.addEventListener("message", ({ data }) => {

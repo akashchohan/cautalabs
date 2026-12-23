@@ -44,13 +44,14 @@ class NameTest(unittest.TestCase):
             listener.owner, listener.used, listener.near, listener.learning = np.array([1.0, 0.0]), None, None, False
             listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(16000, dtype=np.float32)], None
             listener.began, listener.heard, listener.quiet, listener.names, listener.closed = 0, 16000, 0.0, ["Cauta"], 0
+            listener.later = None  # an ordinary talk, nothing is written down
             listener._read = lambda: text
             return listener._finish()[0]
 
         self.assertEqual(says("Hey Cauta", 0.22)["final"], "Hey Cauta")
         self.assertTrue(says("Hey Cauta", 0.1)["other"])  # a stranger
         self.assertTrue(says("Open the door", 0.22)["other"])  # perhaps the owner, but no name
-        self.assertEqual(says("Open the door", 0.35)["final"], "Open the door")
+        self.assertEqual(says("Open the door", 0.27)["final"], "Open the door")  # an iPhone microphone changes a voice
         heard = Future()
         heard.set_result("Hey, Kota.")
         self.assertEqual(says("Hey", 0.22, SimpleNamespace(start=lambda *_: heard)).get("other"), None)
