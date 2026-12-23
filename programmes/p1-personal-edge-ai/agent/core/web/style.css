@@ -490,3 +490,4 @@ body:has(#chats[open]) #open-chats, body:has(#memory[open]) #open-memory, body:h
 @media (max-width: 62rem) { .in-app #talk { max-height: calc(100dvh - 3.7rem); } }
 
 .person { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .35rem 0; font-size: 1.05rem; }
+.person button { color: var(--soft); font-size: .95rem; padding: .45rem 1rem; border-radius: 2rem; background: var(--tone-2); }
