@@ -124,6 +124,8 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**2026-12-23, 22:40:** in the iPhone's camera a tap on a thing or a label gives an answer, and four Indian women's voices with hmm, umm and feelings can be chosen (Settings > Voice; on the Pi, the Mac and the iPhone). The author now chooses one; then take the other three out of `mac/voice.py`, `core/app.py`, `core/web/app.js` and `Settings.swift`. How Indian the accent sounds was not checked by a person yet. The recordings are only in the Mac's `voices` folder (`vox-5` to `vox-8`).
+
 **2026-12-23, 22:10, after a day of real use (logs read, fixed, on the Pi, the Mac and the iPhone; glasses 0.4.5 is in the beta and must be installed in the Even app):** chats switch at once, no more answers to a phone call, camera answers stay, the Mac does not answer the iPhone's voice, glasses spare battery and note why they closed. Not yet seen in real use: a real call, the new camera card on the real iPhone, 0.4.5 on the real glasses. Unknown: why the plugin closed at 18:39 and what showed "no internet connection" (no such words in Cauta). Three Philips WiZ colour bulbs (two E27, one E14) are planned: `core/bulb.py` knows one Tuya bulb only.
 
 **2026-12-23, night (the author slept; all of this is installed on the Pi, the Mac and the Jetson, tested by programs, not yet in the real room):**

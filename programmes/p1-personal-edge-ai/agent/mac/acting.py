@@ -13,11 +13,15 @@ SPOKEN = [(re.compile(rf"\b{a}" + (r"\b" if a[-1].isalpha() else "")), b) for a,
 }.items()]  # fmt: skip
 
 
-def as_spoken(text: str) -> str:
+def as_spoken(text: str, thinks: bool = False) -> str:
+    """`thinks`: this voice was made with "hmm" and "umm" in its recording, so it says them like a person."""
     mood = re.match(r"\s*\[(?:happy|gentle|serious|surprised)\]", text, re.IGNORECASE)  # only a tone of voice, for voices that have it
     text = re.sub(r"\[[^\]]*\]", "", text)
     text = re.sub(r"(?<!\w)(?!www)(\w*?([A-Za-z]))\2{2,}", r"\1", text)  # "sooo" is read as "so"
-    text = re.sub(r"\bh+m+\b[\s.,…]*", "", text, flags=re.IGNORECASE)  # a voice reads it like a word
+    if thinks:
+        text = re.sub(r"\b(?:(h)m+|(u)m+)\b(?:\.{2,}|…)?,?", lambda m: ("Hmm," if m[1] == "H" else "hmm," if m[1] else "Umm," if m[2] == "U" else "umm,"), text, flags=re.IGNORECASE)
+    else:
+        text = re.sub(r"\b(?:h+m+|u+m+)\b[\s.,…]*", "", text, flags=re.IGNORECASE)  # a voice reads it like a word
     for written, said in SPOKEN:
         text = written.sub(lambda m, said=said: said[0].upper() + said[1:] if m[0][0].isupper() else said, text)
     text = re.sub(r"\s+", " ", text).strip()

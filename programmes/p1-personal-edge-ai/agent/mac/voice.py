@@ -134,12 +134,19 @@ class Vox:
         "2": "A man in his thirties, warm low voice, relaxed and friendly, chatting with a close friend, natural pauses",
         "3": "A man in his forties with a very deep, low baritone voice, calm and relaxed, talking casually with an old friend, natural everyday speech, not acting",
         "4": "A man around thirty with a deep, warm, slightly husky voice, easygoing and confident, chatting with a buddy at work, natural everyday speech, not acting",
+        "5": "A young Indian woman from Delhi, natural Indian English accent, warm and soft voice, chatting with a close friend, thinking while she speaks, slight smile, natural everyday speech, not acting",
+        "6": "An Indian woman in her late twenties, clear Indian English accent, low, calm and slightly husky voice, relaxed and intimate, natural pauses, everyday speech, not acting",
+        "7": "A young Indian woman from Mumbai, Indian English accent, lively, expressive and playful, talking to her best friend, natural everyday speech, not acting",
+        "8": "An Indian woman in her thirties, gentle Indian English accent, rich warm voice, caring and thoughtful, speaking slowly to someone she likes, natural everyday speech, not acting",
     }  # fmt: skip
+    THINKS = "5678"  # these say "hmm" and "umm", because their recording does
     CLIP = "Oh, hey! Yeah, I was just thinking about that, actually. Hmm... it's one of those things, you know? Anyway, tell me."
     STORY = (
         "So the walrus walks into the bakery, right, and he just stands there, looking at the bread. Nobody says a word. "
         "And then he goes, yeah, I'll take the big one, the one at the back. Honestly, best thing I've seen all week."
     )
+
+    THINKING = STORY.replace("So the", "Hmm, so the").replace("there, looking", "there, umm, looking")
 
     # The same speaker in other feelings: how to say it, and a story told that way. It then goes on in the manner of that
     # recording, so the feeling is in the voice itself, not a sound put in front.
@@ -158,7 +165,7 @@ class Vox:
     def clip(self, speaker: str, mood: str = "") -> tuple[mx.array, str]:
         """Its own short recording of each speaker, made once, so the voice stays the same person. No real person."""
         usual, name = SPEAKERS / f"vox-{speaker}.wav", f"{speaker}-{mood}" if mood else speaker
-        file, words = SPEAKERS / f"vox-{name}.wav", self.CLIP if speaker in "12" else self.STORY
+        file, words = SPEAKERS / f"vox-{name}.wav", self.CLIP if speaker in "12" else self.THINKING if speaker in self.THINKS else self.STORY
         how, like = self.WHO.get(speaker, ""), {}
         if speaker == OWNER:  # a real recording, with the words that were said in it
             words = usual.with_suffix(".txt").read_text().strip()
@@ -182,7 +189,7 @@ class Vox:
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
         mood = said[1].lower() if (said := re.match(r"\s*\[(\w+)\]", text)) else ""
         speaker = speaker if speaker in self.WHO or speaker == OWNER and has_owner() else "3"
-        recording, words = self.clip(speaker, mood if mood in self.MOODS and speaker in ("3", "4", OWNER) else "")
+        recording, words = self.clip(speaker, mood if mood in self.MOODS and speaker not in "12" else "")
         for number, sentence in enumerate(sentences(tidy(text), 100, cut=False)):
             if number:
                 yield self.model.sample_rate, np.zeros(int(self.model.sample_rate * REST / 2), dtype=np.float32)
@@ -321,7 +328,7 @@ class Drama:
 
 
 KINDS = {"turbo": Turbo, "vox": Vox, "orpheus": Orpheus, "drama": Drama}
-LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "vox-me": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
+LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "vox-5": 2.3, "vox-6": 2.25, "vox-7": 2.3, "vox-8": 2.1, "vox-me": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
 
 
 class Voices:
@@ -430,7 +437,7 @@ def serve(voices: Voices, usual: str) -> None:
             start, first, seconds = time.perf_counter(), 0.0, 0.0
             try:
                 voice, speaker = voices.get(name), job.get("speaker") or "1"
-                for rate, sound in voice.pieces(as_spoken(job["text"]), speaker):
+                for rate, sound in voice.pieces(as_spoken(job["text"], thinks(name, speaker)), speaker):
                     if number in skipped:
                         break  # you interrupted
                     first = first or time.perf_counter() - start
@@ -449,13 +456,17 @@ def serve(voices: Voices, usual: str) -> None:
         time.sleep(3)
 
 
+def thinks(voice: str, speaker: str) -> bool:
+    return voice == "vox" and speaker in Vox.THINKS
+
+
 def level(voice: str, speaker: str | None) -> float:
     return LEVEL.get(f"{voice}-{speaker}", LEVEL[voice])
 
 
 def try_it(voice, file: str, words: str, speaker: str = "1", level: float = 1.0) -> None:
     start, first, sounds, rate = time.perf_counter(), 0.0, [], 1
-    for rate, sound in voice.pieces(as_spoken(words), speaker):
+    for rate, sound in voice.pieces(as_spoken(words, isinstance(voice, Vox) and speaker in Vox.THINKS), speaker):
         first = first or time.perf_counter() - start
         sounds.append(as_bytes(sound, level))
     took, data = time.perf_counter() - start, b"".join(sounds)

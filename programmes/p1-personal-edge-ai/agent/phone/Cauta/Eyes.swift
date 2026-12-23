@@ -86,6 +86,9 @@ final class Eyes {
     /// One small picture for a model: about 600 tokens.
     func picture() -> Data? { open ? lens.picture(longest: 768) : nil }
 
+    /// The part of the picture around your finger, so the question is about that thing. `view` is the size of the picture on the screen.
+    func picture(at point: CGPoint, in view: CGSize) -> Data? { open ? lens.picture(longest: 768, around: point, in: view) : nil }
+
     /// A single picture for Cauta when the camera is not open on the screen.
     func glance() async -> Data? {
         if open { return picture() }
@@ -132,7 +135,7 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
     private var newest: CVPixelBuffer?
     private let paint = CIContext()
     private var ready = false
-    private var back = true
+    private(set) var back = true
 
     func start() async {
         await withCheckedContinuation { done in
@@ -178,9 +181,16 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
         if let picture = sample.imageBuffer { lock.withLock { newest = picture } }
     }
 
-    func picture(longest: CGFloat) -> Data? {
+    func picture(longest: CGFloat, around point: CGPoint? = nil, in view: CGSize = .zero) -> Data? {
         guard let newest = lock.withLock({ newest }) else { return nil }
-        let image = CIImage(cvPixelBuffer: newest), scale = min(1, longest / max(image.extent.width, image.extent.height))
+        var image = CIImage(cvPixelBuffer: newest)
+        if let point, view.width > 0, view.height > 0 { // the screen shows the middle of the picture, as large as fits
+            let all = image.extent, zoom = max(view.width / all.width, view.height / all.height), side = 0.55 * view.width / zoom
+            let x = all.midX + (point.x - view.width / 2) / zoom * (back ? 1 : -1), y = all.midY - (point.y - view.height / 2) / zoom // the front camera is shown as a mirror
+            let part = CGRect(x: min(max(x - side / 2, all.minX), all.maxX - side), y: min(max(y - side / 2, all.minY), all.maxY - side), width: side, height: side)
+            image = image.cropped(to: part).transformed(by: .init(translationX: -part.minX, y: -part.minY))
+        }
+        let scale = min(1, longest / max(image.extent.width, image.extent.height))
         return paint.jpegRepresentation(of: image.transformed(by: .init(scaleX: scale, y: scale)), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.65])
     }
 
@@ -239,6 +249,9 @@ struct LiveView: View {
     @State private var eyes = Eyes.shared
     @State private var asksName = false
     @State private var name = ""
+    @State private var finger: CGPoint? // where you tapped
+    @State private var copied = false
+    @AppStorage("tappedPicture") private var knowsTap = false
 
     var body: some View {
         ZStack {
@@ -249,6 +262,15 @@ struct LiveView: View {
                 #else
                 Preview(session: eyes.lens.session).ignoresSafeArea()
                 #endif
+                GeometryReader { space in
+                    Color.clear.contentShape(Rectangle()).onTapGesture { point in
+                        knowsTap = true
+                        finger = point
+                        about("What is this? Tell me what helps most.", eyes.picture(at: point, in: space.size))
+                        Task { try? await Task.sleep(for: .seconds(1.6)); if finger == point { finger = nil } }
+                    }
+                    if let finger { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white, lineWidth: 2.5).frame(width: space.size.width * 0.55, height: space.size.width * 0.55).position(finger).allowsHitTesting(false).transition(.scale(scale: 1.25).combined(with: .opacity)) }
+                }.ignoresSafeArea().accessibilityLabel("Picture").accessibilityHint("Tap a thing to ask about it")
             } else { Text("Allow the camera in Settings > Apps > Cauta").font(.read).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
             VStack { // so white words stay readable on a bright picture
                 LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom).frame(height: 170)
@@ -267,13 +289,14 @@ struct LiveView: View {
                 if let question = cauta.question { Ask(question: question) }
                 if let sight = cauta.sight { card(sight).transition(.opacity.combined(with: .move(edge: .bottom))) }
                 HStack(spacing: 22) {
-                    Button { cauta.ask("What is this? Tell me what helps most.", spoken: false) } label: { Label("What's this?", systemImage: "sparkles").font(.grand(19)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(Soft()).glass(Capsule()).disabled(cauta.busy)
+                    Button { about("What is this? Tell me what helps most.") } label: { Label("What's this?", systemImage: "sparkles").font(.grand(19)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(Soft()).glass(Capsule())
                     Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 84, height: 84) }.buttonStyle(Soft()).accessibilityLabel("Talk")
                 }
             }.padding(.horizontal, 16).padding(.bottom, 14)
         }
         .environment(\.colorScheme, .dark)
         .animation(.silk, value: cauta.sight?.id)
+        .animation(.silk, value: finger)
         .alert("Who is this?", isPresented: $asksName) {
             TextField("Name", text: $name)
             Button("Remember") { let new = name; name = ""; if !new.isEmpty { Task { await eyes.remember(new) } } }
@@ -300,15 +323,25 @@ struct LiveView: View {
     }
     private func words(_ text: String) -> some View { Text(text).font(.read).lineSpacing(5).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
 
-    /// Read by the phone itself: tap to copy or open.
+    /// A tap always gives something: the card appears at once and the answer is written into it. A running answer makes way.
+    private func about(_ question: String, _ picture: Data? = nil) {
+        Touch.step()
+        cauta.ask(question, picture: picture)
+    }
+
+    /// Read by the phone itself. A tap asks about it, the small button copies.
     private var found: some View {
         HStack(spacing: 10) {
-            ForEach(eyes.people, id: \.self) { chip("person.fill", $0) }
+            ForEach(eyes.people, id: \.self) { name in Button { about("What should I remember about \(name)?") } label: { chip("person.fill", name) } }
             if eyes.stranger { Button { asksName = true } label: { chip("person.crop.circle.badge.plus", "Who's this?") } }
             if !eyes.note.isEmpty { chip("sparkles", eyes.note) }
             if let code = eyes.code { Link(destination: code) { chip("link", code.host() ?? "Open") } }
-            if !eyes.words.isEmpty { Button { UIPasteboard.general.string = eyes.words } label: { chip("text.viewfinder", eyes.words.replacingOccurrences(of: "\n", with: " ")) } }
-            if !eyes.thing.isEmpty, eyes.words.isEmpty { chip("tag", eyes.thing) }
+            if !eyes.words.isEmpty {
+                Button { about("What does this say, and what should I know about it?") } label: { chip("text.viewfinder", eyes.words.replacingOccurrences(of: "\n", with: " ")) }
+                Button { UIPasteboard.general.string = eyes.words; copied = true; Touch.good(); Task { try? await Task.sleep(for: .seconds(2)); copied = false } } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.body.weight(.semibold)).frame(width: 46, height: 46).glass(Circle()) }.accessibilityLabel("Copy the text")
+            }
+            if !eyes.thing.isEmpty, eyes.words.isEmpty { Button { about("What is this, and what is useful to know about it?") } label: { chip("tag", eyes.thing) } }
+            if !knowsTap, cauta.sight == nil, eyes.words.isEmpty, eyes.thing.isEmpty { chip("hand.tap", "Tap anything to ask about it") }
             Spacer(minLength: 0)
         }.buttonStyle(Soft()).foregroundStyle(.white).animation(.silk, value: eyes.people)
     }

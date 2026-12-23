@@ -93,6 +93,11 @@ ANSWER_SECONDS = 90  # the longest an answer may take until it is heard
 MAC_MEANT = re.compile(r"\b(mac|computer|laptop|tabs?|windows?|displays?|desktop|chrome|finder)\b", re.I)
 PHONE_NOTE = "(They talk through their iPhone. “Open” and “here” mean the iPhone, unless they name the Mac.) "
 PHONE_SEES = "(The picture is what their iPhone's camera sees now. Say the one thing that helps, in a sentence or two.) "
+THINKING_VOICES = {f"natural-vox-{n}" for n in "5678"}  # as THINKS in mac/voice.py
+THINKS = (
+    " Your voice today can think aloud: where a person would really hesitate, search for a word or weigh something, write a 'Hmm,' or an 'umm,' there, "
+    "in about one answer of three and at most one or two; never in orders, warnings or plain facts. Use the tone words freely when there is a feeling."
+)
 TWICE_SECONDS = 4  # two devices that heard the same sentence ask within this time
 SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at once
 GUARD = web.AppKey("guard", Guard)
@@ -733,6 +738,11 @@ async def open_tabs(app: web.Application) -> str:
 
 
 def manner(store: Store) -> str:
+    """How to talk. Some voices can say "hmm" and "umm" like a person, so for them the model may write it."""
+    return _manner(store) + (THINKS if json.loads(store.setting("page", "{}")).get("voice") in THINKING_VOICES else "")
+
+
+def _manner(store: Store) -> str:
     """Said again with every question, because a long conversation otherwise drifts back to flat answers."""
     name = store.setting("name")
     if not name:

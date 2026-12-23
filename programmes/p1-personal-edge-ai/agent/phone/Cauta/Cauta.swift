@@ -518,11 +518,11 @@ final class Cauta {
 
     // MARK: Asking
 
-    func ask(_ text: String, spoken: Bool = false, overheard: Int? = nil) {
+    func ask(_ text: String, spoken: Bool = false, overheard: Int? = nil, picture: Data? = nil) {
         let old = answering
         answering = Task {
             await stopAnswer(waitFor: old)
-            if !Task.isCancelled { await send(text, spoken: spoken, overheard: overheard) }
+            if !Task.isCancelled { await send(text, spoken: spoken, overheard: overheard, picture: picture) }
         }
     }
 
@@ -539,7 +539,7 @@ final class Cauta {
         await old?.value
     }
 
-    private func send(_ text: String, spoken: Bool, overheard: Int?) async {
+    private func send(_ text: String, spoken: Bool, overheard: Int?, picture: Data?) async {
         busy = true
         cloud = false
         sentAt = .now
@@ -559,7 +559,7 @@ final class Cauta {
         do {
             var wish: [String: Any] = ["text": text, "spoken": spoken, "page": pi.page, "cut": cutAt]
             if let overheard { wish["overheard"] = overheard }
-            if let picture = Eyes.shared.picture() { wish["picture"] = picture.base64EncodedString(); turn.photo = picture; if shown { update() } }
+            if let picture = picture ?? Eyes.shared.picture() { wish["picture"] = picture.base64EncodedString(); turn.photo = picture; if shown { update() } }
             for try await row in try await pi.send(wish).lines {
                 guard let item = try? JSONSerialization.jsonObject(with: Data(row.utf8)) as? [String: Any], let kind = item["type"] as? String else { continue }
                 switch kind {

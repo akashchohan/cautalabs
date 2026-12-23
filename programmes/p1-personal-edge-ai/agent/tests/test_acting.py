@@ -20,6 +20,16 @@ class ActingTest(unittest.TestCase):
         }.items():
             self.assertEqual(as_spoken(written), said)
 
+    def test_a_voice_that_thinks_aloud(self):
+        for written, said in {
+            "Hmmm... so, that one again?": "Hmm, so, that one again?",
+            "I'd take, ummmm, the red one.": "I'd take, umm, the red one.",
+            "[gentle] Hmm, that's rough.": "[gentle] Hmm, that's rough.",
+            "The humming museum hums.": "The humming museum hums.",
+        }.items():
+            self.assertEqual(as_spoken(written, thinks=True), said)
+        self.assertEqual(as_spoken("I'd take, umm, the red one."), "I'd take, the red one.")
+
     def test_the_words_stay(self):
         text = "Bring 3 bags, 2 tickets and your passport to gate 14 at 18:30, and call me if anything changes. The train costs 45.50 pounds."
         self.assertEqual(as_spoken(text), text)

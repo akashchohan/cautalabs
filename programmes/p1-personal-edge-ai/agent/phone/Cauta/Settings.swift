@@ -8,6 +8,10 @@ struct Speaker: Identifiable, Hashable {
         Speaker(id: "natural-turbo-5", name: "Deep, quick", about: "A calm, deep man. Starts the soonest."),
         Speaker(id: "natural-vox-3", name: "Deep, studio", about: "The same man in studio sound."),
         Speaker(id: "natural-vox-4", name: "Warm, studio", about: "A younger man, easygoing."),
+        Speaker(id: "natural-vox-5", name: "Indian woman, soft", about: "Young and warm, says hmm and umm."),
+        Speaker(id: "natural-vox-6", name: "Indian woman, low", about: "Calm and close, says hmm and umm."),
+        Speaker(id: "natural-vox-7", name: "Indian woman, lively", about: "Playful, says hmm and umm."),
+        Speaker(id: "natural-vox-8", name: "Indian woman, gentle", about: "Rich and caring, says hmm and umm."),
         Speaker(id: "natural-vox-1", name: "Woman, studio", about: "Natural pauses."),
         Speaker(id: "natural-vox-me", name: "My voice", about: "The copy of your own voice."),
         Speaker(id: "natural", name: "Simple", about: "Quick and plain."),
@@ -127,7 +131,7 @@ final class Sample {
     func play(_ speaker: Speaker, _ cauta: Cauta) async {
         stop()
         (playing, trouble) = (speaker.id, "")
-        let speech = cauta.speech("Hey, I'm Cauta. This is how I sound when we talk.", in: speaker.id)
+        let speech = cauta.speech("Hmm, let me think... umm, yeah. I'm Cauta, and this is how I sound when we talk.", in: speaker.id)
         self.speech = speech
         do {
             var sound = Data(), rate = 24_000.0

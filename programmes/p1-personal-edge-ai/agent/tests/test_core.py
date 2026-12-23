@@ -18,7 +18,7 @@ from aiohttp.test_utils import AioHTTPTestCase
 from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
-from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app
+from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app, manner
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -902,6 +902,12 @@ class CoreTest(AioHTTPTestCase):
             with self.assertRaises(TimeoutError):
                 await mac.receive_json(timeout=0.2)
             await mac.close()
+
+    async def test_only_some_voices_think_aloud(self):
+        await self.log_in()
+        for voice, hums in (("natural-vox-3", False), ("natural-vox-5", True)):
+            await self.client.put("/page", json={"voice": voice})
+            self.assertEqual("think aloud" in manner(self.client.app[STORE]), hums)
 
     async def test_the_owners_voice(self):
         """Learn it from five sentences, then keep recordings only of what was sent to Cauta."""
