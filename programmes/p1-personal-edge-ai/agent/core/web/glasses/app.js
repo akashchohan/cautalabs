@@ -281,7 +281,8 @@ const LOCAL = [
   [/^(use|see|look) (with |through )?(the |my )?(room|webcam|pi)('s)?( camera| eyes)?$/, () => eyes("room")],
   [/^help$|^(show )?(me )?the guide$/, () => { reader = GUIDE; page = 0; }],
 ];
-const SEES = /^(look|look at (this|that|it)|what('s| is| are) (this|that|these|those)|what do you see|what am i (looking at|seeing)|read (this|that|it)( to me| for me)?|who('s| is) (this|that)|translate (this|that|the sign|the menu)|can you see (this|that|it))\b/i;
+const THING = "(?:this|that|it|these|those|here|there)(?: (?:sign|menu|page|text|letter|label|screen|board|note|plant|thing|one|building|word|words|over there|in front of me|in my hand|here|for me|to me))*";
+const SEES = new RegExp(`^(?:look|(?:(?:have|take) a )?look at .+|(?:can|could) you (?:see|read) ${THING}|what(?:'s| is| are) ${THING}|what(?:'s| is) in front of me|what (?:do|can) you see.*|what am i (?:looking at|seeing|holding)|what (?:does|do) ${THING} (?:say|mean)|what kind of .+ is (?:this|that)|read ${THING}|who(?:'s| is) (?:this|that)|translate ${THING}|translate the (?:sign|menu|page|text|letter|label)|how much (?:is|does) (?:this|that)(?: cost)?|what colou?r is (?:this|that|it))$`, "i");
 
 async function say(text, more = {}) {
   const tidy = text.toLowerCase().replace(/^(hey |ok |okay )?cauta[, ]+/, "").replace(/[.?!]+$/, "").trim(), way = NAVIGATE.exec(text.replace(/^(hey |ok |okay )?cauta[, ]+/i, ""));

@@ -303,7 +303,7 @@ def stay_logged_in(app: web.Application, response: web.StreamResponse) -> None:
 
 async def always_fresh(request: web.Request, reply: web.StreamResponse) -> None:
     """The browser asks each time whether a file changed. Without this it mixed an old page with a new program."""
-    if request.path == "/" or request.path.startswith("/web/"):
+    if request.path == "/" or request.path.startswith(("/web/", "/glasses/app/")):
         reply.headers["Cache-Control"] = "no-cache"
     if request.path.startswith("/glasses"):
         reply.headers.update(glasses.SHARE)
