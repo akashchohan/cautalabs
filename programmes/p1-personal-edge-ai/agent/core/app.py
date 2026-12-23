@@ -31,6 +31,7 @@ from core.keeper import Keeper
 from core.link import Link, LinkError
 from core.memory import Memory, MemoryProblem, names_in
 from core.password import SHORTEST, Guard, is_right_password, save_password
+from core.faces import FaceProblem, Faces, in_words
 from core.phone import Phone
 from core.recordings import ENOUGH, Microphone, Recordings
 from core.reminders import Reminders, quick
@@ -62,6 +63,7 @@ MEMORY = web.AppKey("memory", Memory)
 KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
 DIARY = web.AppKey("diary", Diary)
+FACES = web.AppKey("faces", Faces)
 PHONE = web.AppKey("phone", Phone)
 BACKUP = web.AppKey("backup", Backup)
 FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the microphones of the others are deaf
@@ -491,6 +493,15 @@ async def ask_model(
         tabs = "" if overheard is not None or (phone and not MAC_MEANT.search(text)) else await open_tabs(app)
         if phone:  # few words, because they go along with every question
             tabs += PHONE_SEES if picture else PHONE_NOTE
+        if picture:
+            tools.seen = picture
+            if app[FACES].ready and app[FACES].names():
+                try:
+                    start = time.perf_counter()
+                    tabs += in_words(await asyncio.to_thread(app[FACES].who, picture))
+                    store.add_step(command_id, "pi", "faces", (time.perf_counter() - start) * 1000)
+                except FaceProblem:
+                    pass  # the picture itself still goes to the model
         question = catch_up(store, who) + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{text}"
         if known != version:
             days = "" if known else app[DIARY].recent()
@@ -1067,6 +1078,43 @@ async def phone_answers(request: web.Request) -> web.Response:
     return web.json_response({})
 
 
+async def picture_in(request: web.Request) -> tuple[dict, bytes]:
+    must_be_our_page(request)
+    wish = dict(await request.json())
+    try:
+        return wish, base64.b64decode(str(wish.get("picture") or ""), validate=True)
+    except ValueError:
+        raise web.HTTPBadRequest(text="The picture is not whole")
+
+
+async def people(request: web.Request) -> web.Response:
+    return web.json_response({"ready": request.app[FACES].ready, "names": request.app[FACES].names()})
+
+
+async def who_is_it(request: web.Request) -> web.Response:
+    """For the live camera: names for the faces in this picture. The picture is not kept."""
+    _, picture = await picture_in(request)
+    try:
+        return web.json_response(await asyncio.to_thread(request.app[FACES].who, picture))
+    except FaceProblem as problem:
+        raise web.HTTPBadRequest(text=str(problem))
+
+
+async def add_person(request: web.Request) -> web.Response:
+    wish, picture = await picture_in(request)
+    try:
+        return web.json_response({"name": await asyncio.to_thread(request.app[FACES].add, str(wish.get("name") or ""), picture)})
+    except FaceProblem as problem:
+        raise web.HTTPBadRequest(text=str(problem))
+
+
+async def forget_person(request: web.Request) -> web.Response:
+    must_be_our_page(request)
+    if not request.app[FACES].forget(request.match_info["name"]):
+        raise web.HTTPNotFound(text="I don't know anybody by that name")
+    return web.json_response({})
+
+
 def is_phone(page: str) -> bool:
     return page.startswith("phone-")
 
@@ -1334,6 +1382,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[PAGES] = {}
     app.on_shutdown.append(say_goodbye)
     app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
+    app[FACES] = app[TOOLS].faces = Faces(home / "faces", home / "models")
     app[PHONE] = app[TOOLS].phone = Phone(lambda job: tell_phone(app, job))
     app[BACKUP] = Backup(app[STORE], app[MEMORY], app[MAC], home / "backup")
     app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
@@ -1379,6 +1428,10 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/listen", listen)
     app.router.add_delete("/voice-print", forget_voice)
     app.router.add_post(r"/approve/{number:\d+}/{answer:yes|no}", approve)
+    app.router.add_get("/faces", people)
+    app.router.add_post("/faces", add_person)
+    app.router.add_post("/faces/who", who_is_it)
+    app.router.add_delete("/faces/{name}", forget_person)
     app.router.add_post(r"/phone/{number:\d+}", phone_answers)
     app.router.add_get("/memory", memory_files)
     app.router.add_route("GET", "/memory/file", memory_file)

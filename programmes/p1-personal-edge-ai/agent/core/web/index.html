@@ -248,6 +248,12 @@
       <label class="field">Your Chrome profile<input id="your-chrome" maxlength="40" autocomplete="off" placeholder="The name Chrome shows"></label>
       <p id="your-note">Web pages and videos open in this profile. The Mac app and every browser share these settings.</p>
     </article>
+    <article id="people" hidden>
+      <h3>People Cauta knows</h3>
+      <p id="people-note">Add a friend with one clear picture. Ask them first. The live camera then greets them by name. Faces stay on your Pi.</p>
+      <div id="people-list"></div>
+      <div class="actions"><button id="people-add">Add a person</button><input type="file" id="people-file" accept="image/*" hidden></div>
+    </article>
     <article>
       <h3>Appearance</h3>
       <div id="theme" class="segments" role="radiogroup" aria-label="Appearance"></div>

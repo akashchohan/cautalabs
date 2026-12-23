@@ -20,6 +20,7 @@ from core.bulb import COLOURS, WHITES, BulbError, Light
 from core.camera import PARTS, Camera, CameraError
 from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
+from core.faces import FaceProblem, Faces
 from core.phone import ACTIONS, Phone, PhoneError
 from core.reminders import Reminders
 from core.shell import run_in_room
@@ -133,6 +134,12 @@ TOOLS = {
         "days. add_event. battery. copy: put words on its clipboard. Calls and messages are only prepared: the user presses the last button.",
         {"action": ("string", ", ".join(ACTIONS)), "words": ("string", "the address, the shortcut's name, the words to copy, or the event's title"),
          "when": ("string", "for add_event: local time, like 2026-12-31T18:30"), "minutes": ("number", "for add_event: how long"), "days": ("number", "for calendar: how many days, usually 1 to 7")},
+        ["action"],
+    ),
+    "people": (
+        "The faces the user's iPhone camera recognises, kept at home. remember: this is somebody, by name, from the picture just seen; only when the user says who it is. "
+        "who: who is in the picture just seen. list. forget. You cannot recognise people yourself and never guess; this tool gives you names.",
+        {"action": ("string", "remember, who, list or forget"), "name": ("string", "the person's name")},
         ["action"],
     ),
     "browser": (
@@ -262,6 +269,8 @@ async def play(mac: Link, words: str) -> str:
 
 class Tools:
     phone: Phone | None = None
+    faces: Faces | None = None
+    seen: bytes = b""  # the newest picture from the phone, only in memory
 
     def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path, light: Light):
         self.light = light
@@ -331,7 +340,7 @@ class Tools:
                     raise Refused("Unknown tool")
                 content = await getattr(self, f"_{details['name']}")(**(details.get("arguments") or {}))
                 return {"result": {"content": [_text(content)] if isinstance(content, str) else content}}
-            except (BulbError, CameraError, LinkError, MemoryProblem, PhoneError, Refused, TypeError, ValueError) as error:
+            except (BulbError, CameraError, FaceProblem, LinkError, MemoryProblem, PhoneError, Refused, TypeError, ValueError) as error:
                 return {"result": {"content": [_text(str(error))], "isError": True}}
         return {"error": {"code": -32601, "message": "Unknown method"}}
 
@@ -415,11 +424,27 @@ class Tools:
         await self._working("Looking through your iPhone" if action == "look" else "On your iPhone")
         got = await self.phone.ask({"do": action, "words": words[:2000], "when": when, "minutes": float(minutes), "days": min(31.0, float(days))})
         if picture := got.get("picture"):
+            self.seen = base64.b64decode(picture)
             await self.tell({"type": "photo", "data": picture})
             return [{"type": "image", "data": picture, "mimeType": "image/jpeg"}, _text("What the iPhone's camera sees now.")]
         if action == "calendar":
             self.saw_web()  # others can write into invitations
         return str(got.get("text") or "Done.")[:6000]
+
+    async def _people(self, action: str, name: str = "") -> str:
+        if self.faces is None or action not in ("remember", "who", "list", "forget"):
+            raise Refused("action must be remember, who, list or forget")
+        if action == "list":
+            return ", ".join(self.faces.names()) or "Nobody yet."
+        if action == "forget":
+            await self._ask_owner(f"Forget {name}'s face?", "")
+            return "Forgotten." if self.faces.forget(name) else f"There is nobody called {name}."
+        if not self.seen:
+            raise Refused("There is no picture from the iPhone yet. Look with the iphone tool first")
+        if action == "remember":
+            return f"I'll know {await asyncio.to_thread(self.faces.add, name, self.seen)} from now on."
+        found = await asyncio.to_thread(self.faces.who, self.seen)
+        return ", ".join(face["name"] or "somebody you do not know" for face in found) or "No face in it."
 
     async def _light(self, on: bool | None = None, brightness: float | None = None, colour: str = "") -> str:
         await self._working("The light")

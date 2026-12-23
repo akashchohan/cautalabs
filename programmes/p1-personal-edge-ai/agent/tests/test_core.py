@@ -586,6 +586,31 @@ class CoreTest(AioHTTPTestCase):
         self.assertIn("open spotify", seen[1][0])
         self.assertEqual((await self.client.post("/commands", json={"text": "x", "picture": "abc"})).status, 400)
 
+    async def test_people(self):
+        await self.log_in()
+        ours, tools = {"Origin": str(self.client.make_url("/")).rstrip("/")}, self.client.app[TOOLS]
+        self.assertEqual(await (await self.client.get("/faces")).json(), {"ready": False, "names": []})
+        reply = await self.client.post("/faces", json={"name": "Mina", "picture": "/9j/"}, headers=ours)
+        self.assertEqual((reply.status, "not on the Pi yet" in await reply.text()), (400, True))
+        faces, asked = tools.faces, []
+        with patch.object(faces, "add", lambda name, picture: name), patch.object(faces, "who", lambda picture: [{"name": "Mina", "x": 0.1}]):
+            self.assertEqual((await (await self.client.post("/faces", json={"name": "Mina", "picture": "/9j/"}, headers=ours)).json())["name"], "Mina")
+            self.assertEqual((await self.client.post("/faces/who", json={"picture": "/9j/"}, headers={"Origin": "https://evil.example"})).status, 403)
+            self.assertEqual((await (await self.client.post("/faces/who", json={"picture": "/9j/"}, headers=ours)).json())[0]["name"], "Mina")
+            with self.assertRaisesRegex(Exception, "no picture"):
+                await tools._people("who")
+            tools.seen = b"x"
+            self.assertEqual(await tools._people("who"), "Mina")
+            self.assertIn("Mina", await tools._people("remember", "Mina"))
+
+        async def owner(text, detail):
+            asked.append(text)
+
+        with patch.object(tools, "_ask_owner", owner), patch.object(faces, "forget", lambda name: True):
+            await tools._people("forget", "Mina")
+        self.assertEqual(asked, ["Forget Mina's face?"])
+        self.assertEqual((await self.client.delete("/faces/Nobody", headers=ours)).status, 404)
+
     async def test_every_page_shows_the_same(self):
         await self.log_in()
         news = await self.client.get("/news?page=web")

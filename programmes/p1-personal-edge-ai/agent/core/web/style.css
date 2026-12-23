@@ -488,3 +488,5 @@ body:has(#chats[open]) #open-chats, body:has(#memory[open]) #open-memory, body:h
 .in-app body.live #live { top: 2.7rem; }
 .in-app header, .in-app .rail, .in-app .talk-top { -webkit-user-select: none; user-select: none; cursor: default; }
 @media (max-width: 62rem) { .in-app #talk { max-height: calc(100dvh - 3.7rem); } }
+
+.person { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .35rem 0; font-size: 1.05rem; }

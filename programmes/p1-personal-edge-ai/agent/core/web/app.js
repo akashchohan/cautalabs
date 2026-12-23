@@ -1602,6 +1602,38 @@ for (const name of ["name", "town", "chrome"]) byId(`your-${name}`).addEventList
   showStatus();
 });
 
+// The people whose faces the live camera recognises
+async function showPeople(note = "") {
+  const { ready, names } = await (await ask("/faces")).json();
+  byId("people").hidden = !ready;
+  if (note) byId("people-note").textContent = note;
+  byId("people-list").replaceChildren(...names.map(name => {
+    const row = make("div", "person", ""), remove = make("button", "", "Forget");
+    remove.setAttribute("aria-label", `Forget ${name}`);
+    remove.addEventListener("click", async () => {
+      if (!confirm(`Forget ${name}'s face?`)) return;
+      await ask(`/faces/${encodeURIComponent(name)}`, { method: "DELETE" });
+      showPeople(`I forgot ${name}'s face.`);
+    });
+    row.append(make("span", "", name), remove);
+    return row;
+  }));
+}
+byId("people-add").addEventListener("click", () => byId("people-file").click());
+byId("people-file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  const name = file && prompt("Who is it?")?.trim();
+  if (!name) return;
+  try {
+    const image = await createImageBitmap(file), part = Math.min(1, 1024 / Math.max(image.width, image.height));
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.width * part, height: image.height * part });
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    await ask("/faces", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, picture: canvas.toDataURL("image/jpeg", .85).split(",")[1] }) });
+    showPeople(`I'll know ${name} from now on. Two or three more pictures in other light make it surer.`);
+  } catch (error) { byId("people-note").textContent = error.message; }
+});
+
 async function showStatus() {
   try {
     const status = await (await ask("/status")).json();
@@ -1919,6 +1951,7 @@ async function listChats() {
 byId("open-chats").addEventListener("click", () => { byId("chat-words").value = ""; byId("chats").showModal(); listChats(); });
 byId("chat-words").addEventListener("input", listChats);
 
+byId("open-settings").addEventListener("click", () => showPeople().catch(() => {}));
 byId("open-settings").addEventListener("click", () => { byId("settings").showModal(); showStatus(); showScreen(); });
 document.querySelectorAll("dialog").forEach(dialog => {
   dialog.querySelector(".close").addEventListener("click", () => dialog.close());
