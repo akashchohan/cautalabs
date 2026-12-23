@@ -33,14 +33,16 @@ from core.link import Link, LinkError
 from core.memory import Memory, MemoryProblem, names_in
 from core.password import SHORTEST, Guard, is_right_password, save_password
 from core.faces import FaceProblem, Faces, in_words
-from core.phone import Phone
+from core.phone import Phone, PhoneError
 from core.recordings import ENOUGH, Microphone, Recordings
 from core.reminders import Reminders, quick
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
 from core.room import RoomError, RoomMicrophone, loudness
+from core.talks import Talks
 from core.tools import Tools, clock, play
+from core.way import WayProblem, way
 from core.weather import sky_over
 
 WEB = Path(__file__).parent / "web"
@@ -70,6 +72,7 @@ BACKUP = web.AppKey("backup", Backup)
 FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the microphones of the others are deaf
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 SHOW = web.AppKey("show", glasses.Show)
+TALKS = web.AppKey("talks", Talks)  # long talks that are written down, such as a meeting
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, phone, waits or talks
 SPOKEN = web.AppKey("spoken", list)  # sentences said in the last seconds: when, on which page, the words
 MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
@@ -152,6 +155,52 @@ async def glasses_key(request: web.Request) -> web.Response:
         raise web.HTTPUnauthorized(text="That password isn't right")
     app[GUARD].forget(device)
     return web.json_response({"key": glasses.key(app[TOKEN])})
+
+
+async def glasses_home(request: web.Request) -> web.Response:
+    """What the glasses show while nothing happens, and what their menu needs."""
+    facts = json.loads((await glance(request)).text)
+    return web.json_response({**facts, "eyes": request.app[STORE].setting("eyes", "phone"), "mac": request.app[MAC].connected})
+
+
+async def glasses_eyes(request: web.Request) -> web.Response:
+    """Through which camera Cauta sees for the glasses."""
+    request.app[STORE].save_setting("eyes", request.match_info["which"])
+    return web.json_response({})
+
+
+async def glasses_music(request: web.Request) -> web.Response:
+    try:
+        return web.json_response({"text": await use_mac(request.app[MAC], f"media {request.match_info['action']}")})
+    except LinkError as error:
+        raise web.HTTPServiceUnavailable(text=str(error)) from None
+
+
+async def glasses_talks(request: web.Request) -> web.Response:
+    """The talks that were written down, the newest first; or the words of one."""
+    memory, name = request.app[MEMORY], request.match_info.get("name")
+    if name:
+        try:
+            return web.json_response({"text": glasses.plain(memory.read(f"files/Talk {name}.md"))[:40_000]})
+        except MemoryProblem as error:
+            raise web.HTTPNotFound(text=str(error)) from None
+    names = [file["name"] for file in memory.list() if re.fullmatch(r"files/Talk 20.*\.md", file["name"])]
+    return web.json_response([name.removeprefix("files/Talk ").removesuffix(".md") for name in sorted(names, reverse=True)[:30]])
+
+
+async def glasses_way(request: web.Request) -> web.Response:
+    """Where they are goes to the map services only now, because they asked for a way. It is not kept."""
+    try:
+        wish = await request.json()
+        near, to = (tuple(map(float, wish[name])) if wish.get(name) else None for name in ("near", "to"))
+        if len(near) != 2 or (to and len(to) != 2) or not 1 <= len(wish["place"]) <= 200:
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise web.HTTPBadRequest(text="Send place, near and how") from None
+    try:
+        return web.json_response(await way(wish["place"], near, str(wish.get("how") or "walk"), to))
+    except WayProblem as error:
+        raise web.HTTPNotFound(text=str(error)) from None
 
 
 async def glasses_look(request: web.Request) -> web.Response:
@@ -290,6 +339,12 @@ async def add_command(request: web.Request) -> web.Response:
         picture = base64.b64decode(str(wish.get("picture") or ""), validate=True)
     except ValueError:
         raise web.HTTPBadRequest(text="The picture is not whole")
+    if wish.get("see") and not picture and request.app[STORE].setting("eyes", "phone") == "phone":
+        try:  # hands-free, when Cauta is open on the iPhone. Else the glasses app uses the phone's camera itself
+            seen = await request.app[PHONE].ask({"do": "look"}, 8)
+            picture = base64.b64decode(seen.get("picture") or "")
+        except PhoneError as error:
+            raise web.HTTPPreconditionRequired(text=str(error))
     if picture and not picture.startswith(b"\xff\xd8"):
         raise web.HTTPBadRequest(text="The picture must be a JPEG")
     if not 1 <= len(text) <= MAX_LENGTH:
@@ -308,6 +363,8 @@ async def add_command(request: web.Request) -> web.Response:
     decision = Route("model", "", "You asked for another answer") if again else route(text)
     if picture or (is_phone(page) and decision.node == "mac" and re.match(r"(open|play) ", decision.action) and not MAC_MEANT.search(text)):
         decision = Route("model", "", "What your phone sees" if picture else "You are on your phone")
+    elif wish.get("see"):
+        decision = Route("model", "see", "What the room camera sees")
     if decision.node == "recordings":
         request.app[LAST_SAID].clear()  # the request to delete is not kept either
     said = dict(request.app[LAST_SAID])
@@ -528,7 +585,7 @@ async def ask_model(
         if phone:  # few words, because they go along with every question
             tabs += PHONE_SEES if picture else PHONE_NOTE
         if page.startswith("glasses-"):
-            tabs += glasses.NOTE
+            tabs += glasses.NOTE + ("" if picture else glasses.EYES[store.setting("eyes", "phone")])
         if picture:
             tools.seen = picture
             if app[FACES].ready and app[FACES].names():
@@ -1069,6 +1126,65 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
     return line
 
 
+async def write_down(request: web.Request) -> web.WebSocketResponse:
+    """A long talk from a device that keeps every second itself. It names the talk, hears how much of it is here, and sends
+    the rest: live, or later. See core/talks.py."""
+    app = request.app
+    if not request.get("glasses"):
+        must_be_our_page(request)
+    line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20, protocols=("cauta",))
+    await line.prepare(request)
+    news: asyncio.Queue[dict] = asyncio.Queue()
+
+    async def pass_on() -> None:
+        while True:
+            await line.send_json(await news.get())
+
+    telling, talk = asyncio.create_task(pass_on()), None
+
+    def tell(what: dict) -> None:
+        if "line" in what and "said" in what["line"] and not talk.finished:
+            app[SHOW].set(talk={"name": talk.name, "line": what["line"]})
+        news.put_nowait(what)
+
+    try:
+        async for message in line:
+            if message.type == web.WSMsgType.BINARY and talk:
+                if talk.device is not line:
+                    break  # the same device came back on a new line
+                talk.hear(message.data)
+                continue
+            if message.type != web.WSMsgType.TEXT:
+                continue
+            wish = json.loads(message.data)
+            if name := wish.get("name"):
+                if app[TALKS].is_delivered(name):
+                    tell({"whole": True, "delivered": True})
+                    continue
+                talk = app[TALKS].get(name)
+                talk.device, talk.tell = line, tell
+                tell({"have": talk.size, "lines": talk.lines[-3:]})
+            elif talk and "mark" in wish:
+                mark = {"at": round(float(wish["mark"]), 1)}
+                if mark not in talk.lines:  # after a break the device tells all its marks again
+                    talk.write(mark)
+            elif talk and "stop" in wish:
+                if talk.size < int(wish["stop"]):
+                    tell({"have": talk.size})  # something is missing: send it again from here
+                else:
+                    talk.finish()
+                    app[SHOW].set(talk=None)
+                    tell({"whole": True})
+    except (ValueError, TypeError, KeyError):
+        await line.close(code=1003, message=b"I don't understand that")
+    finally:
+        telling.cancel()
+        if talk and talk.device is line:
+            talk.device, talk.tell = None, lambda what: None
+            app[SHOW].set(talk=None)
+    return line
+
+
 def keep_recording(app: web.Application, said: dict, text: str, command_id: int) -> None:
     """Keep the sound only of a sentence that was really meant for Cauta."""
     if said.get("sound") and text.endswith(said["text"]) and app[STORE].setting("keep_voice", "yes") == "yes":
@@ -1370,6 +1486,7 @@ async def warm_up(app: web.Application) -> None:
     app[REMINDERS].task = asyncio.create_task(app[REMINDERS].run())
     app[DIARY].task = asyncio.create_task(app[DIARY].run())
     app[BACKUP].task = asyncio.create_task(app[BACKUP].run())
+    app[TALKS].start()
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
     if app[STORE].setting("lend", "no") == "yes":
         app[LENDING]["task"] = asyncio.create_task(lend_webcam(app))
@@ -1382,6 +1499,7 @@ async def close_all(app: web.Application) -> None:
     app[REMINDERS].task.cancel()
     app[DIARY].task.cancel()
     app[BACKUP].task.cancel()
+    app[TALKS].stop()
     if lending := app[LENDING].get("task"):
         lending.cancel()
     for link in (VOICE, EARS, MAC_EARS, MAC):
@@ -1418,10 +1536,15 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[MAC] = Link(home / "mac.sock", "Your Mac")
     app[MAC].always = {"profile": app[STORE].setting("chrome")}
     app[MEMORY] = Memory(home / "memory", app[STORE])
+    app[TALKS] = Talks(
+        home / "talks", app[MEMORY], app[MAC], lambda: app[MAC_EARS if app[MAC_EARS].connected or not app[EARS].connected else EARS],
+        lambda: {"owner": app[RECORDINGS].owner(), "near": None, "used": app[RECORDINGS].used(), "names": expected_words(app)},
+    )  # fmt: skip
     app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper", lambda: shorten(app))
     app[CONTEXT] = {}
     app[LIGHT] = Light(home / "bulbs.json")
     app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock", app[LIGHT])
+    app[TOOLS].show = app[SHOW]
     app[PAGES] = {}
     app.on_shutdown.append(say_goodbye)
     app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
@@ -1469,6 +1592,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/voices", list_voices)
     app.router.add_post("/voice", speak)
     app.router.add_get("/listen", listen)
+    app.router.add_get("/talk", write_down)
     app.router.add_delete("/voice-print", forget_voice)
     app.router.add_post(r"/approve/{number:\d+}/{answer:yes|no}", approve)
     app.router.add_get("/faces", people)
@@ -1495,10 +1619,22 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_static("/web", WEB)
     app.router.add_get("/glasses", glasses_look)
     app.router.add_post("/glasses/key", glasses_key)
-    app.router.add_get("/glasses/glance", glance)
+    app.router.add_get("/glasses/glance", glasses_home)
+    app.router.add_put("/glasses/eyes/{which:phone|room}", glasses_eyes)
+    app.router.add_get("/glasses/light", light_panel)
+    app.router.add_put("/glasses/light", light_panel)
+    app.router.add_post("/glasses/music/{action:play|pause|next|previous|mute|unmute}", glasses_music)
+    app.router.add_get("/glasses/chats", list_conversations)
+    app.router.add_post("/glasses/chats", new_conversation)
+    app.router.add_post(r"/glasses/chats/{number:\d+}", open_conversation)
+    app.router.add_get("/glasses/reminders", list_reminders)
+    app.router.add_get("/glasses/talks", glasses_talks)
+    app.router.add_get(r"/glasses/talks/{name:20\d\d-\d\d-\d\d \d\d\.\d\d\.\d\d}", glasses_talks)
+    app.router.add_post("/glasses/way", glasses_way)
     app.router.add_post("/glasses/ask", add_command)
     app.router.add_post("/glasses/stop", stop_answer)
     app.router.add_get("/glasses/listen", listen)
+    app.router.add_get("/glasses/talk", write_down)
     app.router.add_post(r"/glasses/approve/{number:\d+}/{answer:yes|no}", approve)
     app.router.add_static("/glasses/app/", WEB / "glasses")
     return app

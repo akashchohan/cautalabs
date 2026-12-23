@@ -16,8 +16,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import wave
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -47,6 +49,8 @@ UNFINISHED = re.compile(r"(\b(and|or|but|so|because|the|a|an|to|of|for|with|my|a
 BEFORE_SECONDS = 1.0  # sound kept from just before speech was noticed, so no first word is cut
 LEAD = np.zeros(int(RATE * 0.5), dtype=np.float32)  # the model misses a word that starts at once
 LONGEST_SECONDS = 60  # one sentence never keeps more sound than this
+LONGEST_IN_TALK = 25  # when a long talk is written down, a line never gets longer than this
+SAME_PERSON = 0.45  # this alike, two sentences of a talk come from one person
 DIP, DIP_SHARE = 3, 0.12  # three windows this much quieter than the loudest one: perhaps the end
 SURE_SECONDS = 1.5  # less speech than this says too little about who is speaking
 CHECK_SECONDS = (0.8, SURE_SECONDS)  # when a voice is compared while it still speaks
@@ -168,8 +172,14 @@ class Reader:
         self.model = load_model(folder)
         self._read(np.zeros(RATE, dtype=np.float32), ["Cauta"])  # the first one is slow, so do it now
 
-    def start(self, sound: np.ndarray, names: list[str]) -> Future:
-        return self.worker.submit(self._read, sound, names)
+    def start(self, sound: np.ndarray, names: list[str], any_language: bool = False) -> Future:
+        return self.worker.submit(self._read_any if any_language else self._read, sound, names)
+
+    def _read_any(self, sound: np.ndarray, names: list[str]) -> tuple[str, str]:
+        """In the language that was spoken, and which one that is. It knows 30."""
+        found = self.model.generate(sound, hotwords=names, max_tokens=600)
+        language = found.language[0] if isinstance(found.language, list) else found.language
+        return found.text.strip(), language or "English"
 
     def _read(self, sound: np.ndarray, names: list[str]) -> str:
         return self.model.generate(sound, language="English", hotwords=names, max_tokens=400).text.strip()
@@ -194,7 +204,10 @@ class English:
             self.early = (rest, self.worker.submit(self._ask, rest))
         return self.early[1]
 
-    def _ask(self, text: str) -> str:
+    def translate(self, text: str, language: str) -> str:
+        return self.worker.submit(self._ask, {"text": text, "from": language}).result(timeout=20).strip()
+
+    def _ask(self, text: str | dict) -> str:
         self.process.stdin.write(json.dumps(text).encode() + b"\n")
         self.process.stdin.flush()
         return json.loads(self.process.stdout.readline())
@@ -286,6 +299,57 @@ class Listener:
         self.hints = 0  # how many looks in a row sounded like the owner
         self.used: np.ndarray | None = None  # the owner's voice in everyday sentences, from the Pi
         self.near: np.ndarray | None = None  # the owner's voice through this microphone, learned while they talk
+        self.later: Callable[[dict], None] | None = None  # set while a whole talk is written down, whoever speaks
+
+    def write_down(self, later: Callable[[dict], None]) -> None:
+        """From now on everybody counts, in any language. Finished lines go to later(), because translating takes a moment."""
+        self.later, self.worker = later, ThreadPoolExecutor(1)
+        self.known = [voice for voice in (self.owner, self.used, self.near) if voice is not None]
+        self.owner, self.people = None, []
+
+    def last_words(self) -> None:
+        if self.stream is not None:
+            self._finish()
+        self.worker.submit(self.later, {"over": True})
+        self.worker.shutdown(wait=False)
+
+    def _line(self, quick: str, sound: np.ndarray) -> None:
+        if self._speech() >= 0.35:
+            reading = self.reading or (self.models.reader.start(sound, self.names, True) if self.models.reader else None)
+            self.worker.submit(self._tell_line, quick, reading, self._who(sound), round(self.began / RATE, 1), round(self.heard / RATE, 1))
+        self.reading = None
+
+    def _tell_line(self, quick: str, reading: Future | None, who: str, at: float, to: float) -> None:
+        text, language = quick, "English"
+        try:
+            if reading:
+                text, language = reading.result(timeout=30)
+        except Exception:
+            logging.exception("The careful reader failed, so the quick text is used")
+        if not re.search(r"\w", text):
+            return
+        line = {"said": text, "who": who, "at": at, "to": to, "language": language}
+        if language != "English" and self.models.english:
+            try:
+                line["english"] = self.models.english.translate(text, language)
+            except Exception:
+                logging.exception("The translation failed")
+        self.later(line)
+
+    def _who(self, sound: np.ndarray) -> str:
+        """The owner, or the same number for the same voice."""
+        voice = self.models.voices.print_of(sound)
+        if self.known and max(float(voice @ known) for known in self.known) >= SAME_VOICE:
+            return "You"
+        alike = [float(voice @ person) for person in self.people]
+        best = max(range(len(alike)), key=alike.__getitem__, default=None)
+        if best is None or (alike[best] < SAME_PERSON and self._speech() > SURE_SECONDS):  # a short word says too little
+            self.people.append(voice)
+            return f"Person {len(self.people)}"
+        if alike[best] >= SAME_PERSON:
+            mixed = self.people[best] * 0.8 + voice * 0.2
+            self.people[best] = mixed / np.linalg.norm(mixed)
+        return f"Person {best + 1}"
 
     def _alike(self, voice: np.ndarray) -> float:
         """How much this voice is the owner's. Another microphone changes a voice, so both prints count."""
@@ -395,7 +459,7 @@ class Listener:
             if speaking:
                 self.quiet = 0.0
                 self._read_ahead()
-                if len(self.pieces) * WINDOW > LONGEST_SECONDS * RATE:
+                if len(self.pieces) * WINDOW > (LONGEST_IN_TALK if self.later else LONGEST_SECONDS) * RATE:
                     news += self._finish()
                 continue
             if self.quiet == 0:  # a pause has just begun
@@ -434,8 +498,8 @@ class Listener:
     def _start_reading(self) -> None:
         self._drop_reading()
         if self.models.reader and not self.learning and (self.owner is None or not self.other):
-            self.reading = self.models.reader.start(self._sound(), self.names)
-            if self.models.english:
+            self.reading = self.models.reader.start(self._sound(), self.names, bool(self.later))
+            if self.models.english and not self.later:
                 self.reading.add_done_callback(self._begin_english)
 
     def _begin_english(self, reading: Future) -> None:
@@ -514,6 +578,9 @@ class Listener:
         self.stream.input_finished()
         text, sound = self._read(), self._sound()
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
+        if self.later:
+            self._line(text, sound)
+            return []
         if self.closed:  # nothing is checked, learned or kept from it
             self._drop_reading()
             return [{"final": stop[0].strip(), "alike": 0.0}] if (stop := STOP.search(text) or CALLED.search(text)) else []
@@ -560,6 +627,13 @@ def serve(models: Models) -> None:
     while True:
         line = subprocess.Popen(PI, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         listeners: dict[int, Listener] = {}
+        writing = threading.Lock()
+
+        def tell(number: int, news: dict, line=line, writing=writing) -> None:
+            with writing:
+                line.stdin.write(json.dumps({"id": number, **news}).encode() + b"\n")
+                line.stdin.flush()
+
         try:
             for message in map(json.loads, line.stdout):
                 number = message["id"]
@@ -572,6 +646,10 @@ def serve(models: Models) -> None:
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
                     listeners[number].near = np.array(message["near"]) if message.get("near") else None
                     listeners[number].used = np.array(message["used"]) if message.get("used") else None
+                if message.get("write_down"):
+                    listeners[number].write_down(lambda news, number=number, tell=tell: tell(number, news))
+                if message.get("last_words"):
+                    listeners[number].last_words()
                 if "names" in message:
                     listeners[number].names = message["names"]
                 if "speaking" in message:
@@ -583,8 +661,7 @@ def serve(models: Models) -> None:
                 if "audio" not in message:
                     continue
                 for news in listeners[number].hear(as_sound(base64.b64decode(message["audio"]))):
-                    line.stdin.write(json.dumps({"id": number, **news}).encode() + b"\n")
-                line.stdin.flush()
+                    tell(number, news)
         except (BrokenPipeError, ValueError):
             pass
         line.kill()

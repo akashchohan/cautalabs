@@ -24,6 +24,7 @@ from core.faces import FaceProblem, Faces
 from core.phone import ACTIONS, Phone, PhoneError
 from core.reminders import Reminders
 from core.shell import run_in_room
+from core.way import HOW
 from core.weather import weather
 
 RANGE = " It reaches 150 degrees to each side and 90 up and down. One picture is about 57 degrees wide."
@@ -135,6 +136,11 @@ TOOLS = {
         {"action": ("string", ", ".join(ACTIONS)), "words": ("string", "the address, the shortcut's name, the words to copy, or the event's title"),
          "when": ("string", "for add_event: local time, like 2026-12-31T18:30"), "minutes": ("number", "for add_event: how long"), "days": ("number", "for calendar: how many days, usually 1 to 7")},
         ["action"],
+    ),
+    "guide": (
+        "Guide the user to a place, step by step on their glasses. They know where they are, so only the place is needed. stop: end it.",
+        {"place": ("string", "a name or address, or a kind of place such as pharmacy; stop to end"), "how": ("string", "walk (default), bike or car")},
+        ["place"],
     ),
     "people": (
         "The faces the user's iPhone camera recognises, kept at home. remember: this is somebody, by name, from the picture just seen; only when the user says who it is. "
@@ -276,6 +282,7 @@ class Tools:
         self.light = light
         self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
         self.reminders: Reminders | None = None
+        self.show = None  # what the owner's glasses show
         self.tell: Tell | None = None  # set only while a question is being answered
         self.question = ""  # what the user said
         self.full_control = False  # the owner's setting: act without asking, except for serious things
@@ -413,6 +420,13 @@ class Tools:
         photo = base64.b64encode(await (self.camera.closer(part) if part else self.camera.photo())).decode()
         await self.tell({"type": "photo", "data": photo})  # the user always sees what a model sees
         return [{"type": "image", "data": photo, "mimeType": "image/jpeg"}, _text(words)]
+
+    async def _guide(self, place: str, how: str = "walk") -> str:
+        if self.show is None or not self.show.worn:
+            raise Refused("The glasses are not on. Use iphone open with maps://?daddr= and the place instead")
+        stop = place.strip().lower() == "stop"
+        self.show.set(go={"place": "" if stop else place[:120], "how": how if how in HOW else "walk", "number": time.time()})
+        return "The glasses stop guiding." if stop else "The way comes up on their glasses now. Say only that, in a few words."
 
     async def _iphone(self, action: str, words: str = "", when: str = "", minutes: float = 60, days: float = 2) -> str | list[dict]:
         if action not in ACTIONS or self.phone is None:

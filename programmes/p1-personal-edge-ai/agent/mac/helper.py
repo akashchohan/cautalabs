@@ -18,6 +18,7 @@ import time
 
 import diary
 import sound
+import talks
 import webcam
 from browser import Browser, NeedsYes
 from screen import Screen
@@ -160,6 +161,7 @@ ACTIONS = {
     "call": lambda job: webcam.call(bool(job.get("app"))),  # which app you are in a call with
     "diary": lambda job: json.dumps(diary.look()),
     "to_drive": lambda job: diary.to_drive(str(job["name"]), str(job["words"])),
+    "talk": talks.keep,  # a recorded talk, piece by piece
     "browser": chrome.do,  # gives text, and sometimes a picture
     "screen": screen.do,  # the same, for every other app
     "may": lambda job: {"text": json.dumps(screen.may(bool(job.get("ask"))))},
@@ -193,7 +195,7 @@ def main() -> None:
                 answer = {"error": "The Mac took too long"}
             except (KeyError, TypeError, ValueError, OSError) as error:
                 answer = {"error": str(error) or "It did not work"}
-            if job.get("do") not in ("call", "now", "may", "wants", "diary", "to_drive"):  # asked all the time
+            if job.get("do") not in ("call", "now", "may", "wants", "diary", "to_drive", "talk"):  # asked all the time
                 logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
             with writing:
                 line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")

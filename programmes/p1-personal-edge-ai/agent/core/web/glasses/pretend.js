@@ -1,11 +1,11 @@
 // Pretend glasses for the browser, to try Cauta without the G2: open /glasses/app/index.html?pretend on the Pi.
-// Keys: Enter = press, arrows = turn, Escape = press twice. It refuses what the real glasses refuse.
+// Keys: Enter = press, arrows = turn, Escape = press twice, M = hold. It refuses what the real glasses refuse.
 const must = (fine, why) => { if (!fine) { pretend.wrong.push(why); throw new Error(why); } };
 const screen = document.createElement("canvas"), pen = screen.getContext("2d");
 screen.width = 1152; screen.height = 576;
 document.body.append(screen);
 const boxes = new Map();
-let hear = () => { }, made = false;
+let hear = () => { }, moved = () => { }, status = () => { }, made = false;
 
 function paint() {
   pen.fillStyle = "#000"; pen.fillRect(0, 0, 1152, 576);
@@ -31,6 +31,7 @@ const pretend = globalThis.pretend = {
   wrong: [], calls: 0, microphone: false, left: false, screen,
   send: kind => hear({ sysEvent: { eventType: kind || undefined, eventSource: 2 } }),
   hear: bytes => pretend.microphone && hear({ audioEvent: { audioPcm: bytes } }),
+  go: fix => moved({ accuracy: 5, ...fix }), battery: batteryLevel => status({ batteryLevel }), here: null, camera: null, moving: false,
   text: () => [...boxes.values()].map(box => box.content).filter(content => content?.trim()).join("\n"),
 };
 let busy = false;
@@ -55,9 +56,15 @@ export const waitForEvenAppBridge = async () => ({
     box.picture = picture; busy = false; paint();
   },
   audioControl: async on => (pretend.microphone = on, true),
+  getAppLocation: async () => pretend.here,
+  startAppLocationUpdates: async () => { pretend.moving = true; },
+  stopAppLocationUpdates: async () => { pretend.moving = false; },
+  onAppLocationChanged: act => { moved = act; return () => { moved = () => { }; }; },
+  captureImageFromCamera: async () => pretend.camera && { base64: pretend.camera },
+  onDeviceStatusChanged: act => { status = act; return () => { }; },
   shutDownPageContainer: async () => { pretend.left = true; },
   getLocalStorage: async name => localStorage.getItem(`glasses-${name}`) ?? "",
   setLocalStorage: async (name, value) => (localStorage.setItem(`glasses-${name}`, value), true),
   onEvenHubEvent: act => { hear = act; return () => { hear = () => { }; }; },
 });
-addEventListener("keydown", ({ key, target }) => { const kind = { Enter: 0, ArrowUp: 1, ArrowDown: 2, Escape: 3 }[key]; if (kind !== undefined && !target.closest("form")) pretend.send(kind); });
+addEventListener("keydown", ({ key, target }) => { const kind = { Enter: 0, ArrowUp: 1, ArrowDown: 2, Escape: 3, m: 9 }[key]; if (kind !== undefined && !target.closest("form")) pretend.send(kind); });

@@ -1,6 +1,7 @@
 """Run with: uv run python -m unittest discover tests"""
 
 import asyncio
+import base64
 import json
 import sqlite3
 import sys
@@ -579,6 +580,104 @@ class CoreTest(AioHTTPTestCase):
         show.follow({"type": "started"}, "a talk with somebody else", sure=False)
         self.assertEqual(show.state()["heard"], "hello there")
         self.assertEqual(glasses.plain("[happy] **Hi** [there](https://x.y)\n\n## Now\n| a | b |\n|---|---|\n* one"), "Hi there\nNow\na  b\n- one")
+
+    async def test_the_glasses_menu(self):
+        app = self.client.app
+        mine = {"Authorization": f"Bearer {glasses.key(GOOD)}"}
+
+        async def ask(method, path, **more):
+            reply = await self.client.request(method, f"/glasses{path}", headers=mine, **more)
+            return reply.status, (await reply.json() if reply.content_type == "application/json" else await reply.text())
+
+        for path in ("/chats", "/reminders", "/talks", "/talks/2026-12-23%2014.05.33", "/light"):
+            self.assertEqual((await self.client.get(f"/glasses{path}")).status, 401, path)
+        self.assertEqual((await ask("GET", "/glance"))[1]["eyes"], "phone")
+        self.assertEqual((await ask("POST", "/ask", json={"text": "What is this?", "page": "glasses-1", "see": True}))[0], 428)  # Cauta is not open on the phone
+        reply = await ask("POST", "/ask", json={"text": "What is this?", "page": "glasses-1", "picture": base64.b64encode(b"\xff\xd8 a picture").decode()})
+        self.assertIn('"done"', reply[1])
+        self.assertEqual((await ask("PUT", "/eyes/room"))[0], 200)
+        self.assertEqual((await ask("GET", "/glance"))[1]["eyes"], "room")
+        self.assertEqual((await ask("PUT", "/eyes/street"))[0], 404)
+        self.assertEqual((await ask("POST", "/music/next"))[0], 503)  # no Mac here
+        self.assertEqual(len((await ask("GET", "/chats"))[1]["list"]), 1)
+        app[MEMORY].write("files/Talk 2026-12-23 14.05.33.md", "# Talk\n\n**You** (0:00:01): Hi")
+        self.assertEqual((await ask("GET", "/talks"))[1], ["2026-12-23 14.05.33"])
+        self.assertIn("You (0:00:01): Hi", (await ask("GET", "/talks/2026-12-23%2014.05.33"))[1]["text"])
+
+        tools = app[TOOLS]
+        with self.assertRaisesRegex(Exception, "glasses are not on"):
+            await tools._guide("the station")
+        await ask("GET", "")
+        await tools._guide("the station", "bike")
+        self.assertEqual({**(await ask("GET", ""))[1]["go"], "number": 0}, {"place": "the station", "how": "bike", "number": 0})
+
+        async def way(place, near, how, to):
+            return {"name": place, "near": near, "how": how}
+
+        with patch("core.app.way", way):
+            self.assertEqual((await ask("POST", "/way", json={"place": "Abbey", "near": [51.5, -0.1]}))[1], {"name": "Abbey", "near": [51.5, -0.1], "how": "walk"})
+        self.assertEqual((await ask("POST", "/way", json={"place": "Abbey", "near": [51.5]}))[0], 400)
+
+    async def test_a_long_talk(self):
+        """It survives broken lines, comes late, and reaches the Mac whole."""
+        key = (await (await self.client.post("/glasses/key", json={"password": GOOD})).json())["key"]
+        app, sound, given, heard = self.client.app, bytes(range(256)) * 250, bytearray(), []  # two seconds
+
+        async def ears():
+            reader, writer = await asyncio.open_unix_connection(app[MAC_EARS].socket)
+            size = 0
+            while line := await reader.readline():
+                message = json.loads(line)
+                size += len(base64.b64decode(message.get("audio", "")))
+                if message.get("write_down"):
+                    size = 0
+                    heard.append("new")
+                news = [{"said": "Hola", "language": "Spanish", "english": "Hello", "who": "Person 1", "at": 0.2, "to": size / 32000}, {"over": True}] if message.get("last_words") else []
+                for one in news:
+                    writer.write(json.dumps({"id": message["id"], **one}).encode() + b"\n")
+
+        async def mac():
+            reader, writer = await asyncio.open_unix_connection(app[MAC].socket, limit=2**24)
+            while line := await reader.readline():
+                job = json.loads(line)
+                if "sound" in job:
+                    given[job["at"] :] = base64.b64decode(job["sound"])
+                elif job.get("do") == "talk":
+                    heard.append(job["text"])
+                writer.write(json.dumps({"id": job["id"], "text": "Kept."}).encode() + b"\n")
+
+        helpers = [asyncio.create_task(ears()), asyncio.create_task(mac())]
+        self.addCleanup(lambda: [helper.cancel() for helper in helpers])
+        await asyncio.sleep(0.05)
+        name = {"name": "2026-12-23 14.05.33"}
+        self.assertEqual((await self.client.get("/glasses/talk")).status, 401)
+        async with self.client.ws_connect("/glasses/talk", protocols=("cauta", key)) as line:
+            await line.send_json(name)
+            self.assertEqual((await line.receive_json())["have"], 0)
+            await line.send_bytes(sound[:20000])
+            await line.send_json({"mark": 0.5})
+            self.assertEqual((await line.receive_json())["line"], {"at": 0.5})
+            await line.send_json({"mark": 0.5})
+        async with self.client.ws_connect("/glasses/talk", protocols=("cauta", key)) as line:  # after a tunnel
+            await line.send_json(name)
+            self.assertEqual((await line.receive_json())["have"], 20000)
+            await line.send_json({"stop": len(sound)})
+            self.assertEqual((await line.receive_json())["have"], 20000)  # not yet
+            await line.send_bytes(sound[20000:])
+            await line.send_json({"stop": len(sound)})
+            news = {}
+            while "delivered" not in news:
+                news |= await line.receive_json(timeout=5)
+            self.assertEqual((news["whole"], news["line"]["english"], news["written"]), (True, "Hello", "files/Talk 2026-12-23 14.05.33.md"))
+            await line.send_json(name)
+            self.assertEqual(await line.receive_json(), {"whole": True, "delivered": True})  # asked once more: nothing is sent twice
+            await line.send_json({"name": "../../etc"})
+            self.assertEqual((await line.receive()).data, 1003)
+        self.assertEqual((bytes(given), heard[0]), (sound, "new"))
+        self.assertIn("**Person 1** (0:00:00): Hello\n> Spanish: Hola", heard[-1])
+        self.assertEqual(heard[-1].count("★ You marked this moment"), 1)
+        self.assertIn("Hello", app[MEMORY].read(news["written"]))
+        self.assertEqual([file.name for file in (self.database.parent / "talks").iterdir()], ["delivered.txt"])
 
     async def test_the_iphone(self):
         await self.log_in()

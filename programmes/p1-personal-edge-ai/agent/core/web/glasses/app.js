@@ -1,24 +1,41 @@
-// Cauta on the Even Realities G2, worn all day and used with the R1 ring.
-//   press         talk; press again to stop. While it answers: stop it. On a question: choose.
-//   turn          pages of the answer, or No / Yes
-//   press twice   put it away; when nothing is shown, leave
-// The Pi knows everything. This page only asks "what is new?", so nothing is lost when the phone puts it to sleep.
+// Cauta on the Even Realities G2, worn all day and used with the R1 ring. One place to stay in.
+//   press         talk; press again to stop. While it answers: stop it. In a list: choose.
+//   turn          pages, lists, No / Yes. On the start page: open the menu
+//   press twice   one step back; on the start page: leave
+//   hold          the menu, from anywhere
+// The Pi knows everything and this page only asks "what is new?", so nothing is lost when the phone puts it to sleep.
+// Long talks and ways are different: they run on the phone itself, so they also work without a network.
+import { Keeper } from "./keep.js";
+import { Way, metresIn, far } from "./way.js";
+import * as draws from "./draw.js";
 const pretend = new URLSearchParams(location.search).has("pretend");
 const sdk = await import(pretend ? "./pretend.js" : "./sdk.js");
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
-const WIDE = 492, LINES = 8, QUIET_MS = 12000, NO_WORDS_MS = 9000;
-const HEAD = 1, BODY = 2, FOOT = 3, RING = 4;
+const QUIET_MS = 20000, NO_WORDS_MS = 9000;
+const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5;
 
 const bridge = await sdk.waitForEvenAppBridge();
+const kept = async (name, usual) => { try { return JSON.parse(await bridge.getLocalStorage(name)) ?? usual; } catch { return usual; } };
+const keep = (name, value) => bridge.setLocalStorage(name, JSON.stringify(value));
 let base = await bridge.getLocalStorage("pi") || (location.pathname.startsWith("/glasses/app") ? location.origin : "");
 let key = await bridge.getLocalStorage("key") || "";
-let now = { number: 0, mood: "rest", heard: "", doing: "", answer: "", note: "", ask: null }, facts = {};
+const settings = await kept("settings", { clock: true, guided: false, places: [] });
+let now = { number: 0, mood: "rest", heard: "", doing: "", answer: "", note: "", ask: null, go: null }, facts = {}, worn = {};
 let lost = false, page = 0, turned = false, yes = false, awayAt = 0, noteSeen = "", talk = null, lastChange = Date.now(), problem = "";
+let menus = [], reader = null, mine = null, way = null, wayHidden = false, writingHidden = false, goSeen = null, said = "";
 
 // ---- The Pi ----
 
 const ask = (path, options = {}) => fetch(`${base}/glasses${path}`, { ...options, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...options.headers } });
+const send = (path, method, body) => ask(path, { method, body: body && JSON.stringify(body) });
+async function got(path, method = "GET", body) { // what the Pi says, or an error in plain words
+  let reply;
+  try { reply = await send(path, method, body); } catch { throw new Error("No line to your Pi just now."); }
+  if (!reply.ok) throw new Error(await reply.text());
+  return reply.json();
+}
+const trouble = error => { problem = String(error.message ?? error).slice(0, 160); draw(); };
 let waiting = new AbortController();
 
 async function follow() {
@@ -30,11 +47,15 @@ async function follow() {
       const reply = await ask(lost || !now.number ? "" : `?after=${now.number}`, { signal: waiting.signal }).finally(() => clearTimeout(late));
       if (reply.status === 401) { await signOut(); continue; }
       if (!reply.ok) throw new Error(reply.status);
-      const news = await reply.json(), changed = news.number !== now.number;
-      if (changed && now.number) { lastChange = Date.now(); problem = ""; }
-      if (news.heard !== now.heard || news.mood === "listening") { page = 0; turned = false; }
+      const news = await reply.json(), changed = news.number !== now.number, first = !now.number;
+      const other = news.heard !== now.heard || news.mood !== now.mood || news.note !== now.note || news.ask?.id !== now.ask?.id;
+      if (changed && !first && other) { lastChange = Date.now(); problem = ""; }
+      if (news.heard !== now.heard || news.mood === "listening") { page = 0; turned = false; if (other && news.mood !== "rest") { menus = []; reader = null; } }
       if (news.ask?.id !== now.ask?.id) yes = false; // a new question begins with "No"
+      if (first) { awayAt = news.mood === "done" ? news.number : 0; goSeen = news.go?.number; } // an old answer or way stays away
+      else if (awayAt === now.number && !other) awayAt = news.number;
       now = news; wait = 1000;
+      if (now.go && now.go.number !== goSeen) { goSeen = now.go.number; now.go.place ? guide(now.go.place, now.go.how) : endWay(); }
       if (lost || changed) { lost = false; draw(); }
     } catch {
       if (!lost && !document.hidden) { lost = true; draw(); }
@@ -44,217 +65,497 @@ async function follow() {
   }
 }
 
-// ---- The words on the glasses ----
+// ---- Words that fit ----
 
 const measure = document.createElement("canvas").getContext("2d");
 measure.font = "28px sans-serif"; // about as wide as the letters of the glasses, a little wider to be safe
-function lines(text) {
+const width = text => measure.measureText(text).width;
+function lines(text, wide = 492) {
   const all = [];
   for (const part of text.split("\n")) {
     let line = "";
     for (let word of part.split(" ")) {
-      while (measure.measureText(word).width > WIDE) { all.push(word.slice(0, 24)); word = word.slice(24); }
-      if (line && measure.measureText(`${line} ${word}`).width > WIDE) { all.push(line); line = word; } else line = line ? `${line} ${word}` : word;
+      while (width(word) > wide) { all.push(word.slice(0, 20)); word = word.slice(20); }
+      if (line && width(`${line} ${word}`) > wide) { all.push(line); line = word; } else line = line ? `${line} ${word}` : word;
     }
     all.push(line);
   }
   return all;
 }
-const pages = text => { const all = lines(text), found = []; for (let i = 0; i < all.length; i += LINES) found.push(all.slice(i, i + LINES).join("\n")); return found; };
+const fit = (text, wide) => { if (width(text) <= wide) return text; while (text && width(`${text}...`) > wide) text = text.slice(0, -1); return `${text.trimEnd()}...`; };
+const pages = (text, high = 8) => { const all = lines(text), found = []; for (let i = 0; i < all.length; i += high) found.push(all.slice(i, i + high).join("\n")); return found; };
 // The glasses have only one kind of letter. What it cannot draw is left out.
-const drawable = text => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/…/g, "...").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, "");
+const drawable = text => String(text ?? "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/…/g, "...").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, "");
+const dots = (at, all) => all < 2 ? "" : all < 14 ? Array.from({ length: all }, (_, i) => i === at ? "●" : "○").join(" ") : `${at + 1} of ${all}`;
+const two = n => String(n).padStart(2, "0");
+const timeNow = () => `${two(new Date().getHours())}:${two(new Date().getMinutes())}`;
+const length = seconds => `${seconds >= 3600 ? `${Math.floor(seconds / 3600)}:` : ""}${two(Math.floor(seconds / 60) % 60)}:${two(Math.floor(seconds) % 60)}`;
 
-function look() { // what to show now: [top, middle, bottom, ring]
-  if (!key) return ["Cauta", "Open Cauta in the Even app\nand sign in once.", "", "still"];
-  if (problem) return ["Cauta", problem, "Press to try again", "still"];
-  if (now.ask) return ["May I?", [now.ask.text, now.ask.detail].filter(Boolean).map(drawable).flatMap(lines).slice(0, LINES).join("\n"), yes ? "     No          ▶ Yes" : "▶ No             Yes", "still"];
-  if (talk) return ["Listening", lines(drawable(talk.words)).slice(-LINES).join("\n") || " ", "Press to stop", "listening"];
-  if (now.note && now.note !== noteSeen) return ["Reminder", lines(drawable(now.note)).slice(0, LINES).join("\n"), "Press when seen", "still"];
-  if (now.mood !== "rest" && awayAt !== now.number) {
-    if (now.mood === "listening") return ["Listening", lines(drawable(now.heard)).slice(-LINES).join("\n"), "", "listening"];
-    if (now.mood === "thinking") return ["Thinking", lines(drawable(now.doing || now.heard)).slice(0, LINES).join("\n"), "Press to stop", "thinking"];
-    const all = pages(drawable(now.answer) || " ");
-    page = Math.min(page, all.length - 1);
-    const done = now.mood === "done", dots = all.length > 1 ? all.map((_, i) => i === page ? "●" : "○").slice(0, 20).join(" ") : "";
-    return [{ answering: "Answering", speaking: "Speaking" }[now.mood] ?? "Cauta", all[page], dots || (done ? "Press to talk" : "Press to stop"), done ? "still" : "speaking"];
+// ---- What to show now ----
+
+function look() { // {plan, head, body, foot, mood, sign}
+  const words = (head, body, foot, mood = "still") => ({ plan: "words", head: writing ? `${head}   ● ${length(keeper.seconds)}` : head, body, foot, mood }), writing = keeper.now;
+  if (!key) return words("Cauta", "Open Cauta in the Even app\nand sign in once.", "");
+  if (problem) return words("Cauta", lines(drawable(problem)).slice(0, 8).join("\n"), "Press to go on");
+  const question = mine ?? now.ask;
+  if (question) return words(mine ? "Cauta" : "May I?", [question.text, question.detail].filter(Boolean).map(drawable).flatMap(text => lines(text)).slice(0, 8).join("\n"), yes ? "     No          ▶ Yes" : "▶ No             Yes");
+  if (talk) return words(talk.place ? "Where to?" : "Listening", lines(drawable(talk.words || (talk.place ? "Say a place, a street,\nor something like \"a pharmacy\"." : ""))).slice(-8).join("\n") || " ", "Press to stop", "listening");
+  if (now.note && now.note !== noteSeen) return words("Reminder", lines(drawable(now.note)).slice(0, 8).join("\n"), "Press when seen");
+  if (reader) {
+    const all = pages(drawable(reader.text) || " ");
+    page = Math.max(0, Math.min(page, all.length - 1));
+    return words(fit(reader.title, 380), all[page], dots(page, all.length) || "Press twice to go back");
   }
-  if (lost) return ["No line to your Pi", "Is Tailscale on?\nI keep trying.", "", "still"];
-  if (Date.now() - lastChange > QUIET_MS) return [" ", " ", "○", "gone"]; // all day: almost nothing in your view
-  const told = [facts.weather && `${facts.weather.now} °C, ${facts.weather.sky}`, facts.reminder?.text && `Next: ${facts.reminder.text}`, facts.idea?.text].filter(Boolean);
-  return ["Cauta", lines(drawable(told.join("\n") || "Ready when you are.")).slice(0, LINES).join("\n"), "Press to talk", "still"];
+  if (menus.length) {
+    const { title, items, at } = menus.at(-1), from = Math.max(0, Math.min(at - 3, items.length - 8));
+    return words(items.length > 8 ? `${title}   ${at + 1} of ${items.length}` : title, items.slice(from, from + 8).map(({ name, note }, i) => fit(`${from + i === at ? "▶" : "   "} ${drawable(name)}${note ? `   ${drawable(note)}` : ""}`, 492)).join("\n") || "Nothing here yet.", "Turn · press · twice: back");
+  }
+  if (now.mood !== "rest" && awayAt !== now.number) {
+    if (now.mood === "listening") return words("Listening", lines(drawable(now.heard)).slice(-8).join("\n"), "", "listening");
+    if (now.mood === "thinking") return words("Thinking", lines(drawable(now.doing || now.heard)).slice(0, 8).join("\n"), "Press to stop", "thinking");
+    const all = pages(drawable(now.answer) || " "), done = now.mood === "done";
+    page = Math.max(0, Math.min(page, all.length - 1));
+    return words({ answering: "Answering", speaking: "Speaking" }[now.mood] ?? "Cauta", all[page], dots(page, all.length) || (done ? "Press to talk" : "Press to stop"), done ? "still" : "speaking");
+  }
+  if (way && !wayHidden) return wayLook();
+  if (writing && !writingHidden) return writingLook();
+  if (Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: [writing ? `● ${length(keeper.seconds)}` : "", settings.clock ? timeNow() : "", way ? metresIn(way.left) : ""].filter(Boolean).join("   ") || "○", mood: "gone" }; // all day: almost nothing in your view
+  return home();
 }
 
-const shown = {};
-let drawing = false, again = false, ringMood = "still";
-async function draw() { // one after the other: the glasses take about ten changes a second
+function home() {
+  const today = new Date(), next = facts.reminder, due = next && new Date(next.due), soon = due && due.toDateString() === today.toDateString();
+  const lamp = facts.lamp, unsent = keeper.waiting.length;
+  const told = [
+    keeper.now && `● Writing down   ${length(keeper.seconds)}`,
+    way && `To ${way.route.name}: ${metresIn(way.left)}, ${Math.ceil(way.seconds / 60)} min`,
+    lost && "No line to your Pi. I keep trying.",
+    unsent && `${unsent === 1 ? "One talk is" : `${unsent} talks are`} safe on your phone, not sent yet`,
+    next && `${soon ? "" : `${due.toLocaleDateString("en-GB", { weekday: "short" })} `}${two(due.getHours())}:${two(due.getMinutes())}   ${next.text}`,
+    [facts.weather && `${facts.weather.now} °C, ${facts.weather.sky}`, lamp && `light ${lamp.on ? `${lamp.brightness} %` : "off"}`].filter(Boolean).join("   "),
+    facts.idea?.text,
+  ].filter(Boolean).slice(0, 4).map(line => fit(drawable(line), 556));
+  return {
+    plan: "home", mood: "still", sign: { kind: "clock", words: timeNow() },
+    head: fit(`${today.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}${worn.battery ? `   ${worn.battery} %` : ""}`, 424),
+    body: told.join("\n") || "Ready when you are.", foot: settings.guided ? "Press: talk   Turn: menu" : "Press your ring and speak. Turn it for the menu.",
+  };
+}
+
+function wayLook() {
+  const { next, arrived } = way, soon = next.metres < 40;
+  const arrive = new Date(Date.now() + way.seconds * 1000);
+  const turns = { "slight-right": "Slightly right", right: "Right", "sharp-right": "Sharp right", back: "Turn round", "sharp-left": "Sharp left", left: "Left", "slight-left": "Slightly left", round: "Roundabout", there: "You are nearly there", ahead: "Straight on" };
+  return {
+    plan: "way", mood: arrived ? "there" : "arrow", turn: Math.round((soon ? { right: 90, left: -90, "slight-right": 45, "slight-left": -45, "sharp-right": 135, "sharp-left": -135, back: 180 }[next.sign] ?? way.arrow : way.arrow) / 10) * 10,
+    sign: { kind: "map" },
+    head: fit(arrived ? "You are there" : way.lost > 1 ? "Looking for a new way" : `${turns[next.sign]} in ${metresIn(next.metres)}`, 420),
+    body: (arrived ? [drawable(way.route.name), drawable(way.route.where)] : lines(drawable(next.street || next.text), 420)).slice(0, 2).map(line => fit(line, 420)).join("\n") || " ",
+    foot: arrived ? "Press twice" : `${metresIn(way.left)}   ${Math.ceil(way.seconds / 60)} min\n${two(arrive.getHours())}:${two(arrive.getMinutes())}\n${fit(drawable(way.route.name), 262)}`,
+  };
+}
+
+function writingLook() {
+  const { now: running } = keeper, away = Date.now() - running.heardAt > 4000;
+  let who = "";
+  const told = running.lines.map(line => { const name = line.who === who ? "" : `${line.who}: `; who = line.who; return `${name}${line.english || line.said}`; });
+  if (running.partial) told.push(`${running.partial} ...`);
+  const body = lines(drawable(told.join("\n") || "I write down what is said, in English.\nTell the others that you record.")).slice(-8).join("\n");
+  return { plan: "words", head: away ? `Paused   ${length(keeper.seconds)}` : `● ${length(keeper.seconds)}   ${running.marks.length ? `★ ${running.marks.length}` : ""}`, body,
+    foot: away ? "Open the Even app on your phone" : !running.online ? "No network: safe on your phone" : running.warning ? "The words come later" : "Press: mark   Twice: stop", mood: "listening" };
+}
+
+// ---- Drawing: one change at a time, because the glasses take about ten a second ----
+
+let turnToDraw = Promise.resolve();
+const once = act => (turnToDraw = turnToDraw.then(act, act));
+const make = (name, fields) => sdk[name] ? new sdk[name](fields) : fields;
+const box = (containerID, containerName, xPosition, yPosition, wide, height, content) => make("TextContainerProperty", { xPosition, yPosition, width: wide, height, borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0, containerID, containerName, isEventCapture: containerID === BODY ? 1 : 0, content });
+const frame = (containerID, containerName, xPosition, yPosition, wide, height) => make("ImageContainerProperty", { xPosition, yPosition, width: wide, height, containerID, containerName });
+const PLANS = {
+  words: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [BODY]: [80, 34, 496, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
+  home: { ring: draws.canvas(128, 128), sign: draws.canvas(280, 88), text: { [HEAD]: [146, 100, 430, 32], [BODY]: [10, 140, 566, 112], [FOOT]: [10, 256, 566, 32] }, pictures: { [RING]: [4, 4], [SIGN]: [146, 6] } },
+  way: { ring: draws.canvas(136, 136), sign: draws.canvas(288, 144), text: { [HEAD]: [146, 6, 430, 32], [BODY]: [146, 44, 430, 60], [FOOT]: [10, 176, 270, 86] }, pictures: { [RING]: [4, 4], [SIGN]: [288, 140] } },
+};
+const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign" };
+let plan = "", made = false, shown = {}, painted = {}, view = {}, drawing = false, again = false;
+
+async function layOut(next, texts) {
+  const { text, pictures, ring, sign } = PLANS[next];
+  const wish = {
+    containerTotalNum: Object.keys(text).length + Object.keys(pictures).length,
+    textObject: [HEAD, BODY, FOOT].map(id => box(id, NAMES[id], ...text[id], texts[id].slice(0, 900))),
+    imageObject: Object.entries(pictures).map(([id, place]) => { const { wide, high } = +id === RING ? ring : sign; return frame(+id, NAMES[id], ...place, wide, high); }),
+  };
+  if (made || await bridge.createStartUpPageContainer(make("CreateStartUpPageContainer", wish)) !== 0) await bridge.rebuildPageContainer(make("RebuildPageContainer", wish)); // or the page was loaded again
+  made = true; plan = next; shown = { ...texts }; painted = {};
+}
+async function draw() {
   if (drawing) { again = true; return; }
   drawing = true;
   do {
     again = false;
-    const [head, body, foot, mood] = look();
-    ringMood = mood;
-    for (const [id, name, text] of [[BODY, "body", body], [HEAD, "head", head], [FOOT, "foot", foot]]) {
-      const content = text || " ";
+    view = look();
+    const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " " };
+    if (view.plan !== plan) await once(() => layOut(view.plan, texts)).catch(() => rest(500));
+    for (const id of [BODY, HEAD, FOOT]) {
+      const content = texts[id];
       if (shown[id] === content) continue;
       shown[id] = content;
-      await bridge.textContainerUpgrade(make("TextContainerUpgrade", { containerID: id, containerName: name, contentOffset: 0, contentLength: content.length, content })).catch(() => delete shown[id]);
+      await once(() => bridge.textContainerUpgrade(make("TextContainerUpgrade", { containerID: id, containerName: NAMES[id], contentOffset: 0, contentLength: content.length, content }))).catch(() => delete shown[id]);
     }
   } while (again);
   drawing = false;
-  byId("say").textContent = key ? lost ? "I can't reach your Pi. Is Tailscale on?" : "Connected. Press your ring to talk." : "Sign in once. The glasses keep a key of their own, not your password.";
+  onPhone();
 }
-
-// ---- The ring, in the three greens of the glasses ----
-
-const SIZE = 64, art = document.createElement("canvas"), pen = art.getContext("2d");
-art.width = art.height = SIZE;
-let time = 0, painted = "";
-async function paintRing() {
-  pen.fillStyle = "#000"; pen.fillRect(0, 0, SIZE, SIZE);
-  if (ringMood !== "gone") [["#5a5a5a", 0, 4], ["#9a9a9a", 1.9, 3.2], ["#fff", 3.9, 2.4]].forEach(([colour, phase, width], number) => {
-    const radius = SIZE * .36, deep = radius * (ringMood === "still" ? .14 : .2);
-    pen.beginPath();
-    for (let i = 0; i <= 90; i++) {
-      const at = i / 90 * Math.PI * 2, far = radius + deep * Math.sin(3 * at + phase + time * (number % 2 ? -1 : 1)) * (.6 + .4 * Math.cos(at - phase + time * .6));
-      pen.lineTo(SIZE / 2 + far * Math.cos(at + time * .2), SIZE / 2 + far * Math.sin(at + time * .2));
-    }
-    pen.closePath(); pen.strokeStyle = colour; pen.lineWidth = width; pen.stroke();
-  });
-  const picture = await new Promise(done => art.toBlob(done, "image/png"));
-  await bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: RING, containerName: "ring", imageData: new Uint8Array(await picture.arrayBuffer()) }));
-}
-async function turnRing() {
+const paint = (id, art) => once(async () => bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: id, containerName: NAMES[id], imageData: await draws.png(art) })));
+let time = 0;
+async function paintAlong() {
   for (; ;) {
-    const moves = !["still", "gone"].includes(ringMood);
-    if (moves || painted !== ringMood) {
-      const mood = ringMood;
-      if (moves) time += .35;
-      await paintRing().then(() => { painted = mood; }, () => rest(1000));
-    }
+    const mine = plan, { mood, sign, turn } = view, { ring, sign: art } = PLANS[mine] ?? {};
+    const moves = ["listening", "thinking", "speaking"].includes(mood) && !(keeper.now && !talk), signIs = sign && (sign.kind === "clock" ? sign.words : way && `${Math.round(way.metres / 4)} ${Math.round(way.facing / 10)}`);
+    const ringIs = mood === "arrow" ? `arrow ${turn}` : mood;
+    try {
+      if (ring && view.plan === mine && (moves || painted.ring !== ringIs)) {
+        if (moves) time += .35;
+        if (["arrow", "there"].includes(mood)) draws.arrow(ring, turn, mood === "there"); else draws.ring(ring, time, mood);
+        await paint(RING, ring);
+        if (plan === mine) painted.ring = ringIs;
+      }
+      if (art && sign && view.plan === mine && plan === mine && painted.sign !== signIs) {
+        if (sign.kind === "clock") draws.clock(art, sign.words); else draws.map(art, way.ahead(art.wide, art.high));
+        await paint(SIGN, art);
+        if (plan === mine) painted.sign = signIs;
+      }
+    } catch { await rest(1000); }
     await rest(moves ? 280 : 200); // the words come first, so the ring moves calmly
   }
 }
 
 // ---- Talking ----
 
-async function listen() {
+let microphone = false;
+async function needMicrophone() { // open exactly while a question or a long talk needs it
+  const wanted = !!(talk || keeper.now);
+  if (wanted === microphone) return true;
+  microphone = wanted;
+  return await Promise.resolve(bridge.audioControl(wanted)).catch(() => false) !== false || !wanted;
+}
+async function listen(place = "") {
+  if (lost && !place) return trouble("No line to your Pi just now. Writing a talk down and the way go on without it.");
   const line = new WebSocket(`${base.replace(/^http/, "ws")}/glasses/listen?page=${PAGE}&phone=1`, ["cauta", key]);
   line.binaryType = "arraybuffer";
-  talk = { line, words: "" };
-  const mine = talk;
-  let silence = setTimeout(() => talk === mine && endTalk(), NO_WORDS_MS);
-  line.onopen = async () => { line.send("mine"); if (await bridge.audioControl(true) === false && talk === mine) { endTalk(); problem = "The microphone did not start."; draw(); } };
+  const own = talk = { line, words: "", place };
+  menus = []; reader = null;
+  const silence = setTimeout(() => talk === own && endTalk(), NO_WORDS_MS);
+  line.onopen = () => line.send("mine");
   line.onmessage = ({ data }) => {
     const { partial, final, error, other } = JSON.parse(data);
-    if (talk !== mine) return;
-    if (error) { endTalk(); problem = error; return draw(); }
+    if (talk !== own) return;
+    if (error) { endTalk(); return trouble(error); }
     if (other) { talk.words = "(Someone else spoke)"; return draw(); }
     if (partial ?? final) { clearTimeout(silence); talk.words = partial ?? final; draw(); }
-    if (final) { const words = final.trim(); endTalk(true); if (words) say(words); }
+    if (final) { const words = final.trim(); endTalk(true); if (words) place ? guide(words.replace(/^(take me |guide me |go )?to /i, "").replace(/[.?!]+$/, ""), place) : say(words); }
   };
-  line.onclose = () => { clearTimeout(silence); if (talk === mine) endTalk(); };
+  line.onclose = () => { clearTimeout(silence); if (talk === own) endTalk(); };
   draw();
+  if (!await needMicrophone() && talk === own) { endTalk(); trouble("The microphone did not start."); }
 }
-function endTalk(keep = false) {
+function endTalk(keepIt = false) {
   const { line } = talk ?? {};
   talk = null;
-  bridge.audioControl(false).catch?.(() => { });
+  needMicrophone();
   line?.close();
-  if (!keep) { lastChange = Date.now(); awayAt = now.number; }
+  if (!keepIt) { lastChange = Date.now(); awayAt = now.number; }
   draw();
 }
-async function say(text) {
-  now = { ...now, mood: "thinking", heard: text, doing: "", answer: "" }; page = 0; draw();
+
+const NAVIGATE = /^(?:please |can you |cauta,? )*(?:navigate|take me|guide me|walk me|bring me|show me the way|(?:give me )?directions|(?:the )?way|route) to (?:the nearest )?(.+?)(?: (?:by|on|with) (?:a |my |the )?(bike|bicycle|car|foot))?[.?!]*$/i;
+const LOCAL = [
+  [/^(open )?(the )?menu$/, () => openMenu()],
+  [/^(go )?home$|^close( it| this)?$|^clear$/, () => { goHome(); }],
+  [/^(write|note) (this|it|the talk|the meeting|everything) down$|^(start|begin) (a |the )?(recording|writing|transcribing|translating|translation|meeting)$|^(record|translate|transcribe) (this|the|a)( talk| meeting| conversation| lecture)?$/, () => write()],
+  [/^(stop|end|finish) (the )?(recording|writing|transcribing|translating|translation|meeting)$/, () => endWriting()],
+  [/^(stop|end|cancel) (the )?(navigation|guiding|route|way|directions)( me)?$/, () => { endWay(); }],
+  [/^(use|see|look) (with |through )?(the |my )?(phone|iphone)('s)?( camera| eyes)?$/, () => eyes("phone")],
+  [/^(use|see|look) (with |through )?(the |my )?(room|webcam|pi)('s)?( camera| eyes)?$/, () => eyes("room")],
+  [/^help$|^(show )?(me )?the guide$/, () => { reader = GUIDE; page = 0; }],
+];
+const SEES = /^(look|look at (this|that|it)|what('s| is| are) (this|that|these|those)|what do you see|what am i (looking at|seeing)|read (this|that|it)( to me| for me)?|who('s| is) (this|that)|translate (this|that|the sign|the menu)|can you see (this|that|it))\b/i;
+
+async function say(text, more = {}) {
+  const tidy = text.toLowerCase().replace(/^(hey |ok |okay )?cauta[, ]+/, "").replace(/[.?!]+$/, "").trim(), way = NAVIGATE.exec(text.replace(/^(hey |ok |okay )?cauta[, ]+/i, ""));
+  const local = !more.see && LOCAL.find(([words]) => words.test(tidy));
+  if (local) { lastChange = Date.now(); awayAt = now.number; local[1](); return draw(); }
+  if (way && !more.see) return guide(way[1], { bike: "bike", bicycle: "bike", car: "car" }[way[2]?.toLowerCase()] ?? "walk");
+  if (SEES.test(tidy) && !more.picture) more = { ...more, see: true };
+  now = { ...now, mood: "thinking", heard: text, doing: more.see ? "Looking" : "", answer: "" }; page = 0; awayAt = -1; menus = []; reader = null; lastChange = Date.now(); draw();
   try {
-    const reply = await ask("/ask", { method: "POST", body: JSON.stringify({ text, page: PAGE, spoken: true }) });
+    let reply = await send("/ask", "POST", { text, page: PAGE, spoken: true, ...more });
+    if (reply.status === 428) { // Cauta is not open on the iPhone, so the Even app takes the picture
+      const picture = await photo();
+      if (!picture) { now.mood = "rest"; return trouble("There is no picture. Allow the camera for the Even app, or open Cauta on your iPhone."); }
+      reply = await send("/ask", "POST", { text, page: PAGE, spoken: true, picture });
+    }
     if (!reply.ok) throw new Error(await reply.text());
     await reply.text(); // the words themselves arrive with the news
-  } catch (error) { problem = `That did not reach your Pi.\n${String(error.message).slice(0, 80)}`; draw(); }
+  } catch (error) { now.mood = "rest"; trouble(`That did not reach your Pi. ${String(error.message).slice(0, 80)}`); }
 }
+
+async function photo() {
+  const taken = await Promise.resolve(bridge.captureImageFromCamera?.()).catch(() => null), data = taken?.base64 ?? taken?.data;
+  if (!data) return "";
+  const picture = await createImageBitmap(await (await fetch(data.startsWith("data:") ? data : `data:image/jpeg;base64,${data}`)).blob());
+  const share = Math.min(1, 1280 / Math.max(picture.width, picture.height)), small = document.createElement("canvas");
+  small.width = picture.width * share; small.height = picture.height * share;
+  small.getContext("2d").drawImage(picture, 0, 0, small.width, small.height);
+  return small.toDataURL("image/jpeg", .8).split(",")[1];
+}
+async function eyes(which) {
+  try { await got(`/eyes/${which}`, "PUT"); facts.eyes = which; tell(which === "phone" ? "I see through your phone now." : "I see through the room camera now."); } catch (error) { trouble(error); }
+}
+const tell = text => { problem = text; draw(); };
+
+// ---- Writing a long talk down ----
+
+const keeper = new Keeper(() => new WebSocket(`${base.replace(/^http/, "ws")}/glasses/talk`, ["cauta", key]), () => { if (keeper.now) { if (!writingHidden) lastChange = Date.now(); draw(); } });
+async function write() {
+  if (keeper.now) { writingHidden = false; return draw(); }
+  menus = []; reader = null; writingHidden = false; awayAt = now.number;
+  keeper.begin();
+  draw();
+  if (!await needMicrophone()) { keeper.end(); trouble("The microphone did not start."); }
+}
+function endWriting() {
+  if (!keeper.now) return;
+  const seconds = keeper.seconds;
+  keeper.end(); needMicrophone();
+  tell(`Saved: ${length(seconds)}.\n${lost ? "It is safe on your phone and goes to your Mac when there is a network." : "Text and sound go to your Mac now, in the folder Cauta, Talks."}`);
+}
+
+// ---- The way ----
+
+const HIGH = () => sdk.AppLocationAccuracy?.High ?? "high";
+const whereAmI = () => Promise.resolve(bridge.getAppLocation?.(make("AppLocationOptions", { accuracy: HIGH(), timeoutMs: 8000 }))).catch(() => null);
+let looking = false, stopMoving = () => { };
+async function guide(place, how = "walk", to = null) {
+  if (looking) return;
+  looking = true;
+  if (!to) { now = { ...now, mood: "thinking", heard: place, doing: `Looking for the way to ${place}`, answer: "" }; awayAt = -1; menus = []; draw(); }
+  try {
+    const here = way?.me && to ? { latitude: way.me[0], longitude: way.me[1] } : await whereAmI();
+    if (!here) throw new Error("I can't see where you are. Allow the location for the Even app.");
+    const route = await got("/way", "POST", { place, how, near: [here.latitude, here.longitude], to });
+    const fresh = new Way({ ...route, name: to ? way?.route.name ?? place : route.name, where: to ? way?.route.where ?? "" : route.where });
+    fresh.move(here); fresh.heading = way?.heading ?? null;
+    way = fresh; wayHidden = false; awayAt = now.number;
+    if (!to) { settings.places = [{ name: route.name, how }, ...settings.places.filter(({ name }) => name !== route.name)].slice(0, 6); keep("settings", settings); await startMoving(); }
+  } catch (error) { if (!to) trouble(error); else if (way) way.lost = 0; } // without a network the old way stays
+  if (!to && now.mood === "thinking") now.mood = "rest";
+  looking = false; lastChange = Date.now(); draw();
+}
+async function startMoving() {
+  stopMoving();
+  const off = bridge.onAppLocationChanged?.(fix => {
+    if (!way || !fix) return;
+    const lostNow = way.move(fix);
+    if (lostNow && !lost) { way.lost = 2; const { name, how, line } = way.route; guide(name, how, line.at(-1)); }
+    draw();
+  });
+  stopMoving = () => { off?.(); bridge.stopAppLocationUpdates?.(); stopMoving = () => { }; };
+  await bridge.startAppLocationUpdates?.(make("AppLocationUpdateOptions", { accuracy: HIGH(), intervalMs: 1000, distanceFilter: 2 }));
+}
+function endWay() { stopMoving(); way = null; lastChange = Date.now(); draw(); }
+
+// ---- The menu ----
+
+const open = (title, items) => { menus.push({ title, items, at: 0 }); lastChange = Date.now(); draw(); };
+const goHome = () => { menus = []; reader = null; problem = ""; awayAt = now.number; lastChange = Date.now(); wayHidden = writingHidden = true; draw(); };
+const read = (title, text) => { reader = { title, text }; page = 0; draw(); };
+const day = when => new Date(when).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+async function openMenu() {
+  menus = []; reader = null; glance();
+  open("Menu", [
+    { name: "Talk", act: () => listen() },
+    { name: "Look", note: facts.eyes === "room" ? "room camera" : "phone camera", act: () => say("What do you see?", { see: true }) },
+    keeper.now ? { name: "The talk I write down", note: length(keeper.seconds), act: () => write() } : { name: "Write a talk down", note: "and translate", act: write },
+    way ? { name: `The way to ${way.route.name}`, act: () => { menus = []; wayHidden = false; draw(); } } : { name: "Take me somewhere", act: places },
+    ...way ? [{ name: "End the way", act: () => { menus = []; endWay(); } }] : [],
+    { name: "Light", note: facts.lamp ? facts.lamp.on ? `${facts.lamp.brightness} %` : "off" : "", act: lightMenu },
+    { name: "Music on the Mac", act: musicMenu },
+    { name: "Reminders", act: async () => { const all = await got("/reminders"); open("Reminders", all.map(({ due, text }) => ({ name: `${day(due)} ${due.slice(11, 16)}   ${text}`, act: () => read(`${day(due)} ${due.slice(11, 16)}`, text) }))); } },
+    { name: "Chats", act: chatMenu },
+    { name: "My talks", act: talkMenu },
+    { name: "My day", act: () => say("In three short sentences: what is on for me today, from my calendar, reminders and what we talked about?") },
+    { name: "Settings", act: settingsMenu },
+    { name: "Guide", act: () => read(GUIDE.title, GUIDE.text) },
+  ]);
+}
+const places = () => open("Take me somewhere", [
+  ...[["Walk", "walk"], ["Bike", "bike"], ["Car", "car"]].map(([name, how]) => ({ name, note: "say where", act: () => listen(how) })),
+  ...settings.places.map(({ name, how }) => ({ name, note: how, act: () => guide(name, how) })),
+]);
+async function lamp(change) {
+  try { facts.lamp = await got("/light", "PUT", change); const { at } = menus.at(-1) ?? {}; if (menus.at(-1)?.title === "Light") { menus.pop(); await lightMenu(); menus.at(-1).at = at; } draw(); } catch (error) { trouble(error); }
+}
+async function lightMenu() {
+  const { on, brightness } = facts.lamp ?? {}, to = by => ({ brightness: Math.max(1, Math.min(100, (brightness ?? 50) + by)) });
+  open("Light", [
+    { name: on ? "Off" : "On", note: on ? `${brightness} %` : "", act: () => lamp({ on: !on }) }, { name: "Brighter", act: () => lamp(to(25)) }, { name: "Darker", act: () => lamp(to(-25)) },
+    ...["warm white", "white", "green", "blue", "orange", "pink"].map(colour => ({ name: colour[0].toUpperCase() + colour.slice(1), act: () => lamp({ colour }) })),
+  ]);
+}
+const musicMenu = () => open("Music on the Mac", [["Pause", "pause"], ["Play", "play"], ["Next", "next"], ["Previous", "previous"], ["Mute", "mute"], ["Sound on", "unmute"]].map(([name, action]) => ({ name, act: () => got(`/music/${action}`, "POST").catch(trouble) })));
+async function chatMenu() {
+  const { open: current, list } = await got("/chats");
+  const go = path => async () => { await got(path, "POST"); menus = []; now = { ...now, mood: "rest" }; listen(); };
+  open("Chats", [{ name: "New chat", act: go("/chats") }, ...list.slice(0, 20).map(({ id, title }) => ({ name: title || "Without a name", note: id === current ? "open" : "", act: go(`/chats/${id}`) }))]);
+}
+async function talkMenu() {
+  const names = await got("/talks").catch(() => []);
+  const called = name => `${day(name.slice(0, 10))}, ${name.slice(11, 16).replace(".", ":")}`;
+  open("My talks", [
+    ...keeper.waiting.map(({ name, size }) => ({ name: called(name), note: "on your phone, waits", act: () => tell(`${length(size / 32000)} long. It goes to your Mac when there is a network.`) })),
+    ...names.map(name => ({ name: called(name), act: () => open(called(name), [
+      { name: "Read it", act: async () => read(called(name), (await got(`/talks/${encodeURIComponent(name)}`)).text) },
+      { name: "Sum it up", act: () => say(`Read my file "files/Talk ${name}.md" and tell me in short what was decided and what I have to do.`) },
+    ]) })),
+  ]);
+}
+const settingsMenu = () => open("Settings", [
+  { name: "Cauta sees through", note: facts.eyes === "room" ? "room camera" : "phone", act: () => eyes(facts.eyes === "room" ? "phone" : "room") },
+  { name: "Clock while quiet", note: settings.clock ? "on" : "off", act: () => { settings.clock = !settings.clock; keep("settings", settings); menus.pop(); settingsMenu(); menus.at(-1).at = 1; draw(); } },
+  { name: "Leave Cauta", act: () => bridge.shutDownPageContainer(1) },
+]);
+const GUIDE = { title: "Guide", text: `Press: talk to me. Press again to stop.
+Turn: pages and lists. On the start page it opens the menu.
+Press twice: one step back.
+Hold: the menu, from anywhere.
+
+Things you can say:
+"What is this?" I look through your phone.
+"Take me to the station."
+"Write this down." A whole talk, in English.
+"Light off." "Next song."
+"Remind me at six to call home."
+
+Long talks and the way go on without a network. Everything is saved with its date and time on your Mac.` };
 
 // ---- The ring on your finger, and the touch on the glasses ----
 
 async function press() {
-  if (problem) problem = "";
-  if (now.ask) { const { id } = now.ask; now.ask = null; draw(); await ask(`/approve/${id}/${yes ? "yes" : "no"}`, { method: "POST" }).catch(() => { }); return; }
+  if (problem) { problem = ""; lastChange = Date.now(); return draw(); }
+  if (mine) { const { act } = mine; mine = null; if (yes) act(); return draw(); }
+  if (now.ask) { const { id } = now.ask; now.ask = null; draw(); await send(`/approve/${id}/${yes ? "yes" : "no"}`, "POST").catch(() => { }); return; }
   if (talk) return endTalk();
   if (now.note && now.note !== noteSeen) { noteSeen = now.note; lastChange = Date.now(); return draw(); }
-  if (awayAt !== now.number && ["thinking", "answering", "speaking"].includes(now.mood)) return ask("/stop", { method: "POST" }).catch(() => { });
+  if (reader) return key && listen();
+  if (menus.length) { const menu = menus.at(-1), item = menu.items[menu.at]; lastChange = Date.now(); if (item && !menu.busy) { menu.busy = true; try { await item.act(); } catch (error) { trouble(error); } menu.busy = false; } return; }
+  if (!settings.guided) { settings.guided = true; keep("settings", settings); }
+  if (awayAt !== now.number && ["thinking", "answering", "speaking"].includes(now.mood)) return send("/stop", "POST").catch(() => { });
+  if (awayAt === now.number || now.mood === "rest") {
+    if (way?.arrived && !wayHidden) return endWay();
+    if (keeper.now && !writingHidden && !way) { keeper.mark(); return draw(); }
+  }
   if (key && base) listen();
 }
 let turnedAt = 0;
 function turn(by) {
-  if (Date.now() - turnedAt < 300) return; // one turn of the ring can arrive twice
-  turnedAt = Date.now();
-  if (now.ask) { yes = by > 0; return draw(); }
+  if (Date.now() - turnedAt < (menus.length ? 120 : 250)) return; // one turn of the ring can arrive twice
+  turnedAt = lastChange = Date.now();
+  if (problem) return;
+  if (mine || now.ask) { yes = by > 0; return draw(); }
+  if (talk) return;
+  if (menus.length && !reader) { const menu = menus.at(-1), all = menu.items.length || 1; menu.at = (menu.at + by + all) % all; return draw(); }
+  const answers = now.mood !== "rest" && awayAt !== now.number;
+  if (!reader && !answers) { if (key) openMenu(); return; }
   turned = true;
   page = Math.max(0, page + by);
-  lastChange = Date.now();
   draw();
 }
 function twice() {
+  lastChange = Date.now();
+  if (problem) { problem = ""; return draw(); }
+  if (mine) { mine = null; return draw(); }
   if (talk) return endTalk();
   if (now.ask) { yes = false; return press(); }
-  const nothing = now.mood === "rest" || awayAt === now.number;
-  if (nothing && !problem) return bridge.shutDownPageContainer(1); // asks whether to leave
-  problem = ""; awayAt = now.number; lastChange = Date.now();
-  draw();
+  if (reader) { reader = null; page = 0; return draw(); }
+  if (menus.length) { menus.pop(); return draw(); }
+  if (now.mood !== "rest" && awayAt !== now.number) { awayAt = now.number; return draw(); }
+  if (way && !wayHidden) { if (way.arrived) return endWay(); mine = { text: `End the way to ${drawable(way.route.name)}?`, act: endWay }; yes = false; return draw(); }
+  if (keeper.now && !writingHidden) { mine = { text: "Stop and save this talk?", act: endWriting }; yes = true; return draw(); }
+  if (keeper.now) { writingHidden = false; return draw(); }
+  bridge.shutDownPageContainer(1); // asks whether to leave
 }
 
 bridge.onEvenHubEvent(event => {
   const sound = event.audioEvent?.audioPcm;
-  if (sound) { if (talk?.line.readyState === WebSocket.OPEN) talk.line.send(sound instanceof Uint8Array ? sound : new Uint8Array(sound)); return; }
+  if (sound) {
+    const bytes = sound instanceof Uint8Array ? sound : new Uint8Array(sound);
+    keeper.hear(bytes);
+    if (talk?.line.readyState === WebSocket.OPEN) { talk.early?.forEach(piece => talk.line.send(piece)); talk.early = null; talk.line.send(bytes); } else if (talk) (talk.early ??= []).push(bytes); // the first words, while the line opens
+    return;
+  }
   const kind = (event.sysEvent ?? event.textEvent ?? event.listEvent)?.eventType ?? 0; // a press can arrive without its number
   if (kind === 0) press();
   else if (kind === 1) turn(-1);
   else if (kind === 2) turn(1);
   else if (kind === 3) twice();
-  else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; glance(); draw(); } // back in front: ask at once
-  else if ([5, 6, 7].includes(kind) && talk) endTalk(); // never listens unseen
+  else if (kind === 9) { if (!talk && key) { problem = ""; openMenu(); } }
+  else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; glance(); draw(); if (keeper.now) { microphone = false; needMicrophone(); } } // back in front: ask at once
+  else if ([5, 6, 7].includes(kind)) { if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
 });
+bridge.onDeviceStatusChanged?.(state => { const battery = state?.batteryLevel ?? worn.battery; if (battery !== worn.battery) { worn = { battery }; draw(); } });
 
-// ---- Reading along: the pages turn by themselves at the pace of the voice, until you turn one yourself ----
+// ---- By itself ----
 
-async function readAlong() {
+async function readAlong() { // the pages turn at the pace of the voice, until you turn one yourself
   for (; ;) {
     await rest(1000);
-    if (turned || !["answering", "speaking"].includes(now.mood)) continue;
+    if (turned || reader || menus.length || !["answering", "speaking"].includes(now.mood)) continue;
     const all = pages(drawable(now.answer)), at = page, number = now.heard;
     if (at >= all.length - 1) continue;
     await rest(all[at].length / 15 * 1000);
     if (!turned && page === at && now.heard === number) { page++; draw(); }
   }
 }
+setInterval(() => {
+  if (!talk && !menus.length && now.mood === "done" && awayAt !== now.number && Date.now() - lastChange > 60000) { awayAt = now.number; } // read long ago
+  if (menus.length && !reader && Date.now() - lastChange > 60000) menus = [];
+  if (keeper.now && Date.now() - keeper.now.heardAt > 4000) { microphone = false; needMicrophone(); } // the phone took it away for a while
+  draw();
+}, 1000);
+const glance = () => key && got("/glance").then(found => { facts = found; draw(); }, () => { });
+setInterval(glance, 5 * 60 * 1000);
 
-// ---- Signing in ----
+// ---- On the phone's screen: signing in, and what this is ----
 
-async function signOut() { key = ""; now.number = 0; await bridge.setLocalStorage("key", ""); showSignIn(); draw(); }
-function showSignIn() { byId("sign-in").hidden = !!key; byId("out").hidden = !key; byId("address").hidden = location.pathname.startsWith("/glasses/app"); byId("address").value = base; }
+async function signOut() { key = ""; now.number = 0; await bridge.setLocalStorage("key", ""); onPhone(); draw(); }
+function onPhone() {
+  byId("sign-in").hidden = !!key; byId("in").hidden = !key; byId("address").hidden = location.pathname.startsWith("/glasses/app");
+  byId("write").textContent = keeper.now ? `Stop and save   ${length(keeper.seconds)}` : "Write a talk down";
+  byId("look").textContent = facts.eyes === "room" ? "Seeing through: room camera" : "Seeing through: this phone";
+  const waits = keeper.waiting.length, words = !key ? "Sign in once. The glasses keep a key of their own, not your password." : lost ? "I can't reach your Pi. Is Tailscale on? A talk is still written down safely." : "Connected. Press your ring to talk.";
+  const all = waits ? `${words} ${waits === 1 ? "One talk waits" : `${waits} talks wait`} to be sent.` : words;
+  if (said !== all) byId("say").textContent = said = all;
+}
+byId("address").value = base;
 byId("out").onclick = signOut;
+byId("write").onclick = () => keeper.now ? endWriting() : write();
+byId("look").onclick = () => eyes(facts.eyes === "room" ? "phone" : "room");
+byId("guide").textContent = GUIDE.text;
 byId("sign-in").onsubmit = async event => {
   event.preventDefault();
   base = (byId("address").value.trim() || base).replace(/\/+$/, "");
   try {
     const reply = await fetch(`${base}/glasses/key`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: byId("password").value }) });
-    if (!reply.ok) { byId("say").textContent = await reply.text(); return; }
+    if (!reply.ok) { byId("say").textContent = said = await reply.text(); return; }
     key = (await reply.json()).key;
-  } catch { byId("say").textContent = "I can't reach your Pi there. Is Tailscale on?"; return; }
+  } catch { byId("say").textContent = said = "I can't reach your Pi there. Is Tailscale on?"; return; }
   byId("password").value = "";
   await bridge.setLocalStorage("pi", base); await bridge.setLocalStorage("key", key);
-  lastChange = Date.now(); showSignIn(); glance(); draw();
+  lastChange = Date.now(); glance(); draw();
 };
-const glance = () => key && ask("/glance").then(reply => reply.ok ? reply.json() : {}).then(found => { facts = found; draw(); }, () => { });
 
-// ---- Start ----
-
-const make = (name, fields) => sdk[name] ? new sdk[name](fields) : fields;
-const text = (containerID, containerName, yPosition, height, more = {}) => make("TextContainerProperty", { xPosition: 80, yPosition, width: 496, height, borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0, containerID, containerName, isEventCapture: 0, content: " ", ...more });
-const layout = {
-  containerTotalNum: 4,
-  textObject: [text(HEAD, "head", 0, 32), text(BODY, "body", 34, 220, { isEventCapture: 1 }), text(FOOT, "foot", 256, 32)],
-  imageObject: [make("ImageContainerProperty", { xPosition: 4, yPosition: 4, width: SIZE, height: SIZE, containerID: RING, containerName: "ring" })],
-};
-if (await bridge.createStartUpPageContainer(make("CreateStartUpPageContainer", layout)) !== 0) await bridge.rebuildPageContainer(make("RebuildPageContainer", layout)); // the page was loaded again
-showSignIn(); glance(); draw(); follow(); turnRing(); readAlong();
-setInterval(draw, 4000); // to go quiet after a while
-setInterval(glance, 15 * 60 * 1000);
+draw(); keeper.start().then(draw); follow(); paintAlong(); readAlong(); glance();
+if (pretend) globalThis.cauta = { keeper, look, guide, say, write, get way() { return way; }, far };

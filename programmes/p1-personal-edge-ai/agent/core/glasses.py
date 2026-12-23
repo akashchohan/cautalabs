@@ -1,7 +1,8 @@
 """What the owner's Even Realities G2 shows: what Cauta hears, does and answers, on whatever device they talk.
 
 The app on the glasses (core/web/glasses) has a key of its own, made from the login token. It opens only what is under
-/glasses: watching, asking, stopping, and saying yes or no. It cannot open the pages, the live camera or the settings.
+/glasses: watching, asking, stopping, saying yes or no, the light, the music, the chats, the reminders, talks and the way.
+It cannot open the pages, the live camera, the memory or the settings.
 """
 
 import asyncio
@@ -15,12 +16,13 @@ from aiohttp import web
 SHARE = {  # the app is not a page of this server, so the browser inside it asks whether it may
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
-    "Access-Control-Allow-Methods": "GET, POST",
+    "Access-Control-Allow-Methods": "GET, POST, PUT",
     "Access-Control-Max-Age": "86400",
 }
 OPEN = ("/glasses/key", "/glasses/app/")  # signing in, and the app's own files, which hold nothing private
 WAIT_SECONDS = 25  # how long a question for news may stay open
 NOTE = "(They read your answer on small glasses: at most three short sentences, plain words, no lists or signs.) "
+EYES = {"phone": "(To see something for them now, use iphone look.) ", "room": "(To see something for them now, use look.) "}
 
 
 def key(token: str) -> str:
@@ -52,6 +54,9 @@ class Show:
     def __init__(self):
         self.number = int(time.time())  # so it is new again after a restart
         self.mood, self.heard, self.doing, self.answer, self.note, self.ask = "rest", "", "", "", "", None
+        self.talk = None  # a long talk that is written down now, and its newest line
+        self.go = None  # a way to follow: the glasses know where they are, so they ask for it
+        self.seen = 0.0  # when the glasses last asked
         self.changed = asyncio.Event()
 
     def set(self, **values) -> None:
@@ -86,11 +91,16 @@ class Show:
         elif kind == "ignored":
             self.set(mood="rest", heard="", answer="", doing="")
 
+    @property
+    def worn(self) -> bool:
+        return time.monotonic() - self.seen < WAIT_SECONDS + 20
+
     def state(self) -> dict:
-        return {"number": self.number, "mood": self.mood, "heard": self.heard[-300:], "doing": self.doing, "answer": plain(self.answer)[:4000], "note": self.note, "ask": self.ask}
+        return {"number": self.number, "mood": self.mood, "heard": self.heard[-300:], "doing": self.doing, "answer": plain(self.answer)[:4000], "note": self.note, "ask": self.ask, "talk": self.talk, "go": self.go}
 
 
 async def look(show: Show, known: int) -> dict:
+    show.seen = time.monotonic()
     if known == show.number:
         try:
             async with asyncio.timeout(WAIT_SECONDS):
