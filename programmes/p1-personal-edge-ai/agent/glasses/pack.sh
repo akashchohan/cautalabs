@@ -9,7 +9,7 @@ pi="${1:?Give the address of your Pi, such as http://my-pi:8420}"
 evenhub=(npx --yes @evenrealities/evenhub-cli@0.3.1); [ -n "${2:-}" ] && evenhub=(node "$2/evenhub-cli/main.js")
 [ -f core/web/glasses/sdk.js ] || { echo "First run glasses/get-sdk.sh"; exit 1; }
 build="$(mktemp -d)"
-cp core/web/glasses/{index.html,app.js,keep.js,way.js,draw.js,sdk.js} "$build/"
+cp core/web/glasses/{index.html,app.js,keep.js,way.js,draw.js,day.js,sdk.js} "$build/"
 python3 - "$pi" "$build" <<'PY'
 import json, pathlib, sys
 pi, build = sys.argv[1].rstrip("/"), pathlib.Path(sys.argv[2])

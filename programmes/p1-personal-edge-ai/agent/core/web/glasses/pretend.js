@@ -22,6 +22,7 @@ function lay({ containerTotalNum, textObject = [], imageObject = [], menuObject 
   must(all.length === containerTotalNum, "containerTotalNum is wrong");
   must(textObject.length <= 8 && imageObject.length <= 4, "too many containers");
   must(textObject.filter(box => box.isEventCapture === 1).length === 1, "exactly one container takes the presses");
+  must(textObject.find(box => box.isEventCapture === 1).content === " ", "the box that takes the turns would scroll its words");
   must(new Set(all.map(box => box.containerID)).size === all.length, "two containers with one number");
   for (const box of all) must(box.containerName.length <= 16 && box.xPosition + box.width <= 576 && box.yPosition + box.height <= 288, `${box.containerName} does not fit`);
   for (const box of textObject) must(box.content.length <= 1000, "too much text at the start");
@@ -65,12 +66,13 @@ const app = {
     must(!busy, "two pictures at once"); busy = true;
     const picture = await createImageBitmap(new Blob([new Uint8Array(imageData)]));
     await new Promise(done => setTimeout(done, 100));
-    const box = boxes.get(containerID); must(picture.width === box.width && picture.height === box.height, "picture of another size");
-    box.picture = picture; busy = false; paint(); pretend.pictures++; return "success";
+    busy = false;
+    const box = boxes.get(containerID); must(box, `no place for picture ${containerID}`); must(picture.width === box.width && picture.height === box.height, "picture of another size");
+    box.picture = picture; paint(); pretend.pictures++; return "success";
   },
   audioControl: async on => (pretend.microphone = on, true),
   getDeviceInfo: async () => ({ model: "g2", sn: "pretend", status: { sn: "pretend", connectType: "connected", batteryLevel: 88 } }),
-  getAppLocation: async () => pretend.here,
+  getAppLocation: async ({ accuracy } = {}) => pretend.only && accuracy !== pretend.only ? null : pretend.here,
   startAppLocationUpdates: async () => { pretend.moving = true; },
   stopAppLocationUpdates: async () => { pretend.moving = false; },
   onAppLocationChanged: act => { moved = act; return () => { moved = () => { }; }; },

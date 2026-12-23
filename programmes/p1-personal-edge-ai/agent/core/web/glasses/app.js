@@ -8,13 +8,14 @@
 import { Keeper } from "./keep.js";
 import { Way, metresIn, far } from "./way.js";
 import * as draws from "./draw.js";
+import { today as thought } from "./day.js";
 const pretend = new URLSearchParams(location.search).has("pretend");
 const stand = pretend && await import("./pretend.js"); // first, because Even's kit looks for the Even app when it starts
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
 const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, TOGETHER_MS = 60000;
-const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6;
+const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7, LEFT = 8, RIGHT = 9;
 
 const bridge = await sdk.waitForEvenAppBridge();
 const kept = async (name, usual) => { try { return JSON.parse(await bridge.getLocalStorage(name)) ?? usual; } catch { return usual; } };
@@ -37,7 +38,7 @@ async function got(path, method = "GET", body) { // what the Pi says, or an erro
   if (!reply.ok) throw new Error(await reply.text());
   return reply.json();
 }
-const trouble = error => { problem = String(error.message ?? error).slice(0, 160); draw(); };
+const trouble = error => { problem = String(error.message ?? error).slice(0, 260); draw(); };
 let waiting = new AbortController();
 
 async function follow() {
@@ -136,21 +137,30 @@ const answerStays = () => flow && talk && !talk.words && now.mood === "done" && 
 
 function home() {
   const today = new Date(), next = facts.reminder, due = next && new Date(next.due), soon = due && due.toDateString() === today.toDateString();
-  const lamp = facts.lamp, unsent = keeper.waiting.length;
-  const told = [
+  const unsent = keeper.waiting.length;
+  const news = [ // the one thing worth a line, the most pressing first
     keeper.now && `● Writing down   ${length(keeper.seconds)}`,
     way && `To ${way.route.name}: ${metresIn(way.left)}, ${Math.ceil(way.seconds / 60)} min`,
     lost && "No line to your Pi. I keep trying.",
     unsent && `${unsent === 1 ? "One talk is" : `${unsent} talks are`} safe on your phone, not sent yet`,
     next && `${soon ? "" : `${due.toLocaleDateString("en-GB", { weekday: "short" })} `}${two(due.getHours())}:${two(due.getMinutes())}   ${next.text}`,
-    [facts.weather && `${facts.weather.now} °C, ${facts.weather.sky}`, lamp && `light ${lamp.on ? `${lamp.brightness} %` : "off"}`].filter(Boolean).join("   "),
-    facts.idea?.text,
-  ].filter(Boolean).slice(0, 4).map(line => fit(drawable(line), 556));
+    !settings.guided && "Press: talk   Turn: menu", facts.idea?.text,
+  ].find(Boolean);
   return {
-    plan: "home", mood: "calm", sign: { kind: "clock", words: timeNow() },
-    head: fit(`${today.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}${worn.battery ? `   ${worn.battery} %` : ""}`, 424),
-    body: told.join("\n") || "Ready when you are.", foot: settings.guided ? "Press: talk   Turn: menu" : "Press your ring and speak. Turn it for the menu.",
+    plan: "home", mood: "calm", sign: { kind: "clock", words: timeNow() }, tiles: tiles(today),
+    head: fit(`${today.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}${facts.weather ? `   ${facts.weather.now}°` : ""}`, 424),
+    body: lines(thought(today), 540).slice(0, 2).join("\n"), foot: news ? fit(drawable(news), 556) : "",
   };
+}
+
+const elsewhere = (when, timeZone, wish) => when.toLocaleString("en-GB", { timeZone, ...wish });
+function tiles(when) {
+  const phone = facts.phone, day = { weekday: "short" }, other = elsewhere(when, "Asia/Kolkata", day);
+  return [
+    { name: other === when.toLocaleString("en-GB", day) ? "Delhi" : `Delhi, ${other}`, words: elsewhere(when, "Asia/Kolkata", { hour: "2-digit", minute: "2-digit" }) },
+    { name: "iPhone", words: phone ? `${phone.percent}%` : "- -", full: phone ? phone.percent / 100 : 0, charging: phone?.charging },
+    { name: "Glasses", words: worn.battery ? `${worn.battery}%` : "- -", full: (worn.battery ?? 0) / 100 },
+  ];
 }
 
 function wayLook() {
@@ -181,24 +191,28 @@ function writingLook() {
 let turnToDraw = Promise.resolve();
 const once = act => (turnToDraw = turnToDraw.then(act, act));
 const make = (name, fields) => sdk[name] ? new sdk[name](fields) : fields;
-const box = (containerID, containerName, xPosition, yPosition, wide, height, content) => make("TextContainerProperty", { xPosition, yPosition, width: wide, height, borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0, containerID, containerName, isEventCapture: containerID === BODY ? 1 : 0, textColor: containerID === FOOT ? 3 : 4, content });
+const box = (containerID, containerName, xPosition, yPosition, wide, height, content) => make("TextContainerProperty", { xPosition, yPosition, width: wide, height, borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0, containerID, containerName, isEventCapture: containerID === HANDS ? 1 : 0, textColor: containerID === FOOT ? 3 : 4, content });
 const frame = (containerID, containerName, xPosition, yPosition, wide, height) => make("ImageContainerProperty", { xPosition, yPosition, width: wide, height, containerID, containerName });
+// A box that takes the turns of the ring also scrolls its own words on the real glasses. So an empty one behind everything
+// takes them, and what you read stands still.
+const EMPTY = [0, 0, 576, 288];
 const PLANS = {
   words: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [BODY]: [80, 34, 496, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
   menu: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [MARK]: [80, 34, 34, 220], [BODY]: [116, 34, 460, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
-  home: { ring: draws.canvas(128, 128), sign: draws.canvas(280, 88), text: { [HEAD]: [146, 100, 430, 32], [BODY]: [10, 140, 566, 112], [FOOT]: [10, 256, 566, 32] }, pictures: { [RING]: [4, 4], [SIGN]: [146, 6] } },
+  home: { ring: draws.canvas(128, 128), sign: draws.canvas(280, 88), tiles: draws.canvas(576, 56), text: { [HEAD]: [146, 98, 430, 32], [BODY]: [10, 202, 566, 54], [FOOT]: [10, 258, 566, 30] }, pictures: { [RING]: [4, 2], [SIGN]: [146, 4], [LEFT]: [0, 140], [RIGHT]: [288, 140] } },
   way: { ring: draws.canvas(136, 136), sign: draws.canvas(288, 144), text: { [HEAD]: [146, 6, 430, 32], [BODY]: [146, 44, 430, 60], [FOOT]: [10, 176, 270, 86] }, pictures: { [RING]: [4, 4], [SIGN]: [288, 140] } },
 };
-const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign", [MARK]: "mark" };
+const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign", [MARK]: "mark", [HANDS]: "hands", [LEFT]: "left", [RIGHT]: "right" };
+for (const { text } of Object.values(PLANS)) text[HANDS] = EMPTY;
 const worked = answer => { if (answer === false) throw new Error("The glasses did not take it."); }; // Even's kit says "false" and never throws
 let plan = "", made = false, shown = {}, painted = {}, view = {}, drawing = false, again = false;
 
 async function layOut(next, texts) {
-  const { text, pictures, ring, sign } = PLANS[next];
+  const { text, pictures, ring, sign, tiles } = PLANS[next];
   const wish = {
     containerTotalNum: Object.keys(text).length + Object.keys(pictures).length,
-    textObject: Object.keys(text).map(id => box(+id, NAMES[id], ...text[id], texts[id].slice(0, 900))),
-    imageObject: Object.entries(pictures).map(([id, place]) => { const { wide, high } = +id === RING ? ring : sign; return frame(+id, NAMES[id], ...place, wide, high); }),
+    textObject: Object.keys(text).sort((a, b) => (b == HANDS) - (a == HANDS)).map(id => box(+id, NAMES[id], ...text[id], texts[id].slice(0, 900))),
+    imageObject: Object.entries(pictures).map(([id, place]) => { const { wide, high } = +id === RING ? ring : +id === SIGN ? sign : { wide: tiles.wide / 2, high: tiles.high }; return frame(+id, NAMES[id], ...place, wide, high); }),
     menuObject: make("MenuContainerProperty", { menuItems: OWN_MENU.map(([itemName], i) => make("MenuItemProperty", { itemName, itemID: i + 1 })) }),
   };
   if (made || await bridge.createStartUpPageContainer(make("CreateStartUpPageContainer", wish)) !== 0) worked(await bridge.rebuildPageContainer(make("RebuildPageContainer", wish))); // or the page was loaded again
@@ -210,7 +224,7 @@ async function draw() {
   do {
     again = false;
     view = look();
-    const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " ", [MARK]: view.mark || " " };
+    const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " ", [MARK]: view.mark || " ", [HANDS]: " " };
     if (view.plan !== plan && !await once(() => layOut(view.plan, texts)).then(() => true, () => false)) break; // tried again within a second
     for (const id of [MARK, BODY, HEAD, FOOT].filter(id => PLANS[plan].text[id])) {
       const content = texts[id];
@@ -222,7 +236,8 @@ async function draw() {
   drawing = false;
   onPhone();
 }
-const paint = (id, art) => once(async () => {
+const paint = (id, art, page) => once(async () => {
+  if (plan !== page) return; // the page changed while this picture waited for its turn
   const answer = await bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: id, containerName: NAMES[id], imageData: await draws.png(art) }));
   worked(sdk.ImageRawDataUpdateResult?.isSuccess(answer) ?? true);
 });
@@ -230,7 +245,7 @@ let time = 0, drawnAt = 0, failed = 0;
 const PACE = { calm: 1, listening: 2.6, thinking: 3.4, speaking: 2.6 }; // how far the ring moves in a second, however many pictures get through
 async function paintAlong() {
   for (; ;) {
-    const mine = plan, { mood, sign, turn } = view, { ring, sign: art } = PLANS[mine] ?? {};
+    const mine = plan, { mood, sign, turn, tiles } = view, { ring, sign: art } = PLANS[mine] ?? {};
     const moves = ["listening", "thinking", "speaking", "calm"].includes(mood) && !(keeper.now && !talk), signIs = sign && (sign.kind === "clock" ? sign.words : way && `${Math.round(way.metres / 4)} ${Math.round(way.facing / 10)}`);
     const ringIs = mood === "arrow" ? `arrow ${turn}` : mood;
     try {
@@ -239,13 +254,19 @@ async function paintAlong() {
         if (moves) time += Math.min(.4, (at - drawnAt) / 1000) * PACE[mood];
         drawnAt = at;
         if (["arrow", "there"].includes(mood)) draws.arrow(ring, turn, mood === "there"); else draws.ring(ring, time, mood);
-        await paint(RING, ring);
+        await paint(RING, ring, mine);
         if (plan === mine) painted.ring = ringIs;
       }
       if (art && sign && view.plan === mine && plan === mine && painted.sign !== signIs) {
         if (sign.kind === "clock") draws.clock(art, sign.words); else draws.map(art, way.ahead(art.wide, art.high));
-        await paint(SIGN, art);
+        await paint(SIGN, art, mine);
         if (plan === mine) painted.sign = signIs;
+      }
+      if (tiles && view.plan === mine && plan === mine && painted.tiles !== JSON.stringify(tiles)) { // one strip, in two pictures
+        const strip = PLANS[mine].tiles;
+        draws.tiles(strip, tiles);
+        for (const [id, half] of draws.halves(strip).entries()) await paint([LEFT, RIGHT][id], half, mine);
+        if (plan === mine) painted.tiles = JSON.stringify(tiles);
       }
       failed = 0;
     } catch { await rest(Math.min(1000 * 2 ** failed++, 15000)); } // the glasses are away or in their case
@@ -382,7 +403,31 @@ function endWriting() {
 // ---- The way ----
 
 const HIGH = () => sdk.AppLocationAccuracy?.High ?? "high";
-const whereAmI = () => Promise.resolve(bridge.getAppLocation?.(make("AppLocationOptions", { accuracy: HIGH(), timeoutMs: 8000 }))).catch(() => null);
+// The Even app says nothing both without a permission and without a fix in time, and indoors an exact fix takes long. So a
+// rough place is good enough to begin with, and two ways of asking run side by side: once, and "tell me as it changes".
+let lastFix = null;
+const found = fix => fix && Number.isFinite(fix.latitude) ? (lastFix = { ...fix, at: Date.now() }) : null;
+async function whereAmI() {
+  if (lastFix && Date.now() - lastFix.at < 60000) return lastFix;
+  const { Medium = "medium", Low = "low" } = sdk.AppLocationAccuracy ?? {};
+  let off, over = false;
+  const moving = new Promise(done => { off = bridge.onAppLocationChanged?.(fix => found(fix) && done(lastFix)); });
+  const once = (async () => {
+    for (const [accuracy, timeoutMs] of [[Medium, 6000], [HIGH(), 10000], [Low, 6000]]) {
+      if (over) return null;
+      const fix = await Promise.race([Promise.resolve(bridge.getAppLocation?.(make("AppLocationOptions", { accuracy, timeoutMs }))).catch(() => null), rest(timeoutMs + 1000)]);
+      if (found(fix)) return lastFix;
+    }
+    return null;
+  })();
+  Promise.resolve(bridge.startAppLocationUpdates?.(make("AppLocationUpdateOptions", { accuracy: Medium, intervalMs: 1000, distanceFilter: 0 }))).catch(() => { });
+  const here = await Promise.race([moving, once.then(fix => fix ?? moving), rest(20000)]); // "nothing" can come at once, and the first fix a little later
+  over = true; off?.(); Promise.resolve(bridge.stopAppLocationUpdates?.()).catch(() => { });
+  return here ?? (lastFix && Date.now() - lastFix.at < 15 * 60000 ? lastFix : null); // a little old is better than nothing
+}
+const NOWHERE = `Your iPhone has not told me where you are.
+Open the Even app on its screen and try again, best outside.
+Still nothing? iPhone Settings, Apps, Even, Location: "While Using" and "Precise".`;
 let looking = false, stopMoving = () => { };
 async function guide(place, how = "walk", to = null) {
   if (looking) return;
@@ -390,7 +435,7 @@ async function guide(place, how = "walk", to = null) {
   if (!to) { now = { ...now, mood: "thinking", heard: place, doing: `Looking for the way to ${place}`, answer: "" }; awayAt = -1; menus = []; draw(); }
   try {
     const here = way?.me && to ? { latitude: way.me[0], longitude: way.me[1] } : await whereAmI();
-    if (!here) throw new Error("I can't see where you are. Allow the location for the Even app.");
+    if (!here) throw new Error(NOWHERE);
     const route = await got("/way", "POST", { place, how, near: [here.latitude, here.longitude], to });
     const fresh = new Way({ ...route, name: to ? way?.route.name ?? place : route.name, where: to ? way?.route.where ?? "" : route.where });
     fresh.move(here); fresh.heading = way?.heading ?? null;
@@ -403,6 +448,7 @@ async function guide(place, how = "walk", to = null) {
 async function startMoving() {
   stopMoving();
   const off = bridge.onAppLocationChanged?.(fix => {
+    found(fix);
     if (!way || !fix) return;
     const lostNow = way.move(fix);
     if (lostNow && !lost) { way.lost = 2; const { name, how, line } = way.route; guide(name, how, line.at(-1)); }
@@ -609,12 +655,40 @@ async function signOut() { key = ""; now.number = 0; await bridge.setLocalStorag
 function onPhone() {
   byId("sign-in").hidden = !!key; byId("in").hidden = !key; byId("address").hidden = location.pathname.startsWith("/glasses/app");
   byId("write").textContent = keeper.now ? `Stop and save   ${length(keeper.seconds)}` : "Write a talk down";
-  byId("look").textContent = facts.eyes === "room" ? "Seeing through: room camera" : "Seeing through: this phone";
+  byId("eyes").textContent = facts.eyes === "room" ? "Room camera" : "This phone";
+  if (key) {
+    const cards = tiles(new Date()), told = JSON.stringify(cards);
+    if (byId("cards").dataset.told !== told) {
+      byId("cards").dataset.told = told;
+      byId("cards").replaceChildren(...cards.map(({ name, words, full }) => {
+        const card = document.createElement("div"), parts = [["span", name], ["b", words], ...full === undefined ? [] : [["i", ""]]];
+        card.append(...parts.map(([kind, text]) => Object.assign(document.createElement(kind), { textContent: text })));
+        card.style.setProperty("--full", `${(full ?? 0) * 100}%`);
+        return card;
+      }));
+    }
+    byId("thought").textContent = thought();
+  }
   const waits = keeper.waiting.length, words = !key ? "Sign in once. The glasses keep a key of their own, not your password." : lost ? "I can't reach your Pi. Is Tailscale on? A talk is still written down safely." : "Connected. Press your ring to talk.";
   const all = waits ? `${words} ${waits === 1 ? "One talk waits" : `${waits} talks wait`} to be sent.` : words;
   if (said !== all) byId("say").textContent = said = all;
 }
 byId("address").value = base;
+// The same ring on the phone, in Cauta's green. It rests with the page, so it costs nothing in your pocket.
+const onPage = draws.canvas(304, 304);
+let turned3d = 0, drawn = 0;
+(function move(at = 0) {
+  requestAnimationFrame(move);
+  if (at - drawn < 30) return;
+  const mood = talk ? "listening" : view.mood in PACE ? view.mood : "calm";
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) turned3d += Math.min(.1, (at - drawn) / 1000) * PACE[mood];
+  drawn = at;
+  draws.ring(onPage, turned3d, mood);
+  const { pen } = onPage, green = pen.createLinearGradient(0, 0, 304, 304);
+  green.addColorStop(0, "#2fd6b0"); green.addColorStop(1, "#4cf08a");
+  pen.globalCompositeOperation = "multiply"; pen.fillStyle = green; pen.fillRect(0, 0, 304, 304); pen.globalCompositeOperation = "source-over";
+  byId("ring").getContext("2d").drawImage(onPage.art, 0, 0);
+})();
 byId("out").onclick = signOut;
 byId("write").onclick = () => keeper.now ? endWriting() : write();
 byId("look").onclick = () => eyes(facts.eyes === "room" ? "phone" : "room");

@@ -18,7 +18,7 @@ from aiohttp.test_utils import AioHTTPTestCase
 from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
-from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, SHOW, STORE, TOOLS, VOICE, make_app
+from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -592,6 +592,14 @@ class CoreTest(AioHTTPTestCase):
         for path in ("/chats", "/reminders", "/talks", "/talks/2026-12-23%2014.05.33", "/light"):
             self.assertEqual((await self.client.get(f"/glasses{path}")).status, 401, path)
         self.assertEqual((await ask("GET", "/glance"))[1]["eyes"], "phone")
+        phone = app[PHONE]
+        self.assertNotIn("phone", (await ask("GET", "/glance"))[1])  # its app is not open and never told
+        with patch.object(phone, "ask", AsyncMock(return_value={"text": "82%, charging"})):
+            told = (await ask("GET", "/glance"))[1]["phone"]
+        self.assertEqual((told["percent"], told["charging"]), (82, True))
+        self.assertEqual((await ask("GET", "/glance"))[1]["phone"]["percent"], 82)  # closed now, but told a moment ago
+        phone.battery["at"] -= 4000
+        self.assertNotIn("phone", (await ask("GET", "/glance"))[1])
         self.assertEqual((await ask("POST", "/ask", json={"text": "What is this?", "page": "glasses-1", "see": True}))[0], 428)  # Cauta is not open on the phone
         reply = await ask("POST", "/ask", json={"text": "What is this?", "page": "glasses-1", "picture": base64.b64encode(b"\xff\xd8 a picture").decode()})
         self.assertIn('"done"', reply[1])

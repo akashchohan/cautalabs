@@ -193,6 +193,10 @@ Not built: iPhone (its apps do not tell what you use; a Shortcuts automation cou
 - **Listening on** (`flow` in `app.js`): after every answer it opens the ears again, until a press, "that's all", or three minutes without a word. More than a minute after the last answer, words without "Cauta" go to the Pi as overheard, so a talk with somebody else is not answered.
 - **The menu** shows pages of eight lines that never move; only the arrow does, in a text of its own.
 - **At Even** (`evenhub`, private beta): a build needs the channel `beta` and a tester whose status is `Active`, otherwise the phone says "test version expired".
+- **The box that takes the ring's turns also scrolls its own words** (Even's docs, "device apis"; seen by the author in the menu). So an empty box `HANDS` behind everything takes them, in every plan. `pretend.js` refuses anything else.
+- **No place** (`whereAmI`): Even answers `null` without a permission and also without a fix in time, so nobody can tell which. It asks for a rough place first and listens for moving updates beside it, up to 20 s, and keeps a fix for 15 minutes.
+- **The iPhone's battery** comes from the Cauta app on it (`phone_battery`), which iOS lets answer only while it is open or listening. The last value counts for an hour, then the card shows "- -". Even's kit knows only the battery of the glasses.
+- **Who speaks** (`Listener.worn` in `ears.py`): a short sentence through the glasses reached only 0.28 and 0.33 against the owner's print. So a press or the Even app's `speakerRole` decides, and only without both the voice does, with the limit 0.22. The owner's voice through the glasses is learned in `voice-print-worn.json`.
 - Even says that a glasses app may be paused when the phone is locked. So for long meetings with a locked phone, use the iPhone app.
 
 ## Phone

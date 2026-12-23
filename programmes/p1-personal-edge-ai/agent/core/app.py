@@ -161,10 +161,22 @@ async def glasses_key(request: web.Request) -> web.Response:
     return web.json_response({"key": glasses.key(app[TOKEN])})
 
 
+async def phone_battery(app: web.Application) -> dict | None:
+    """What the iPhone app says, or said within the last hour: iOS lets it answer only while it is open or listening."""
+    try:
+        said = (await app[PHONE].ask({"do": "battery"}, 2)).get("text", "")
+        if percent := re.match(r"(\d+)%", said):
+            app[PHONE].battery = {"percent": int(percent[1]), "charging": "charging" in said, "at": time.time()}
+    except PhoneError:
+        pass
+    known = app[PHONE].battery
+    return known if known and time.time() - known["at"] < 3600 else None
+
+
 async def glasses_home(request: web.Request) -> web.Response:
     """What the glasses show while nothing happens, and what their menu needs."""
-    facts = json.loads((await glance(request)).text)
-    return web.json_response({**facts, "eyes": request.app[STORE].setting("eyes", "phone"), "mac": request.app[MAC].connected})
+    facts, phone = await asyncio.gather(glance(request), phone_battery(request.app))
+    return web.json_response({**json.loads(facts.text), **({"phone": phone} if phone else {}), "eyes": request.app[STORE].setting("eyes", "phone"), "mac": request.app[MAC].connected})
 
 
 async def glasses_eyes(request: web.Request) -> web.Response:

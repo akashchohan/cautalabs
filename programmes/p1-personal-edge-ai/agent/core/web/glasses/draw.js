@@ -46,6 +46,27 @@ export function clock(page, words) {
   pen.fillText(words, 2, high * .54);
 }
 
+// The small cards of the start page: a name, and what it says now. full: how full a battery is.
+export function tiles(page, cards) {
+  page.clear();
+  const { pen, wide, high } = page, gap = 10, each = (wide - gap * (cards.length - 1) - 4) / cards.length;
+  const letters = (weight, size) => { pen.font = `${weight} ${size}px ui-rounded, "URW Gothic", "Avenir Next", system-ui, sans-serif`; };
+  pen.textBaseline = "middle";
+  cards.forEach(({ name, words, full, charging }, i) => {
+    const x = 2 + i * (each + gap);
+    pen.beginPath(); pen.roundRect(x, 2, each, high - 4, 16); pen.strokeStyle = grey(.34); pen.lineWidth = 2; pen.stroke();
+    letters(500, 17); pen.fillStyle = grey(.6); pen.textAlign = "left"; pen.fillText(name, x + 14, full === undefined ? high / 2 : high * .34, each * .5);
+    letters(600, 25); pen.fillStyle = grey(1); pen.textAlign = "right"; pen.fillText(words, x + each - 14, high / 2 + 1);
+    if (full === undefined) return;
+    const bar = each * .38, y = high * .66;
+    pen.beginPath(); pen.roundRect(x + 14, y, bar, 7, 3.5); pen.fillStyle = grey(.25); pen.fill();
+    if (full > 0) { pen.beginPath(); pen.roundRect(x + 14, y, Math.max(7, bar * Math.min(1, full)), 7, 3.5); pen.fillStyle = grey(full <= .2 ? 1 : .8); pen.fill(); }
+    if (charging) { pen.beginPath(); [[6, -9], [-1, 2], [4, 2], [1, 11], [9, -1], [4, -1]].forEach(([a, b]) => pen.lineTo(x + 14 + bar + 8 + a, y + 2 + b)); pen.closePath(); pen.fillStyle = grey(1); pen.fill(); }
+  });
+  pen.textAlign = "left";
+}
+export const halves = page => [0, 1].map(side => { const half = canvas(page.wide / 2, page.high); half.pen.drawImage(page.art, -side * half.wide, 0); return half; });
+
 // An arrow lying on the ground in front of you, turned to where the way goes.
 const SHAPE = [[0, 1], [.72, .1], [.3, .1], [.3, -.9], [-.3, -.9], [-.3, .1], [-.72, .1]];
 export function arrow(page, degrees, arrived = false) {
