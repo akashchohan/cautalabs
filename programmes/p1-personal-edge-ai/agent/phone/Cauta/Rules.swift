@@ -27,8 +27,14 @@ enum Rules {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// An answer without its list of web pages, and that list.
-    static func split(_ text: String) -> (words: String, sources: [(name: String, url: URL)]) {
+    /// An answer in parts: its words, the web pages it used, and what you could ask next.
+    static func split(_ whole: String) -> (words: String, sources: [(name: String, url: URL)], next: [String]) {
+        guard let at = whole.range(of: #"\n*```next[\s\S]*"#, options: .regularExpression) else { let parts = splitSources(whole); return (parts.words, parts.sources, []) }
+        let next = whole[at].components(separatedBy: "```").dropFirst().first?.components(separatedBy: "\n").dropFirst() ?? []
+        let parts = splitSources(String(whole[..<at.lowerBound]))
+        return (parts.words, parts.sources, next.map { $0.replacingOccurrences(of: #"^\s*([-*•]|\d+[.)])\s*"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(4).map { $0 })
+    }
+    private static func splitSources(_ text: String) -> (words: String, sources: [(name: String, url: URL)]) {
         guard let at = text.range(of: #"\n+\**Sources:?\**:?\s*(?=\n|\[)"#, options: .regularExpression) else { return (text, []) }
         let list = String(text[at.upperBound...])
         var found: [(name: String, url: URL)] = []
@@ -47,7 +53,7 @@ struct Cutter {
     private var tone = ""
 
     mutating func next(in whole: String, last: Bool) -> [String] {
-        let text = Array(whole.replacingOccurrences(of: #"(?m)^\s*-{3,}\s*$[\s\S]*"#, with: "", options: .regularExpression)) // below --- come the details
+        let text = Array(whole.replacingOccurrences(of: #"```[\s\S]*?(```|$)|(?m)^\s*-{3,}\s*$[\s\S]*"#, with: "", options: .regularExpression)) // drawings and what is below --- are shown, not spoken
         if tone.isEmpty, let found = whole.firstMatch(of: /^\s*(\[(?:happy|gentle|serious|surprised)\])/) { tone = String(found.1) }
         var pieces: [String] = []
         while said < text.count {

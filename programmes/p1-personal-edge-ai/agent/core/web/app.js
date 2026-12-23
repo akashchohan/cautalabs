@@ -126,8 +126,13 @@ function link(words, address, className = "") {
   return element;
 }
 
-// Splits an answer into its words and the web pages listed under "Sources:".
+// Splits an answer into its words, the web pages listed under "Sources:" and what you could ask next.
+const NEXT = /\n*```next[^\n]*\n?([\s\S]*?)(?:```|$)/;
 function split(text) {
+  const next = (text.match(NEXT)?.[1] ?? "").split("\n").map(line => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean).slice(0, 4);
+  return { ...splitSources(text.replace(NEXT, "")), next };
+}
+function splitSources(text) {
   const [words, list = ""] = text.split(/\n+\**Sources:?\**:?\s*(?=\n|\[)/);
   const sources = [...list.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g)].map(m => [m[1], m[2]]);
   return sources.length ? { words, sources } : { words: text, sources };
@@ -140,13 +145,16 @@ function write(element, text) {
   const now = [...fresh.childNodes], before = [...element.childNodes].filter(part => part.className !== "photo");
   now.forEach((part, i) => { // only what changed is put in, so an answer that grows stands still
     if (!before[i]) element.append(part);
+    else if (part.dataset?.chart && part.dataset.chart === before[i].dataset?.chart) return; // it is drawn already
     else if (!before[i].isEqualNode(part)) before[i].replaceWith(part);
   });
   before.slice(now.length).forEach(part => part.remove());
 }
 function draw(element, text) {
-  text.split(/```[^\n]*\n([\s\S]*?)(?:```|$)/).forEach((part, i) => {
-    if (i % 2) element.append(code(part.trimEnd())); else writeLines(element, part);
+  text.split(/(```[^\n]*\n[\s\S]*?(?:```|$))/).forEach((part, i) => {
+    if (i % 2 === 0) return writeLines(element, part);
+    const [, kind, inside, end] = part.match(/^```([^\n]*)\n([\s\S]*?)(```|$)$/);
+    element.append((kind.trim() === "chart" && charts.draw(inside, !!end)) || code(inside.trimEnd()));
   });
 }
 function code(text) {
@@ -231,7 +239,7 @@ function finishTurn(turn, command, trip) {
   const [, answer, times] = turn.children;
   turn.classList.toggle("cloud", ["claude", "gemini"].includes(command.result?.node));
   const picture = answer.querySelector("img");
-  const { words: answerWords, sources } = split(command.result?.text ?? "Saved before Cauta could act on commands.");
+  const { words: answerWords, sources, next } = split(command.result?.text ?? "Saved before Cauta could act on commands.");
   write(answer, answerWords);
   if (picture) answer.prepend(picture);
   if (sources.length) {
@@ -242,6 +250,11 @@ function finishTurn(turn, command, trip) {
       cards.append(card);
     }
     answer.append(cards);
+  }
+  if (next.length) {
+    const more = make("div", "next");
+    for (const words of next) { const button = make("button", "", words); button.type = "button"; button.addEventListener("click", () => busy || sendNext(words)); more.append(button); }
+    answer.append(more);
   }
 
   const took = Object.fromEntries(command.steps.map(step => [step.name, step.ms]));
@@ -630,7 +643,7 @@ function hush() {
 
 // Speak the first sentence as soon as it is written, then longer pieces, which sound more natural.
 // Below a line with --- come the details: shown, but not read aloud.
-const aloud = text => text.split(/^\s*-{3,}\s*$/m)[0];
+const aloud = text => text.replace(/```[\s\S]*?(?:```|$)/g, "").split(/^\s*-{3,}\s*$/m)[0];
 function sayNewSentences(text, isLast = false) {
   if (!talking) return;
   text = aloud(text);

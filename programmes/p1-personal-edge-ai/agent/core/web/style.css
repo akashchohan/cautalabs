@@ -28,6 +28,8 @@
   --ease: cubic-bezier(.2, 0, 0, 1);
   /* One natural movement for everything: a spring that settles, as real things do. */
   --spring: linear(0, .048, .159, .295, .434, .562, .673, .764, .836, .891, .932, .96, .98, .993, 1.001, 1.005, 1.007, 1.008, 1.007, 1.006, 1.004, 1.002, 1);
+  /* For charts, in this order. Checked: everybody can tell neighbours apart, also colour-blind readers. */
+  --data-1: light-dark(#0a8a55, #22a86c); --data-2: light-dark(#1f6fc4, #3c93dc); --data-3: light-dark(#8f7a00, #b3921a); --data-4: light-dark(#b04a68, #c4667f);
   --top: env(safe-area-inset-top, 0px); /* an iPhone's clock and camera */
   --bottom: env(safe-area-inset-bottom, 0px); /* and its line for swiping home */
   --keyboard: 0px;
@@ -192,7 +194,8 @@ main { grid-area: 1 / 2 / 4 / 3; margin: -1rem 0; overflow-y: auto; overscroll-b
 .answer li, .prose li { margin: .2rem 0; padding-left: .2rem; }
 .answer li::marker, .prose li::marker { color: var(--accent); }
 .answer table, .prose table { border-collapse: collapse; display: block; width: fit-content; max-width: 100%; overflow-x: auto; font-size: .95em; border: 1px solid var(--line); border-radius: .9rem; }
-.answer :is(th, td), .prose :is(th, td) { text-align: left; vertical-align: top; padding: .5rem 1rem; border-bottom: 1px solid var(--line); min-width: 5rem; }
+.answer :is(th, td), .prose :is(th, td) { text-align: left; vertical-align: top; padding: .5rem 1rem; border-bottom: 1px solid var(--line); min-width: 5rem; overflow-wrap: normal; word-break: normal; }
+:is(.answer, .prose) td:first-child { min-width: 7rem; }
 :is(.answer, .prose) th { background: var(--tone); font-weight: 500; font-size: .92em; }
 :is(.answer, .prose) tr:last-child td { border-bottom: 0; }
 .answer blockquote, .prose blockquote { margin-left: 0; padding-left: 1rem; border-left: 2px solid var(--line); color: var(--soft); }
@@ -210,6 +213,47 @@ main { grid-area: 1 / 2 / 4 / 3; margin: -1rem 0; overflow-y: auto; overscroll-b
 .chip:hover { background: var(--tone-2); }
 
 .turn.cut .answer::after { content: "You interrupted"; display: block; margin-top: .6rem; color: var(--soft); font-size: .84rem; }
+
+/* What an answer draws (charts.js). */
+.chart { margin: 1rem 0; padding: 1.15rem 1.25rem; border-radius: 1.5rem; background: linear-gradient(160deg, var(--sheen), var(--sheen-2) 45%), var(--card); border: 1px solid var(--line); border-top-color: var(--edge); display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; font-size: 1rem; line-height: 1.45; animation: rise .6s var(--spring) both; }
+.chart figcaption { font-weight: 500; font-size: 1.1rem; }
+.chart > small { color: var(--soft); font-size: .84rem; }
+.chart.coming { color: var(--soft); min-height: 9rem; place-items: center; animation: blink 1s ease-in-out infinite alternate; }
+.legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; font-size: .9rem; color: var(--soft); }
+.legend span::before, .tip span::before, .shares dt::before { content: ""; display: inline-block; width: .65rem; height: .65rem; border-radius: 50%; background: var(--colour); margin-right: .5rem; }
+.bars { display: grid; gap: .8rem; }
+.bars .group { display: grid; gap: .3rem; }
+.bars b { font-weight: 400; overflow-wrap: anywhere; }
+.bars .one { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .8rem; }
+.bars i { height: .8rem; border-radius: 1rem; background: var(--tone); position: relative; overflow: hidden; }
+.bars i::before { content: ""; position: absolute; inset: 0 auto 0 var(--from); width: var(--long); min-width: 3px; border-radius: 1rem; background: var(--colour); transform-origin: 0 50%; animation: grow .9s var(--ease) both; }
+@keyframes grow { from { transform: scaleX(0); } }
+.bars span { font-variant-numeric: tabular-nums; min-width: 3.2rem; text-align: right; }
+.shares { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 1.2rem 2rem; }
+.shares svg { width: 11rem; height: 11rem; flex: none; rotate: -90deg; stroke-width: 15; stroke-linecap: butt; }
+.shares dl { flex: 1 1 13rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem 1rem; }
+.shares dt { overflow-wrap: anywhere; padding-left: 1.15rem; text-indent: -1.15rem; } .shares dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .7rem; }
+.tiles div { display: grid; align-content: start; gap: .1rem; background: var(--tone); border-radius: 1.1rem; padding: .8rem 1rem; }
+.tiles span, .tiles small { color: var(--soft); font-size: .88rem; } .tiles strong { font-size: 1.6rem; font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; }
+.answer .chart.draws-steps ol { list-style: none; padding: 0; display: grid; }
+.answer .chart.draws-steps li { position: relative; margin: 0; padding: 0 0 1.1rem 1.9rem; }
+.chart.draws-steps li::before { content: ""; position: absolute; left: .1rem; top: .38rem; width: .8rem; height: .8rem; border-radius: 50%; border: 2.5px solid var(--data-1); }
+.chart.draws-steps li:not(:last-child)::after { content: ""; position: absolute; left: .45rem; top: 1.45rem; bottom: -.1rem; width: 1.5px; background: var(--line); }
+.chart.draws-steps li:last-child { padding-bottom: 0; }
+.chart.draws-steps b { font-weight: 500; } .chart.draws-steps time { float: right; margin-left: 1rem; color: var(--soft); font-size: .9rem; } .chart.draws-steps p { margin: .1rem 0 0; color: var(--soft); }
+.plot { position: relative; touch-action: pan-y; }
+.plot svg { width: 100%; height: 220px; stroke: none; overflow: visible; }
+.plot text { fill: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.plot .grid { stroke: var(--line); stroke-width: 1; } .plot .cross { stroke: var(--soft); stroke-width: 1; }
+.plot .curve { fill: none; stroke-width: 2.4; stroke-dasharray: 1; animation: trace 1.1s var(--ease) both; } .plot .wash { opacity: .12; stroke: none; } .plot circle { stroke: var(--card); stroke-width: 2; }
+@keyframes trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.tip { position: absolute; top: .4rem; z-index: 1; pointer-events: none; display: grid; gap: .1rem; background: var(--sheet); border: 1px solid var(--line); border-radius: .9rem; padding: .5rem .8rem; font-size: .88rem; white-space: nowrap; box-shadow: 0 8px 24px var(--shadow); }
+.numbers summary { cursor: pointer; color: var(--soft); font-size: .88rem; width: fit-content; } .numbers table { margin-top: .6rem; }
+.next { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.next button { text-align: left; background: var(--accent-tone); color: var(--accent); border-radius: 1.4rem; padding: .55rem 1.1rem; font-size: .98rem; line-height: 1.35; overflow-wrap: anywhere; }
+.next button:hover { background: var(--tone-2); }
+.turn:not(:last-child) .next { display: none; } /* only the newest answer looks ahead */
 
 /* What you can do with an answer. */
 .tools { display: flex; gap: .1rem; }

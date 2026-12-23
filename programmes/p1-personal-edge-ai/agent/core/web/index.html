@@ -14,6 +14,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="/web/style.css">
   <script src="/web/ring.js" defer></script>
+  <script src="/web/charts.js" defer></script>
   <script src="/web/app.js" defer></script>
 </head>
 <body data-state="idle" class="fresh">
@@ -175,7 +176,7 @@
     <div class="box glass">
       <button type="button" id="mic" title="Talk" aria-label="Talk to Cauta" aria-pressed="false"><canvas id="ring" width="10" height="10"></canvas></button>
       <label for="text" class="unseen">Message to Cauta</label>
-      <textarea id="text" rows="1" maxlength="2000" placeholder="Ask, or give Cauta a job" autofocus></textarea>
+      <textarea id="text" rows="1" maxlength="12000" placeholder="Ask, or give Cauta a job" autofocus></textarea>
       <button id="send" class="icon" title="Send" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
     </div>
     <p class="key"><i class="home"></i>Stays on your machines <i class="cloud"></i>Goes to the cloud</p>

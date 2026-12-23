@@ -1156,7 +1156,7 @@ class CoreTest(AioHTTPTestCase):
 
     async def test_bad_commands_are_refused_and_not_saved(self):
         await self.log_in()
-        for body in [{}, [], {"text": 5}, {"text": "  "}, {"text": "x" * 2001}]:
+        for body in [{}, [], {"text": 5}, {"text": "  "}, {"text": "x" * 12_001}]:
             reply = await self.client.post("/commands", json=body)
             self.assertEqual(reply.status, 400, body)
         reply = await self.client.post("/commands", data="not json")

@@ -46,7 +46,7 @@ from core.weather import sky_over
 WEB = Path(__file__).parent / "web"
 COOKIE = "cauta_token"
 THIRTY_DAYS = 30 * 24 * 60 * 60
-MAX_LENGTH = 2000
+MAX_LENGTH = 12_000
 TOKEN = web.AppKey("token", str)
 STORE = web.AppKey("store", Store)
 CLAUDE = web.AppKey("claude", Claude)

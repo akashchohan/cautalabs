@@ -147,7 +147,7 @@ struct Home: View {
 
     private var talk: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 26) { ForEach(cauta.turns) { TurnView(turn: $0).equatable() } }.padding(.horizontal, 20).padding(.vertical, 14)
+            LazyVStack(alignment: .leading, spacing: 26) { ForEach(cauta.turns) { TurnView(turn: $0, newest: $0.id == cauta.turns.last?.id).equatable() } }.padding(.horizontal, 20).padding(.vertical, 14)
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
@@ -182,12 +182,15 @@ struct Home: View {
 
 struct TurnView: View, Equatable {
     let turn: Turn
-    nonisolated static func == (a: TurnView, b: TurnView) -> Bool { a.turn == b.turn }
+    var newest = false
+    @Environment(Cauta.self) private var cauta
+    @State private var whole = false
+    nonisolated static func == (a: TurnView, b: TurnView) -> Bool { a.turn == b.turn && a.newest == b.newest }
 
     var body: some View {
         let parts = Rules.split(turn.answer)
         VStack(alignment: .leading, spacing: 16) {
-            Text(turn.question).font(.read).padding(.horizontal, 18).padding(.vertical, 12)
+            Text(turn.question).font(.read).lineLimit(whole ? nil : 9).onTapGesture { withAnimation(.silk) { whole.toggle() } }.padding(.horizontal, 18).padding(.vertical, 12)
                 .background(Color.brand[1].opacity(0.18), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
             if let data = turn.photo, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)).frame(maxWidth: .infinity, alignment: .trailing) }
@@ -207,18 +210,22 @@ struct TurnView: View, Equatable {
                     }.padding(.vertical, 2)
                 }.scrollIndicators(.hidden).scrollClipDisabled()
             }
+            if newest, !turn.writing, !parts.next.isEmpty {
+                Wrap { ForEach(parts.next, id: \.self) { words in Button { cauta.ask(words) } label: { Text(words).font(.cauta(.body, .regular)).multilineTextAlignment(.leading).padding(.horizontal, 17).padding(.vertical, 11).background(Color.brand[1].opacity(0.16), in: RoundedRectangle(cornerRadius: 23, style: .continuous)) }.buttonStyle(Soft()) } }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
         }
         .transition(.opacity.combined(with: .move(edge: .bottom)))
         .contextMenu {
-            Button("Copy answer", systemImage: "doc.on.doc") { UIPasteboard.general.string = Rules.readable(turn.answer) }
-            ShareLink(item: Rules.readable(turn.answer))
+            Button("Copy answer", systemImage: "doc.on.doc") { UIPasteboard.general.string = Rules.readable(Rules.split(turn.answer).words) }
+            ShareLink(item: Rules.readable(Rules.split(turn.answer).words))
         }
     }
 
     private func paragraphs(_ text: String) -> [String] {
         var found: [String] = [], code = false, table = false
         for line in text.components(separatedBy: "\n") {
-            if line.hasPrefix("```") { code.toggle(); if code { found.append("```") }; continue }
+            if line.hasPrefix("```") { code.toggle(); if code { found.append(line.hasPrefix("```chart") ? "```chart" : "```") }; continue }
             if code { found[found.count - 1] += "\n\(line)"; continue }
             let row = line.hasPrefix("|")
             defer { table = row }
@@ -232,7 +239,9 @@ private struct Paragraph: View {
     let words: String
     let writing: Bool
     var body: some View {
-        if words.hasPrefix("```") {
+        if words.hasPrefix("```chart") {
+            DrawingView(text: String(words.dropFirst(9)), writing: writing)
+        } else if words.hasPrefix("```") {
             ScrollView(.horizontal) { Text(words.dropFirst(4)).font(.callout.monospaced()).textSelection(.enabled).padding(16) }
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         } else if words.hasPrefix("|"), words.contains("\n") {
