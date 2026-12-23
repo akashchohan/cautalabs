@@ -113,7 +113,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 **Installed 2026-12-22, 23:41:** `Cauta.app` 202612222340 makes the window easy to drag (top edge, header and menu). Measured in hidden test windows; not dragged by hand yet.
 
-**2026-12-23:** Cauta went on listening during WhatsApp Web calls, because only call apps counted; a page that records counts now (installed, not yet seen in the running app). The author closed or lost Cauta.app at about 23:50 and waits for a ReSpeaker (exact model unknown): plug it into the Pi, make it the one microphone (`core/room.py`), leave the EMEET as a camera only. Hindi and Punjabi: see NOTES.
+**2026-12-23:** Cauta went on listening during WhatsApp Web calls, because only call apps counted; a page that records counts now (installed, not yet seen in the running app). The author closed or lost Cauta.app at about 23:50 and waits for a ReSpeaker (exact model unknown): plug it into the Pi, make it the one microphone (`core/room.py`), leave the EMEET as a camera only. Hindi and mixed Hindi-English become English (installed, tested with computer voices, the author's own voice not yet); Punjabi is open. See NOTES. Bulb: waits until the author has it on their own router with the Smart Life app.
 
 **First (2026-12-22, 22:40):** the new `Cauta.app` is installed and takes new programs by itself. The author teaches their voice through the webcam (sound menu), tries it from across the room, and tests a call in Zoom, or WhatsApp Web in Chrome (BlackHole 16ch + OBS Virtual Camera).
 

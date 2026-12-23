@@ -21,6 +21,7 @@ cp -L "$(command -v uv)" "$inside/bin/uv"
 # Cauta Hands is copied as it is. A new build would lose the two permissions you gave it.
 ditto "/Applications/Cauta Hands.app" "$inside/Cauta Hands.app"
 cp "$HOME/Library/Application Support/Cauta/pointer" "$inside/pointer"
+swiftc -O -parse-as-library -target "$(uname -m)-apple-macosx26.0" -o "$inside/english" ../english.swift
 
 icons="$new/Cauta.iconset"
 mkdir "$icons"

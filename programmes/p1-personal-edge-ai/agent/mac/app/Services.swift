@@ -65,10 +65,11 @@ final class Cauta: ObservableObject {
         ending = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         ending?.setEventHandler { NSApp.terminate(nil) }
         ending?.resume()
-        let ring = support.appendingPathComponent("pointer") // the small sign beside the cursor
-        if !FileManager.default.fileExists(atPath: ring.path) {
+        for name in ["pointer", "english"] { // the small sign beside the cursor, and what turns Hindi into English
+            let program = support.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: program.path) { continue }
             try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-            try? FileManager.default.copyItem(at: inside.appendingPathComponent("pointer"), to: ring)
+            try? FileManager.default.copyItem(at: inside.appendingPathComponent(name), to: program)
         }
         if wanted && ProcessInfo.processInfo.environment["CAUTA_APP_STAY_OFF"] == nil { turn(on: true) }
         beat = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in Task { @MainActor in await Cauta.shared.look() } }

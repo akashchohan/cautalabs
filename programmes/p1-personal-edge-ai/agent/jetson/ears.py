@@ -1,4 +1,5 @@
-"""Cauta's ears: speech to text, on the Mac or on a Jetson. English only. Nothing is saved here.
+"""Cauta's ears: speech to text, on the Mac or on a Jetson. It writes English only; on a Mac you may also speak Hindi, or mix
+the two, and mac/english.swift turns it into English. Nothing is saved here.
 
 It connects out to the Pi. The page sends sound in pieces of a tenth of a second; the words so far go back
 while you are still speaking, and the finished sentence when you stop. Four small models work together:
@@ -33,6 +34,14 @@ PAUSE_SECONDS = 0.2  # a pause this long is judged: have you finished?
 # joins the two parts, so a wrong guess costs little.
 WAITS = ((0.85, 0), (0.5, 0.1), (0.15, 0.45), (0, 1.0))
 READER_SECONDS = 0.8  # longer than this nobody waits for the careful reader; the quick text is good too
+ENGLISH_SECONDS = 2.5  # how long to wait until Hindi has become English
+# Words in the letters of Hindi, Punjabi or Urdu, and common ones in English letters that mean nothing in English
+HINDI = re.compile(r"[\u0900-\u097f\u0a00-\u0a7f\u0600-\u06ff]+|\b(?:kar ?(?:do|de|na|ke|ega)|karo|karna|kardo|thod[ai]|mujhe|mer[ai]|tum|tumhar[ai]|nahin?|kya|kyun?|kaise|kais[ai]|"
+                   r"hain?|chala ?(?:o|do)|bajao|kholo?|khol ?do|batao|dikha ?(?:o|do)|bhejo|bolo|wal[aie]|ya+r|aur|abhi|phir|accha|ruko|roko|roco|chup|gaana)\b", re.IGNORECASE)  # fmt: skip
+HINDI_STOP = re.compile(r"\W*(?:ruko|roko|roco|ruk ja ?o?|chup|रुको|रुक जाओ|रोको|चुप|बस)(?: (?:karo|kar|ho jao|करो|कर|हो जाओ))?\W*", re.IGNORECASE)
+OFF = re.compile(r"\bban ?d?,? ?(?=k[ae]r)", re.IGNORECASE)  # बंद, "off", as an English ear writes it
+TURN_ON = re.compile(r"\b(?:on|chalu|chala|jala)\b|चालू|चला|जला|ऑन", re.IGNORECASE)
+CALLED = re.compile(r"\W*(?:(hey|hi|ok|okay|हे|हैलो|ओके|अरे)[ ,.]+)?(?:cauta|कौटा|कॉटा|काउटा|कोटा|कौता|काउता|कॉउटा|कोता|कावटा|कव्टा)(?![\w\u0900-\u097f])[ ,.!?।]*", re.IGNORECASE)
 UNFINISHED = re.compile(r"(\b(and|or|but|so|because|the|a|an|to|of|for|with|my|at|if|um|uh|hmm|some|open|play|call|tell|ask|send|find|about|from|then|when|i|was|like|very|please can you|can you|could you)|,)$", re.IGNORECASE)
 BEFORE_SECONDS = 1.0  # sound kept from just before speech was noticed, so no first word is cut
 LEAD = np.zeros(int(RATE * 0.5), dtype=np.float32)  # the model misses a word that starts at once
@@ -154,8 +163,51 @@ class Reader:
         return self.model.generate(sound, language="English", hotwords=names, max_tokens=400).text.strip()
 
 
+class English:
+    """Turns Hindi, or Hindi mixed with English, into English."""
+
+    def __init__(self, program: str):
+        self.worker = ThreadPoolExecutor(1)
+        self.process = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.early: tuple[str, Future] | None = None  # begun during the pause, before the sentence is surely over
+        self.start("लाइट बंद कर दो")  # the first one is slow, so do it now
+
+    def start(self, text: str) -> Future:
+        """Begin with it, if it is Hindi. The same words are not done twice."""
+        called = CALLED.match(text)
+        rest = OFF.sub("बंद ", text[called.end() :] if called else text)
+        if self.early is None or self.early[0] != rest:
+            if self.early:
+                self.early[1].cancel()  # you went on speaking
+            self.early = (rest, self.worker.submit(self._ask, rest))
+        return self.early[1]
+
+    def _ask(self, text: str) -> str:
+        self.process.stdin.write(json.dumps(text).encode() + b"\n")
+        self.process.stdin.flush()
+        return json.loads(self.process.stdout.readline())
+
+    def __call__(self, text: str) -> str:
+        """The name in front stays as it is. If it does not work, you get back what you said."""
+        called = CALLED.match(text)
+        rest = text[called.end() :] if called else text
+        if HINDI_STOP.fullmatch(rest):
+            rest = "Stop."
+        elif HINDI.search(rest):
+            try:
+                english = self.start(rest).result(timeout=ENGLISH_SECONDS).strip()
+                # Off must never become on. Then your own words are better: Claude understands Hindi too.
+                turned = "बंद" in OFF.sub("बंद ", rest) and not TURN_ON.search(rest) and re.search(r"\bon\b", english)
+                rest = rest if turned or not english else english
+            except Exception:
+                logging.exception("The Hindi could not be turned into English")
+        return ((f"Hey Cauta, {rest}" if called[1] else f"Cauta, {rest}") if rest else "Hey Cauta") if called else rest
+
+
 def better(careful: str, quick: str, names: list[str] = (), seconds: float = 0.0) -> str:
     """The careful text, unless it made something up: in silence that model recites the names it was given."""
+    if HINDI.search(careful) and len(careful.split()) <= 6 * seconds + 2:
+        return careful  # the quick model knows only English, so here it can only be wrong
     one, two = ([word.strip(".,!?").lower() for word in text.split()] for text in (careful, quick))
     alike = SequenceMatcher(None, " ".join(one), " ".join(two)).ratio()
     if careful and alike > 0.6 and len(one) <= len(two) * 1.5 + 2:
@@ -177,6 +229,9 @@ class Models:
         self.words, self.judge, self.voices = load_words(), Judge(), Voices()
         folder = os.environ.get("CAUTA_EARS_READER")
         self.reader = Reader(folder) if folder else None
+        self.english = None
+        if self.reader and (program := os.environ.get("CAUTA_ENGLISH")):
+            self.english = English(program)
 
 
 class Listener:
@@ -287,6 +342,12 @@ class Listener:
         self._drop_reading()
         if self.models.reader and not self.learning and (self.owner is None or not self.other):
             self.reading = self.models.reader.start(self._sound(), self.names)
+            if self.models.english:
+                self.reading.add_done_callback(self._begin_english)
+
+    def _begin_english(self, reading: Future) -> None:
+        if not reading.cancelled() and not reading.exception() and HINDI.search(text := reading.result()) and not HINDI_STOP.fullmatch(text):
+            self.models.english.start(text)
 
     def _read_ahead(self) -> None:
         """Start reading as soon as it gets quiet, about 0.2 s before the detector is sure of a pause."""
@@ -325,16 +386,22 @@ class Listener:
             words.decode_stream(self.stream)
         return with_name(words.get_result(self.stream).strip())
 
-    def _one_word(self, sound: np.ndarray) -> list[dict]:
-        """The quick model misses a lone "Stop". The careful one hears it, but only words like that are believed."""
+    def _missed(self, sound: np.ndarray) -> str:
+        """The quick model misses a lone "Stop", and Hindi. The careful one hears them, but believe only that."""
         text = ""
         if self.models.reader and not self.learning:
             try:
-                text = with_name((self.reading or self.models.reader.start(sound, self.names)).result(timeout=2))
+                self.reading = self.reading or self.models.reader.start(sound, self.names)
+                text = self.reading.result(timeout=2)
             except Exception:
                 logging.exception("The careful reader failed")
-        self.reading = None
-        return [{"final": text, "from": self.began, "to": self.heard}] if SHORT.fullmatch(text) else []
+        if len(HINDI.findall(text)) > 1 and len(text.split()) <= 6 * self._speech() + 2:
+            return text
+        text = with_name(self._in_english(text))
+        return text if SHORT.fullmatch(text) else ""
+
+    def _in_english(self, text: str) -> str:
+        return self.models.english(text) if self.models.english and HINDI.search(text) else text
 
     def _finish(self) -> list[dict]:
         start = time.perf_counter()
@@ -342,8 +409,9 @@ class Listener:
         self.stream.input_finished()
         text, sound = self._read(), self._sound()
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
-        if not text:
-            return self._one_word(sound)
+        if not text and not (text := self._missed(sound)):
+            self.reading = None
+            return []
         facts = {"from": self.began, "to": self.heard}
         if self.learning:
             facts["voice"] = [round(float(n), 5) for n in self.models.voices.print_of(sound)]
@@ -360,7 +428,8 @@ class Listener:
             if not self.reading:
                 self.reading = self.models.reader.start(sound, self.names)
             try:
-                text = with_name(better(self.reading.result(timeout=READER_SECONDS), text, self.names, self._speech()))
+                text = better(self.reading.result(timeout=READER_SECONDS), text, self.names, self._speech())
+                text = with_name(self._in_english(text))
             except TimeoutError:
                 logging.info("The careful reader was too slow, so the quick text is used")
             except Exception:
