@@ -161,6 +161,12 @@ class Vox:
         how, like = self.WHO.get(speaker, ""), {}
         if speaker == OWNER:  # a real recording, with the words that were said in it
             words = usual.with_suffix(".txt").read_text().strip()
+            if mood and file.exists():
+                # It hears the real recording first and then the feeling. With the feeling alone it sounded less like them.
+                if name not in self.heard:
+                    self.heard[name] = mx.concatenate([self.clip(speaker)[0], self.model._encode_wav(str(file), padding_mode="left")])
+                return self.heard[name], f"{words} {self.MOODS[mood][1]} "
+            mood, name, file = "", speaker, usual
         if mood:
             how, words = self.MOODS[mood]
             like = {"ref_audio": str(usual)}
@@ -175,7 +181,7 @@ class Vox:
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
         mood = said[1].lower() if (said := re.match(r"\s*\[(\w+)\]", text)) else ""
         speaker = speaker if speaker in self.WHO or speaker == OWNER and has_owner() else "3"
-        recording, words = self.clip(speaker, mood if mood in self.MOODS and speaker in ("3", "4") else "")  # the owner's copy has no tones: they made it less like them
+        recording, words = self.clip(speaker, mood if mood in self.MOODS and speaker in ("3", "4", OWNER) else "")
         for number, sentence in enumerate(sentences(tidy(text), 100, cut=False)):
             if number:
                 yield self.model.sample_rate, np.zeros(int(self.model.sample_rate * REST / 2), dtype=np.float32)
