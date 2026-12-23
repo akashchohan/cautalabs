@@ -139,7 +139,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 4. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
 5. Mail for the diary: which account (sign-in by the author, reading only).
 6. Try the friends' faces with a real person: live camera, "Who's this?".
-7. Three changed files of the author's are not committed: `DECISIONS.md` (D-022, D-023), the main `README.md`, `silent-speech/README.md`. Everything else was pushed on 2026-12-23. Check every outgoing commit before the next push.
+7. GitHub is up to date (2026-12-23), D-022 and D-023 included. Check every outgoing commit before the next push.
 8. Only for the web page's microphone on the iPhone: https with `sudo tailscale serve --bg http://<the Pi's Tailscale address>:8420`. The Pi's name then appears in public certificate lists.
 
 **The clone** (habits, style, voice, face, calls): the plan is in `CLONE.md`.
