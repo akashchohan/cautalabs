@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from core.actions import run_on_pi
-from core.backends import MANNER, BackendError
+from core.backends import MANNER, BackendError, unmarked
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
 from core.bulb import BulbError, Light
@@ -308,6 +308,9 @@ async def carry_out(
             return "light", await use_light(app[LIGHT], decision.action)
         except BulbError as error:
             return "light", str(error)
+    if decision.node == "choice":
+        app[STORE].save_setting("model", decision.action)
+        return "pi", "Okay, I'll pick the model myself again." if decision.action == "auto" else f"Okay, from now on it's {decision.action.title()}."
     if decision.node == "camera":
         try:
             return "camera", await use_camera(app[CAMERA], decision.action, send)
@@ -396,7 +399,7 @@ async def ask_model(
         store.setting(f"effort_{store.setting('model', 'auto')}", "auto"),
     )
     who, tools = choice.backend, app[TOOLS]
-    held = None if overheard is None else ""  # its first words, until they are clearly not "[ignore]"
+    held = ""  # its first words, until they are clearly not "[ignore]"
 
     async def tell(line: dict) -> None:
         nonlocal held
@@ -440,8 +443,13 @@ async def ask_model(
         return who, str(error)
     finally:
         tools.tell = tools.stronger = None
-    if overheard is not None and answer.text.strip().lower().startswith(IGNORE):
-        return "ignored", ""
+    said = unmarked(answer.text)
+    if said.lower().startswith(IGNORE):
+        if overheard is not None:
+            return "ignored", ""
+        # It was said to Cauta, but the model copied the habit from an overheard sentence.
+        said = said[len(IGNORE) :].strip() or "Sorry, I lost you there. Say it once more?"
+        await send({"type": "words", "text": said})
     if answer.first_words_ms is not None:
         store.add_step(command_id, who, "first words", answer.first_words_ms)
     store.add_step(command_id, who, "whole answer", answer.total_ms)
@@ -449,7 +457,7 @@ async def ask_model(
     store.add_usage(command_id, who, model, answer.tokens_in, answer.tokens_out)
     store.save_fact(f"{who}_memory", version, conversation)
     store.save_fact(f"{who}_knows_until", str(command_id), conversation)
-    return who, answer.text
+    return who, said
 
 
 def look_at_mac(app: web.Application) -> asyncio.Task:
@@ -482,7 +490,7 @@ def manner(store: Store) -> str:
     name = store.setting("name")
     if not name:
         return MANNER
-    now = "say it once in this answer, as a friend does" if store.last_id() % 3 == 0 else "leave it out this time, unless they ask for it"
+    now = "say it once in this answer, as a friend does" if store.last_id() % 6 == 0 else "leave it out this time, unless they ask for it"
     return f"{MANNER} Their name is {name}: {now}."
 
 
@@ -514,7 +522,7 @@ def catch_up(store: Store, who: str) -> str:
     missed = store.turns_after(int(store.fact(f"{who}_knows_until", "0")))
     if not missed:
         return ""
-    lines = [f"User: {q[:1000]}\nAssistant: {a[:1500]}" for q, a in missed]
+    lines = [f"User: {q[:1000]}\nAssistant: {unmarked(a)[:1500]}" for q, a in missed]
     if len(missed) == 6 and (summary := store.fact("summary")):  # there was more than these six
         lines.insert(0, f"Summary: {summary}")
     return "Earlier in this conversation, with another assistant:\n" + "\n".join(lines) + "\n\nNow: "
@@ -527,7 +535,7 @@ def ending_before(store: Store) -> str:
         return ""
     summary = others[0]["summary"]
     turns = store.turns_after(0, 1 if summary else 3, others[0]["id"])
-    return "\n".join([summary] * bool(summary) + [f"User: {q[:600]}\nAssistant: {a[:600]}" for q, a in turns])
+    return "\n".join([summary] * bool(summary) + [f"User: {q[:600]}\nAssistant: {unmarked(a)[:600]}" for q, a in turns])
 
 
 async def list_commands(request: web.Request) -> web.Response:

@@ -1,7 +1,7 @@
 # Cauta: progress and handover
 
 New session or another Claude account: read only this file, then continue. Details by topic (listening, control, screen, voice, lessons, measurements, privacy) are in `NOTES.md`; open it when a task touches one. Update it after every step.
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## State
 
@@ -9,13 +9,13 @@ Last updated: 2026-12-22
 | --- | --- |
 | Service on the Pi, page, storage, timing | Working |
 | Password login | Working. The first password can be chosen only on the Pi's own screen |
-| Claude (Haiku, Sonnet, Opus), web search | Working. In Auto, Haiku (medium thinking) starts at once and hands over when the *meaning* deserves it: Sonnet for thinking, code and comparisons, Opus for big decisions (`CHOOSING` in `core/backends`, `think_deeper` in `core/tools.py`). Before 2026-12-22 it almost never did; now 6 of 6 hard test questions moved and 11 of 11 simple ones stayed |
+| Claude (Haiku, Sonnet, Opus), web search | Working. In Auto, Sonnet (medium thinking) starts since 2026-12-23: its first words came as soon as Haiku's (1.1 against 1.4 s, but only 10 answers) and it understands better. It hands over to Opus when the *meaning* deserves it (`CHOOSING`, `think_deeper`). "Change your model to Opus" works by voice |
 | Gemini (Helium, Hydrogen), web search | Working. Used when chosen, or when the message says "Gemini" |
 | Camera: live view and photos in 4K (3840x2160, 30 a second), closer look at a part, any angle, zoom, click to turn | Working. 4K measured on 2026-12-22: 360 pictures in 12 s, the first 4 are empty and are thrown away. It sets automatic exposure, automatic white balance and neutral colours each time it switches on; another program had left it on manual |
 | Camera steering by hand: joystick, arrow keys, click in the picture, hold to zoom | Working on the real camera through the page. 30 pictures a second while it turns |
 | Claude and Gemini turn the camera and see through it | Tested on the Pi with a test picture |
 | Camera follows a person ("track me") | Rule installed; switches on (0.8 s) and off (0.5 s) on the real camera. Following a person not seen yet |
-| Natural voice | Working from the Pi to the Mac and back. Chatterbox Turbo ("Simple") is the usual one and the author's favourite, now with moods, breaths and a calmer pace. VoxCPM2, Orpheus and Drama 3 can be chosen; sound menu, "Compare the voices" plays the same words with each. Loudness (40 to 250%) and pace (0.7 to 1.5, same pitch) are sliders there. See `NOTES.md` |
+| Natural voice | Working from the Pi to the Mac and back. The usual one is "Deep, studio" (VoxCPM2), chosen by the author on 2026-12-23, with gentle tones and no acted sounds. Others can be chosen in the sound menu, with loudness and pace. See `NOTES.md` |
 | Under every answer: Speak, Copy, Again (newest only), tokens and tokens a second | Working |
 | Pi desktop: icons for Cauta and Switch user, top bar check at login | Installed. The check has not been through a real login yet |
 | Memory: facts, current work, files, daily conversations, search | Working. Tested with real models: Claude learned a fact, Gemini knew it in a new conversation |
@@ -32,7 +32,7 @@ Last updated: 2026-12-22
 | The owner's own Safari and Chrome: knows the tabs, scrolls, clicks, switches, closes. A tab that is not there is looked for in Cauta's own window. "Scroll down" and "next tab" need no model | Working, checked in the author's Chrome on 2026-12-22 |
 | Everything opens in the owner's own Chrome profile (Settings, "You": name and profile, kept on the Pi only) | Working, checked in the real Chrome on 2026-12-22: new tab, play, a second video in the same tab, pause, next. The Profiles menu, for when no window of that profile is open, is not tested |
 | Knows each tab: list by window and display goes along with every question (`now`, asked when the first word is heard) | Working. "Third tab" counts in the window in front |
-| Personality: a small comment first, stretched words, the owner's name about one time in three, breaths in, one sigh in 5 minutes at most | Working with the real models and the usual voice (18 test questions). Not yet judged by the author |
+| Personality: a friend who works beside you. Answers exactly what was said, reacts in real words, no acted sounds; the owner's name about one time in six | Working with the real Sonnet (14 questions, most of them the author's own from the night before). Not yet judged by the author |
 | The app and every browser show the same: look, voice, loudness, pace, listening choices, and new messages | Working between two pages (`/page`, `/news`). Microphone and speaker stay per device |
 | The webcam's microphone (it is plugged into the Pi): choose "Webcam (on the Pi)" as microphone, or say so. Sound goes from the Pi straight to the ears (`core/room.py`) | Working in tests, and the real microphone delivers steady sound. Not yet tried with the author's voice from across the room |
 | The webcam's picture for Zoom and other Mac apps: OBS 33.0.3 (installed 2026-12-22 with Homebrew) shows `/camera/picture` and passes it on as "OBS Virtual Camera" | Working on 2026-12-22: approved, signed in, the real picture is in OBS and the virtual camera runs; macOS lists it for apps. Not yet seen in Zoom itself |
@@ -110,6 +110,8 @@ Open Cauta: `http://localhost:8420` on the Mac (needed for the microphone; works
 The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and the downloaded voice.
 
 ## Next
+
+**2026-12-23, 01:55:** deep voice, buddy personality, live weather (`core/weather.py`), "okay" and "bye" (all in `NOTES.md`, Voice). Installed. A sample of the owner's own voice was made and sent; ask whether to install it, or record 30 to 60 s first.
 
 **2026-12-23, 01:25:** wake word, side menu and ⌘Q.
 - Wake word (installed): the voice check knew only the practice sentences and refused 46% of the owner's own 1-second clips. Now `voice-print-used.json` on the Pi, made from 104 recordings and growing by itself, brings that to 5%. The name also counts at the end and in the middle of a sentence, in more spellings (`KIN`, `CALLS`, `AFTER_PAUSE` in `jetson/ears.py`). Computer voices: at the end 14 of 16 (was 1), in the middle 15 of 24 (was 2), at the start 50 of 64 (was 45). The author confirmed it by speaking.

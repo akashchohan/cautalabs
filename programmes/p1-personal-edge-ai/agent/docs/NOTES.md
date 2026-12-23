@@ -18,7 +18,7 @@ Open the voice window with ⌘J (Ctrl+J), or press the ring. It can stay on top 
 
 | Mode | What it does |
 | --- | --- |
-| Smart (usual) | The page decides first: the name "Cauta", a talk just now, or a sentence that sounds like a request. In doubt the sentence goes to Claude Haiku, which may answer exactly `[ignore]`. Then nothing is shown or kept, **but that sentence did go to the cloud** |
+| Smart (usual) | The page decides first: the name "Cauta", a talk just now, or a sentence that sounds like a request. In doubt the sentence goes to Claude Sonnet, which may answer exactly `[ignore]`. Then nothing is shown or kept, **but that sentence did go to the cloud** |
 | After "Cauta" | Without the name nothing leaves the author's machines |
 | Everything | Answers every sentence |
 
@@ -105,14 +105,16 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 ## Voice
 
-Breaths are breaths **in**: the old recordings were breaths out, which sound like sighs, so they are turned around, without the low part. A stretched first word ("Sooo", "Hmmm") is spoken alone and made 1.5 times as long at the same pitch (`drawn_out` in `mac/voice.py`), because the voice itself hardly lengthens it. "Weeell" is read as "wheel", so it becomes "Welll".
+**Nothing is acted any more** (2026-12-23). Sighs, chuckles, breaths, stretched words and put-in recordings sounded fake to the author, and models copied them from their own earlier answers (40 of 60 answers began with one). They are gone from the instructions, from the voice program, and `unmarked` (`core/backends`) takes old marks out of what a model gets to read. Do not bring them back. What stays is a **tone** for a whole answer: `[happy]`, `[gentle]`, `[serious]` or `[surprised]` at the very start, chosen by the model when the feeling is clear, hidden in the page.
 
 | Voice | Size, licence | First sound | Speed | Notes |
 | --- | --- | --- | --- | --- |
-| Simple (Chatterbox Turbo), usual | 3 GB, MIT | 0.37 s | 2.5 times real time while streaming | The author's favourite. Performs sigh, chuckle, laugh, gasp, sniff, cough, groan, clear throat, shush, sneeze, and moods (below) |
+| **Deep, studio** (VoxCPM2, speaker 3), usual since 2026-12-23 | 3.2 GB, Apache 2.0 | 0.4 to 0.9 s | 1.2 to 2.0 | The author's choice: a calm baritone (about 88 Hz), 48 kHz, with tones. The library gives a sentence only when it is finished (3.7 s); `Vox._speak` is its loop, heard while it is made |
+| Deep, quick; Warm, studio | 3 GB | 0.3 s; 0.4 to 0.9 s | 2.8; 1.7 | The same man in Turbo (`Turbo.LIKE`); a younger man in VoxCPM2 |
+| Simple (Chatterbox Turbo) | 3 GB, MIT | 0.35 s | 2.5 | The usual one until 2026-12-23 |
 | Quick Drama: bright, warm, deep | 3 GB, runs in Turbo | 0.5 s | 3.6 | **Taken out of the menu on 2026-12-22: the author hears a robot.** Drama's three speakers inside Turbo, from clips `quick-1` to `quick-3` that Drama recorded. Turbo repeats words of its clip when a sentence is similar, so these clips tell a story about a walrus in a bakery. 24 test sentences without a wrong word |
-| VoxCPM2, woman and man | 3.2 GB | 1.7 s | 2.1 to 2.3 | Makes its own pauses; it does not perform [sigh] or [chuckle] |
-| Orpheus: Tara, Leah, Leo, Dan | 2.2 GB, Apache 2.0 | 0.35 to 0.9 s | 1.05 to 1.25, slower while other programs use the graphics chip | Performs sighs and chuckles; Tara speaks slowly |
+| VoxCPM2, woman and man | 3.2 GB | 0.4 to 0.9 s | 1.6 to 2.0 | Makes its own pauses |
+| Orpheus: Tara, Leah, Leo, Dan | 2.2 GB, Apache 2.0 | 0.35 to 0.9 s | 1.05 to 1.25, slower while other programs use the graphics chip | Tara speaks slowly |
 | Drama 3, three speakers | 24 GB, free for personal use | 0.4 s once loaded | 1.0 to 1.4 | Many moods; needs 15 to 26 s to load |
 
 Measured directly on the Mac. The levels in `LEVEL` (`mac/voice.py`) bring every voice to about -16 LUFS; before, speech was about 8 dB too quiet. Try one: `voice.py --try vox-2 out.wav "text"` in `mac/`. Voxtral 3.1 was looked at and left out on 2026-12-22 (author's decision): only through Mistral's servers, not local.
@@ -121,11 +123,15 @@ Fish Audio Drama 3 (`mlx-community/fish-audio-drama-3-4bit`, 23.8 GB on disk, ch
 
 The voice copies the *manner* of its clip, not only its sound. The first clips were flat readings, so it sounded robotic; the lively ones replaced them on 2026-12-22 and the old ones are in `voices/before/` (copy them back and restart the voice to undo).
 
-The models write sounds and moods such as [breath], [sigh], [chuckle] or [curious]. The rule is `SPEAKING` in `core/backends/__init__.py`; `SOUNDS` and `MOODS` in `mac/voice.py` translate them. They are performed, not read out, and hidden in the page.
+**How the tone works** (`Vox.MOODS`). The deep speaker has one recording for each tone, made by the model itself from his usual one, and goes on in the manner of that recording. Voice check: every tone is the same man (0.80 to 0.94; other voices 0.25 or less). "Excited" was left out: it jumped nearly an octave.
 
-**Feelings of the simple voice** (`Turbo.FEELS`). It has its own marks for moods; measured on one sentence: "happy" is a quarter higher and louder, "sarcastic" also higher and livelier, "surprised" a little livelier, "whispering" flat and soft; angry, scared and dramatic change little. A sound always starts its own piece, because Turbo can swallow the words after it.
+**What is said** goes through `as_spoken` in `mac/acting.py`: "do not" as "don't", no "hmm", "sooo" as "so". The old recordings by Drama are in `voices/before/sounds`, the others in git before 2026-12-23.
 
-**Breaths, coughs and swallows are recordings** (since 2026-12-22). Models whispered them or left them out, so nobody heard them. `Actor` in `mac/acting.py` prepares every text before it is spoken, for every voice: breaths between sentences, a laugh, gasp, sigh or yawn where the words ask for it, now and then a swallow, sniff or cleared throat, "do not" as "don't", nothing funny in sad news. `perform` in `mac/voice.py` puts in the recordings from `mac/sounds`, 1 to 11 dB below the speech. Orpheus performs its own laughs and sighs, Drama all but breaths and swallows. The recordings in `mac/sounds/drama/` were made by Drama (personal use), so git ignores them; without them there is no swallow or yawn.
+**The owner's own voice** can be copied: VoxCPM2 needs a recording and its words. A first try from 17 s of the clips on the Pi scored 0.71 to 0.76 in the voice check (the owner's own clips among each other 0.67 to 0.87). 30 to 60 s read calmly close to a microphone would be better. It is not installed; it needs the owner's yes, stays on their devices, and never goes into git.
+
+**The latest, always** (`LATEST` in `core/backends`): everything that can have changed is searched first. Weather comes live from open-meteo.com (`core/weather.py`; free for personal use, no account, data CC BY 4.0; it gets only the name of the town), because web search found only old weather pages.
+
+**Okay and bye** (`BYE`, `NOTED` in `app.js`): "okay", "cool" and the like get no answer, unless Cauta had asked something. "Okay, bye", "good night" or "that's all" end the talk; then it waits for its name.
 
 **How it talks** (`SPEAKING`). One to three short sentences; anything longer goes below a line with `---`, which the page shows but does not read aloud (`aloud` in `app.js`).
 
@@ -137,7 +143,7 @@ Orpheus runs through its own loop in `mac/voice.py`: it is shrunk from 8 to 4 bi
 
 Ideas not tried yet for Drama: its sound decoder at half precision (about 1 GB less), its largest part at 3 bits (about 4.5 GB less; the sound must be compared by ear).
 
-The usual voice is `best` at the end of `mac/voice.py`. 
+The usual voice is a choice of the page, kept on the Pi (`natural-vox-3`). 
 
 Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) writes the words while you speak. On the Mac, Qwen3-ASR 1.7B (Apache 2.0) reads the sentence again during the pause, with a short list of names from the memory; its text counts unless it differs too much, because in silence it recites the names. The Jetson has only the first one. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
 

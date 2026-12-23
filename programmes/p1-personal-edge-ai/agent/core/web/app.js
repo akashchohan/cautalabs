@@ -360,7 +360,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
           if (overheard === null) setState("cloud", "Thinking");
         } else if (line.type === "choice") {
           if (!turn.hidden) setState("cloud", `${title(line.model)} is thinking`);
-          addStep(line.model === "haiku" ? "Haiku starts at once" : `${title(line.model)} takes over: ${line.reason}`);
+          addStep(line.reason === "quick start" ? `${title(line.model)} starts at once` : `${title(line.model)} takes over: ${line.reason}`);
         } else if (line.type === "working") {
           setState("cloud", line.text);
           addStep(line.text);
@@ -409,7 +409,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   waiting.remove();
   busy = false;
   cutAt = "";
-  if (!ignored) lastTalk = performance.now();
+  if (!ignored) { lastTalk = performance.now(); answered = unspoken(answer.textContent).trim(); }
   setState("idle", !listening || waiting ? (waiting ? hint() : "Ready") : ignored ? "Listening. That wasn't for me" : "Listening");
   if (ignored) byId("hear").textContent = "";
   showSend();
@@ -494,13 +494,16 @@ const canSpeak = "speechSynthesis" in window;
 const isSpeaking = () => byId("speak").checked;
 const NATURAL = "natural";
 const HUMAN = [ // name, choice, what to expect
-  ["Simple", NATURAL, "Chatterbox Turbo. The quickest. 3 GB"],
-  ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. Slower to start. 3 GB"],
-  ["VoxCPM2, man", "natural-vox-2", "Studio sound, natural pauses. Slower to start. 3 GB"],
-  ["Orpheus, Tara", "natural-orpheus-1", "Made for human speech, laughs and sighs. 3 GB"],
-  ["Orpheus, Leah", "natural-orpheus-2", "Made for human speech, laughs and sighs. 3 GB"],
-  ["Orpheus, Leo", "natural-orpheus-3", "Made for human speech, laughs and sighs. 3 GB"],
-  ["Orpheus, Dan", "natural-orpheus-4", "Made for human speech, laughs and sighs. 3 GB"],
+  ["Deep, studio", "natural-vox-3", "A calm, deep man. Studio sound. 3 GB"],
+  ["Deep, quick", "natural-turbo-5", "The same man, starts the soonest. 3 GB"],
+  ["Warm, studio", "natural-vox-4", "A younger man, easygoing. Studio sound. 3 GB"],
+  ["Simple", NATURAL, "Chatterbox Turbo's own voice. 3 GB"],
+  ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. 3 GB"],
+  ["VoxCPM2, man", "natural-vox-2", "Studio sound, natural pauses. 3 GB"],
+  ["Orpheus, Tara", "natural-orpheus-1", "Barely quicker than speech. 3 GB"],
+  ["Orpheus, Leah", "natural-orpheus-2", "Barely quicker than speech. 3 GB"],
+  ["Orpheus, Leo", "natural-orpheus-3", "Barely quicker than speech. 3 GB"],
+  ["Orpheus, Dan", "natural-orpheus-4", "Barely quicker than speech. 3 GB"],
   ["Drama, bright", "natural-drama-1", "Many moods, but it lags behind the text. 24 GB"],
   ["Drama, warm", "natural-drama-2", "Many moods, but it lags behind the text. 24 GB"],
   ["Drama, deep", "natural-drama-3", "Many moods, but it lags behind the text. 24 GB"],
@@ -509,10 +512,10 @@ let onMac = null; // the voices that are really on the Mac
 const offered = () => HUMAN.filter(([, choice]) => !onMac || onMac.includes(choice.split("-")[1] ?? "turbo"));
 if (localStorage.getItem("voice") === "natural-turbo") localStorage.setItem("voice", NATURAL);
 // "Quick Drama" sounded like a machine, so it is gone. The simple voice has the feelings now.
-if (/^natural-turbo-\d$/.test(localStorage.getItem("voice"))) localStorage.setItem("voice", NATURAL);
+if (/^natural-turbo-[234]$/.test(localStorage.getItem("voice"))) localStorage.setItem("voice", NATURAL);
 
 // How loud and how fast you want it. Both work at once, also in the middle of an answer.
-const CALM = 0.96; // a little slower than the voices speak; the rest of the calm comes from their pauses
+const CALM = 1.02; // times as fast as the voices speak
 const loudness = () => Number(localStorage.getItem("loud") ?? 1), pace = () => Number(localStorage.getItem("pace") ?? 1);
 for (const [name, show] of [["loud", n => `${Math.round(n * 100)}%`], ["pace", n => n === 1 ? "normal" : `${n.toFixed(2)}×`]]) {
   const slider = byId(name), write = () => (byId(`${name}-now`).textContent = show(Number(slider.value)));
@@ -560,7 +563,7 @@ function stretcher(rate) {
     return all;
   };
 }
-const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|cheerful|amused|curious|gentle|serious|excited|surprised|sad|whispering|sarcastic|angry|scared|dramatic|sneeze|swallow|yawn)\]/gi;
+const SOUNDS = /\s*\[(clear throat|sigh|shush|cough|groan|sniff|gasp|chuckle|laugh|breath|pause|happy|cheerful|amused|curious|gentle|serious|excited|surprised|sad|whispering|sarcastic|angry|scared|dramatic|sneeze|swallow|yawn)\]/gi;
 // Sounds and moods are for the voice, not for reading. The last one may still be half written.
 const unspoken = text => text.replace(SOUNDS, "").replace(/\s*\[[a-z ]{0,12}$/i, "").trimStart();
 let talking = false; // is this answer being read aloud?
@@ -594,13 +597,14 @@ function sayNewSentences(text, isLast = false) {
     if (said && !isLast && end < 120) return; // wait for a little more
     if (end > 580) end = fresh.lastIndexOf(" ", 580) + 1 || 580;
     said += end;
-    say(fresh.slice(0, end).trim());
+    const piece = fresh.slice(0, end).trim(), tone = text.match(/^\s*\[(happy|gentle|serious|surprised)\]/i)?.[0].trim();
+    say(tone && !piece.startsWith("[") ? `${tone} ${piece}` : piece); // the tone holds for the whole answer
   }
 }
 
 const spokenLately = []; // Cauta's own words, so it does not answer itself
 function say(words) {
-  spokenLately.push(...plain(words));
+  spokenLately.push(...plain(unspoken(words)));
   spokenLately.splice(0, Math.max(0, spokenLately.length - 120));
   if (naturalReady && byId("voice").value.startsWith(NATURAL)) return sayNaturally(words);
   const voice = canSpeak && speechSynthesis.getVoices().find(voice => voice.voiceURI === byId("voice").value);
@@ -747,17 +751,16 @@ function watchLoudness() { // it moves the ring
 
 // Short phrases made ready beforehand, so there is no silence while Cauta thinks or starts on something longer.
 const phrases = new Map();
-const HUMS = ["[breath] Hmmm...", "Ohh... okay, hold on.", "Mm... let me think.", "Sooo... hmm."];
-let yourName = ""; // from Settings
+const HUMS = ["One second.", "Let me think.", "Hold on."];
 const STARTS = { // what it says at once when it begins to do something, before the model has written a word
-  play: () => ["[cheerful] Ooh, nice choice. Hang on.", "[amused] Hmm... good taste, by the way."],
-  look: () => ["Okay... let me peek at your screen.", "Hmm, let me see what's there."],
-  camera: () => ["[breath] Okay, let me have a look."],
-  other: () => [`Okay${yourName ? ` ${yourName}` : ""}... on it.`, "Hmmm... one second.", "Right, let me check that."],
+  play: () => ["Putting it on.", "Alright, one second."],
+  look: () => ["Let me look at your screen.", "Let me see."],
+  camera: () => ["Let me have a look."],
+  other: () => ["On it.", "Give me a second.", "Let me check."],
 };
 const kindOf = words => /^finding/i.test(words) ? "play" : /camera/i.test(words) ? "camera" : /^mac: looking|screen/i.test(words) ? "look" : "other";
 function preparePhrases() {
-  if (!naturalReady || phrases.size) return;
+  if (!naturalReady || [...phrases.values()].some(speech => speech.pieces.length || !speech.over)) return;
   for (const words of [...HUMS, ...Object.values(STARTS).flatMap(list => list())]) phrases.set(words, makeSpeech(words, new AbortController().signal, "&later=1"));
 }
 let turns = 0;
@@ -990,6 +993,10 @@ function isEcho(words) {
   return words.filter(word => mine.has(word)).length > words.length * 0.7;
 }
 const NAMED = /\bcauta\b/i, HALT = /^(hey |ok(ay)? )?(cauta[, ]*)?(please )?(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)( it| that| talking| please| now)*$/i;
+// "Okay. Bye.", "alright, good night", "thanks, that's all": the talk ends, and it waits for its name again.
+const BYE = /^((ok|okay|alright|right|yeah|no|cool|thanks|thank you|cauta|and|so|well) )*(stop listening|good ?bye|bye( bye)*|good ?night|see you( later| soon| tomorrow)?|talk to you later|that's (all|it)|that is all|go to sleep|close yourself|you can (go|sleep|close)( now)?)( (for now|now|then|cauta|buddy|bro|man|thanks|thank you|bye))*$/;
+const NOTED = /^((ok|okay|alright|right|cool|nice|hmm|hm|mm|mhm|ah|oh|yeah|good|fine|great)( |$))+$/;
+let answered = ""; // its last answer
 // A sentence that asks for something. Without your name for it, anything else said long after you last talked
 // never leaves your machines.
 const ASKS = /^(so |and |ok(ay)? |hey |um |uh |well |right |please )*(what|who|when|where|why|how|which|can you|could you|would you|will you|is it|is there|are there|does|did|tell|show|play|open|find|search|look|set|turn|remind|read|explain|convert|translate|write|make|add|start|send|check|give|take|zoom|follow|track|calculate|i need you to|i want you to|let's)\b/;
@@ -1087,7 +1094,11 @@ function heard(partial, final, sure = true) {
     almost = setTimeout(() => sendNext(final, true, null), 3000); // nothing more came, so it was all you wanted to say
     return;
   }
-  if (/^(cauta )?(stop listening|goodbye|bye|that's all)( cauta)?$/.test(text)) return endTalk();
+  if (BYE.test(text)) return endTalk();
+  if (NOTED.test(text) && !busy && !answered.endsWith("?")) { // only a nod: nothing to answer
+    lastTalk = performance.now();
+    return setState("idle", "Listening");
+  }
   // You went on after a short pause: it stops, and answers both parts together.
   const goesOn = sentText && ((busy && performance.now() - sentAt < 2500) || (broke && cutInAt - sentAt < 3500));
   if (goesOn) cutAt = ""; // it was too early, not interrupted
@@ -1459,7 +1470,7 @@ byId("file-remove").addEventListener("click", async () => {
 /* ---- Settings panel ---- */
 
 const about = {
-  auto: "Judges each question by its meaning", haiku: "Quickest", sonnet: "Careful, still quick", opus: "Deepest thinking",
+  auto: "Judges each question by its meaning", haiku: "Simplest, uses the least", sonnet: "Quick and careful", opus: "Deepest thinking",
   helium: "Google, quick", hydrogen: "Google, deeper",
 };
 const CONTROL = {
@@ -1517,12 +1528,11 @@ async function showStatus() {
     fill("model", status.models, status.model, title, about);
     fill("effort", status.efforts[status.model], status.effort, value => ({ xhigh: "Higher" })[value] ?? title(value));
     byId("effort-note").textContent = status.model === "auto"
-      ? "Haiku always starts quickly. Your choice counts when Sonnet or Opus takes over."
+      ? "Sonnet always starts. Your choice counts when Opus takes over."
       : `These are the levels ${title(status.model)} really has. More effort means better thinking and a longer wait.`;
     showFull(status.context);
     fill("control", ["ask", "full"], status.control, value => value === "ask" ? "Ask me first" : "Full control");
     byId("control-note").textContent = CONTROL[status.control];
-    if (yourName !== (status.name ?? "")) { yourName = status.name; phrases.clear(); }
     for (const name of ["name", "chrome"]) if (document.activeElement !== byId(`your-${name}`)) byId(`your-${name}`).value = status[name] ?? "";
     byId("model-name").textContent = title(status.model);
     const gemini = status.gemini.state;

@@ -44,7 +44,7 @@ for line in sys.stdin:
         say(type="result", result="")
         continue
     whole = content[-1]["text"]
-    text = re.sub(r"\(It is [^)]*\) (\(quick start\) )?(\(Be yourself[^)]*\) )?", "", whole.rpartition("The user now says:\n")[2])
+    text = re.sub(r"\(It is [^)]*\) (\(quick start\) )?(\(Talk plainly[^)]*\) )?", "", whole.rpartition("The user now says:\n")[2])
     count += 1
     kinds = "+".join(part["type"] for part in content)
     if text == "crash":

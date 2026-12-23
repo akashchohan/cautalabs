@@ -34,6 +34,16 @@ class RouterTest(unittest.TestCase):
     def test_spoken_numbers_turn_the_camera(self):
         self.assertEqual(route("Cauta, turn the camera left by twenty degrees.").action, "left 20")
 
+    def test_the_model_can_be_chosen_by_voice(self):
+        for said, model in {"Change your model to Sonnet.": "sonnet", "Cauta, use Opus from now on": "opus", "go back to automatic mode": "auto"}.items():
+            self.assertEqual((route(said).node, route(said).action), ("choice", model), said)
+        for said in ("use opus to write the letter", "what is sonnet 18 about", "change the model of the car"):
+            self.assertEqual(route(said).node, "model", said)
+
+    def test_small_words_before_a_command(self):
+        self.assertEqual(route("Okay, change the color to red.").action, "colour red")
+        self.assertEqual(route("Okay, ah, turn off the light").action, "off")
+
     def test_scrolling_and_tabs(self):
         for said, wanted in {
             "Scroll down": "scroll down|1", "scroll down a lot": "scroll down|3", "Cauta, scroll to the top": "scroll top|1",

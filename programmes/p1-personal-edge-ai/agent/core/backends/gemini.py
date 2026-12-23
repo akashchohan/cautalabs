@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from core.backends import HEARING, LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
+from core.backends import HEARING, LATEST, LONGEST_SECONDS, SPEAKING, TOOLS_HELP, Answer, BackendError, Tell, clean_environment
 
 # Web search and Cauta's own tools are allowed. Files and programs are refused. Anything
 # not named here needs a yes, and without a person to ask, Antigravity refuses it.
@@ -28,7 +28,7 @@ SETTINGS = json.dumps(
 NAMES = {"helium": "gemini-helium", "hydrogen": "gemini-4-hydrogen"}  # from `agy models`, 2026-12-22
 STYLE = (
     "(You are answering through Cauta, a personal assistant. Use plain words, with the answer "
-    "first. " + SPEAKING + "If you searched the web, end with a line 'Sources:' and markdown links. "
+    "first. " + SPEAKING + LATEST + "If you searched the web, end with a line 'Sources:' and markdown links. "
     + HEARING + TOOLS_HELP + ")\n\n"
 )
 

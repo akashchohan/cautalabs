@@ -22,6 +22,7 @@ from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
 from core.reminders import Reminders
 from core.shell import run_in_room
+from core.weather import weather
 
 RANGE = " It reaches 150 degrees to each side and 90 up and down. One picture is about 57 degrees wide."
 ANGLES = {
@@ -103,6 +104,11 @@ TOOLS = {
         },
         ["action"],
     ),
+    "weather": (
+        "The live weather and the next five days for any town. Always use this for weather, never a web search.",
+        {"place": ("string", "one town, without the country"), "country": ("string", "only when you know it, such as United Kingdom")},
+        ["place"],
+    ),
     "mac_status": ("Front app, open apps, battery, volume and Shortcuts on the user's Mac.", {}, []),
     "mac_shortcut": (
         "Run one of the user's Shortcuts by its exact name.",
@@ -183,10 +189,9 @@ TOOLS = {
         "greetings, chat, simple facts, quick actions or looking something up. First say one short, natural "
         "sentence, such as that you want to think about it properly.",
         {
-            "level": ("string", "careful, or deep for the hardest and most important questions"),
             "why": ("string", "the reason, in under eight words"),
         },
-        ["level", "why"],
+        ["why"],
     ),
 }
 # With full control only these always need a yes: what cannot be undone, and money.
@@ -393,6 +398,10 @@ class Tools:
         await self._working("The light")
         return await self.light.change(on, brightness, colour=colour)
 
+    async def _weather(self, place: str, country: str = "") -> str:
+        await self._working(f"The weather in {place}")
+        return await weather(place, country)
+
     async def _track_person(self, on: bool) -> str:
         await self._working("Following you" if on is True else "Stopping")
         await self.camera.track(on is True)
@@ -529,10 +538,10 @@ class Tools:
 
     # ---- Models ----
 
-    async def _think_deeper(self, level: str, why: str) -> str:
+    async def _think_deeper(self, why: str) -> str:
         if self.stronger is None:
             return "The user chose this model, so answer it fully yourself."
-        await self.stronger("opus" if level == "deep" else "sonnet", why[:80])
+        await self.stronger("opus", why[:80])
         return (
             "You are now the stronger model. Think it through, then answer in the same short, spoken way: the gist first, "
             "and details only below a line with ---. Do not repeat what was said."

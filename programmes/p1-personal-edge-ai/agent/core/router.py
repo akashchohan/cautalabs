@@ -92,7 +92,7 @@ LIGHT = re.compile(
     rf"(?:please )?(?:(?:turn|switch|put) (?P<a>on|off) {LAMP}|(?:turn |switch |put )?{LAMP} (?P<b>on|off)"
     rf"|(?:set |dim |turn |make |put )?{LAMP}(?: brightness)?(?: (?:up|down))?(?: to| at)? (?P<level>\d{{1,3}}|half|full)(?: ?%| ?percent)?(?: brightness)?"
     rf"|(?P<dim>dim) {LAMP}|(?:make |turn )?{LAMP} (?P<way>brighter|darker|dimmer|up|down)|turn (?P<way2>up|down) {LAMP}"
-    rf"|(?:make |turn |set |change |put )?{LAMP}(?: colou?r)?(?: to)? {HUE})(?: in (?:the|my) room)?(?:,? please)?"
+    rf"|(?:(?:make |turn |set |change |put )?{LAMP}(?: colou?r)?|(?:set|change|switch) (?:the |its )?colou?r)(?: to)? {HUE})(?: in (?:the|my) room)?(?:,? please)?"
 )
 
 
@@ -109,6 +109,11 @@ def lamp(tidy: str) -> str:
     return "by 25" if (said["way"] or said["way2"]) in ("brighter", "up") else "by -25"
 
 
+# "change your model to Sonnet", "use Opus from now on", "go back to automatic"
+MODEL = re.compile(
+    r"(?:please )?(?:(?:change|switch|set) (?:your|the) (?:model|brain) (?:back )?to|(?:use|switch to|change to|go back to)(?= \w+(?: mode| model)?(?: from now on)?$)) "
+    r"(?P<model>haiku|sonnet|opus|auto|automatic)(?: mode| model)?(?: from now on)?(?:,? please)?"
+)
 APPS = re.compile(r"\b(finder|safari|chrome|notes|mail|messages|calendar|music|spotify|preview|photos|maps|word|excel|powerpoint|pages|numbers|keynote|slack|teams|zoom|whatsapp|code|xcode|figma)\b")
 
 
@@ -162,7 +167,7 @@ def route(text: str) -> Route:
     """Look at what was typed and decide who does it."""
     # "  Hey Cauta, uptime! " becomes "uptime"
     tidy = re.sub(r"^((hey|ok|okay),? )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip().lower().rstrip("?.!"))
-    tidy = re.sub(r"^(?:ok|okay|yeah|now|please),? (?=\S)", "", tidy)
+    tidy = re.sub(r"^(?:(?:ok|okay|yeah|now|please|so|ah|uh|um|er|hmm)[,.]? )+(?=\S)", "", tidy)
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
@@ -178,6 +183,8 @@ def route(text: str) -> Route:
         return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")
     if screen := on_screen(tidy):
         return Route("mac", screen, "A quick window command for the Mac")
+    if model := MODEL.fullmatch(tidy):
+        return Route("choice", model["model"].replace("automatic", "auto"), "You chose the model")
     if light := lamp(tidy):
         return Route("light", light, "A quick command for the light")
     if app := OPEN.fullmatch(tidy):

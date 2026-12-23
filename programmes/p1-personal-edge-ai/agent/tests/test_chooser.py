@@ -8,7 +8,7 @@ class ChooserTest(unittest.TestCase):
     def test_length_and_keywords_do_not_decide(self):
         for text in ("hello there", "Should I quit my PhD?", "x" * 800, "compare these two designs"):
             choice = choose(text)
-            self.assertEqual((choice.model, choice.may_hand_over), ("haiku", True), text[:40])
+            self.assertEqual((choice.model, choice.may_hand_over), ("sonnet", True), text[:40])
 
     def test_gemini_by_name(self):
         self.assertEqual((choose("ask Gemini about Mars").model, choose("ask Gemini").may_hand_over), ("helium", False))
