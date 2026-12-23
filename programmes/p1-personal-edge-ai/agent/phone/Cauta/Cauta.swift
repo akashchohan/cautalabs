@@ -153,7 +153,7 @@ final class Cauta {
         guard let text = item["text"] as? String else { return }
         await Reminders.sync(with: pi)
         if item["id"] as? Int == 0 || item["missed"] as? Bool == true { await Reminders.tell(text) } // the others are set on this phone already
-        if listens, !waiting, item["missed"] == nil { lastTalk = .now; say(text) }
+        if listens, !waiting, item["missed"] == nil { lastTalk = .now; sound.save(false); say(text) }
     }
 
     // MARK: Listening
