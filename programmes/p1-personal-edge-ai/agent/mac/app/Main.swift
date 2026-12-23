@@ -69,6 +69,21 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { PageWindow.shared.show(); return true }
+    /// ⌘Q closes the windows, and Cauta goes on listening in the menu bar. It really ends from the menu bar, with a stop
+    /// from outside, and when you log out or shut down.
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let macEnds = event?.eventID == AEEventID(kAEQuitApplication) && event?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+        if Cauta.shared.leaving || macEnds || !Cauta.shared.on { return .terminateNow }
+        app.windows.filter { $0.isVisible && $0.styleMask.contains(.closable) }.forEach { $0.close() }
+        app.setActivationPolicy(.accessory)
+        if !UserDefaults.standard.bool(forKey: "knows it stays") { // the first time it shows where it went
+            UserDefaults.standard.set(true, forKey: "knows it stays")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in if self?.panel.isShown == false { self?.togglePanel() } }
+        }
+        return .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) { Cauta.shared.stopAll() }
 
     @objc private func togglePanel() {
@@ -78,6 +93,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         panel.contentViewController?.view.window?.makeKey()
     }
+    @objc private func leave() { Cauta.shared.leave() }
     @objc private func open() { PageWindow.shared.show() }
     @objc private func setup() { Setup.show() }
     @objc private func talk() { PageWindow.shared.talk() }
@@ -130,7 +146,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             return item
         }
         add("Cauta", [NSMenuItem(title: "About Cauta", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""), own("Setup and Permissions…", #selector(setup), ","), .separator(),
-                      NSMenuItem(title: "Hide Cauta", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"), NSMenuItem(title: "Quit Cauta", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")])
+                      NSMenuItem(title: "Hide Cauta", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"), NSMenuItem(title: "Close and Keep Listening", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"), own("Quit Completely", #selector(leave))])
         add("Edit", [NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"), NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z"), .separator(),
                      NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"), NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
                      NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"), NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")])

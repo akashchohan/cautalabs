@@ -138,7 +138,7 @@ struct MenuPanel: View {
             HStack {
                 Button("Setup and permissions…") { close(); Setup.show() }
                 Spacer()
-                Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                Button("Quit completely") { cauta.leave() }
             }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary).padding(.horizontal, 6)
         }.padding(14).frame(width: 304).background(Backdrop())
     }

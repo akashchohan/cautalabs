@@ -111,6 +111,11 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**2026-12-23, 01:25:** wake word, side menu and ⌘Q.
+- Wake word (installed): the voice check knew only the practice sentences and refused 46% of the owner's own 1-second clips. Now `voice-print-used.json` on the Pi, made from 104 recordings and growing by itself, brings that to 5%. The name also counts at the end and in the middle of a sentence, in more spellings (`KIN`, `CALLS`, `AFTER_PAUSE` in `jetson/ears.py`). Computer voices: at the end 14 of 16 (was 1), in the middle 15 of 24 (was 2), at the start 50 of 64 (was 45). Not yet confirmed by the author speaking.
+- Page (installed): a full-height side menu with recent chats that folds to icons, calmer colours, answers without boxes, search in the middle.
+- Mac app: ⌘Q only closes the window and Cauta goes on listening; "Quit Completely" really ends it. Built in `dist/Cauta.app`, NOT installed and not tried yet. The microphone may have to be allowed again after installing.
+
 **Installed 2026-12-22, 23:41:** `Cauta.app` 202612222340 makes the window easy to drag (top edge, header and menu). Measured in hidden test windows; not dragged by hand yet.
 
 **2026-12-23:** Cauta went on listening during WhatsApp Web calls, because only call apps counted; a page that records counts now (installed, not yet seen in the running app). The author closed or lost Cauta.app at about 23:50 and waits for a ReSpeaker (exact model unknown): plug it into the Pi, make it the one microphone (`core/room.py`), leave the EMEET as a camera only. Hindi and mixed Hindi-English become English (installed, tested with computer voices, the author's own voice not yet); Punjabi is open. See NOTES. Bulb: works on the real one since 2026-12-23 ("light off", "dim the light to 30%", "make the light blue"), 0.1 to 0.7 s, and Cauta checks that it really changed. Free wishes ("make my room cosy", "too bright in here") work through the tool `light`, about 2 s with Haiku. The page has a Light button in the menu: on/off, brightness, 12 colours. New key after adding the bulb to Smart Life again: `ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.bulb'`.

@@ -59,11 +59,13 @@ final class Cauta: ObservableObject {
     var loginItem: Bool { SMAppService.mainApp.status == .enabled }
 
     private var ending: DispatchSourceSignal?
+    private(set) var leaving = false // really quit, not only close the windows
+    func leave() { leaving = true; NSApp.terminate(nil) }
 
     func begin() {
         signal(SIGTERM, SIG_IGN) // asked to stop from outside: leave as with Quit, so no program stays behind
         ending = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        ending?.setEventHandler { NSApp.terminate(nil) }
+        ending?.setEventHandler { MainActor.assumeIsolated { Cauta.shared.leave() } }
         ending?.resume()
         for name in ["pointer", "english"] { // the small sign beside the cursor, and what turns Hindi into English
             let program = support.appendingPathComponent(name)

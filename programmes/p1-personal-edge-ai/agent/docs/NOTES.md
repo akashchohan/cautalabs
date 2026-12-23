@@ -28,6 +28,8 @@ A spoken yes counts only from the learned voice; until the author has taught it,
 
 **One listener.** While Cauta.app listens, browser tabs do not wait for the name (`LINES` in `core/app.py`); pressing the ring in a tab still works.
 
+**Who may wake it:** three prints count: practice sentences, the webcam's, and everyday sentences (`print_used`; a sentence at least 0.45 like the first print moves it by 1%). A sentence that says the name needs only 0.2 instead of 0.3 or 0.4, but a spoken "yes" to a question still needs 0.3. People who sound alike and know the name can wake it; tested only against computer voices.
+
 ## Cauta.app
 - **Moving the window:** the page fills the window and takes every click, also under the clear title bar. So `DragStrip` (`mac/app/Drag.swift`) covers the top 40 points, and the page sends "drag" from empty places in the header and the menu. Nothing clickable may lie in those 40 (`.in-app` rules in `style.css`).
 
