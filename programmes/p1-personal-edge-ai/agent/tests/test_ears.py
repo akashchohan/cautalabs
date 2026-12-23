@@ -43,7 +43,7 @@ class NameTest(unittest.TestCase):
             listener.models = SimpleNamespace(voices=voices, reader=reader, english=None)
             listener.owner, listener.used, listener.near, listener.learning = np.array([1.0, 0.0]), None, None, False
             listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(16000, dtype=np.float32)], None
-            listener.began, listener.heard, listener.quiet, listener.names, listener.mine, listener.echo = 0, 16000, 0.0, ["Cauta"], False, 0
+            listener.began, listener.heard, listener.quiet, listener.names, listener.closed = 0, 16000, 0.0, ["Cauta"], 0
             listener._read = lambda: text
             return listener._finish()[0]
 
@@ -55,18 +55,53 @@ class NameTest(unittest.TestCase):
         heard.set_result("Hey, Kota.")
         self.assertEqual(says("Hey", 0.22, SimpleNamespace(start=lambda *_: heard)).get("other"), None)
 
-    def test_a_copy_of_the_owners_voice_proves_nothing(self):
+    def test_the_ears_close_while_the_owners_copy_speaks(self):
         listener = ears.Listener.__new__(ears.Listener)
-        listener.owner, listener.learning, listener.windows, listener.began, listener.heard, listener.echo = 1, False, 7, 0, 16000, 0
-        listener.speaking = listener.mine = False
+        listener.owner, listener.learning, listener.windows, listener.heard, listener.closed, listener.silent = 1, False, 7, 0, 0, 0
+        listener.mine, listener.speaking, listener.reading, listener.noticed, listener.search = False, False, None, 0, None
         listener.speaks(True, True)
         self.assertIsNone(listener._breaks_in(True))
-        self.assertTrue(listener._may_be_a_copy())
+
+        def go_on(seconds, speaking):
+            for _ in range(int(seconds * ears.RATE / ears.WINDOW)):
+                listener.heard += ears.WINDOW
+                if listener.closed:
+                    listener._open_again(speaking)
+
+        go_on(5, False)  # a pause between two of its sentences
+        self.assertTrue(listener.closed)
         listener.speaks(False, False)
-        listener.began = 16000 + 8000  # half a second after its last word
-        self.assertTrue(listener._may_be_a_copy())
-        listener.began = 16000 * 3
-        self.assertFalse(listener._may_be_a_copy())
+        go_on(0.7, True)  # its last words still arrive from the room
+        self.assertTrue(listener.closed)
+        go_on(0.4, False)
+        self.assertFalse(listener.closed)
+
+    def test_cautas_own_sound_is_taken_out_and_another_voice_is_noticed(self):
+        from echo import Echo
+
+        chance = np.random.default_rng(0)
+        played = (chance.normal(0, 0.1, 16000 * 6) * np.repeat(chance.uniform(0.1, 1, 60), 1600)).astype(np.float32)
+        room = np.zeros(2000)
+        room[[0, 300, 900]] = 0.5, 0.2, -0.1
+        mic = np.concatenate([np.zeros(4000), np.convolve(played, room)])[: len(played)]
+        mic = (mic + chance.normal(0, 0.0005, len(mic))).astype(np.float32)
+        mic[80000:88000] += chance.normal(0, 0.05, 8000).astype(np.float32)
+        echo, noticed = Echo(), []
+        echo.play(32000, played)
+        for i in range(0, len(mic), 1600):
+            echo.take_out(mic[i : i + 1600], 32000 + i + 1600)
+            if echo.other >= 2:
+                noticed.append(i)
+            if i == 78400:
+                self.assertGreater(echo.gain, 10)  # dB
+        self.assertAlmostEqual(echo.late, 4000, delta=2)
+        self.assertTrue(noticed and min(noticed) >= 80000 and max(noticed) <= 89600)
+
+    def test_another_voice_keeps_the_ears_open(self):
+        listener = ears.Listener.__new__(ears.Listener)
+        listener.mine, listener.speaking, listener.closed, listener.noticed, listener.search = False, False, 0, 0, None
+        listener.speaks(True, False)
+        self.assertFalse(listener.closed)
 
     def test_the_everyday_voice_counts_too(self):
         listener = ears.Listener.__new__(ears.Listener)

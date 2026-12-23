@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import onnxruntime
 import sherpa_onnx
+from echo import Echo
 
 MODELS = Path(os.environ.get("CAUTA_EARS_MODELS") or Path(__file__).with_name("models"))
 RATE = 16000
@@ -58,7 +59,10 @@ CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a str
 # it reaches 0.3 to 0.55 within half a second. One clear look stops Cauta, or two weaker ones in a row.
 CLEARLY, BREAKS_IN, LAST_SECONDS, EVERY = 0.42, 0.3, 0.7, 4  # EVERY is in windows of 32 ms
 PERHAPS = 0.24  # this may be the owner: Cauta turns its voice down, which makes the next look much clearer
-ECHO_SECONDS = 0.8  # how long after its last word Cauta can still be heard in the room
+# After its last word Cauta can still be heard in the room. Its ears open after this long and a short silence, or at the latest.
+OVER = 9  # tenths of a second out of the last 15 that somebody must speak over Cauta to interrupt it
+NOTICED_SECONDS = 2.0  # how long it looks for a "stop" after it noticed somebody
+ECHO_SECONDS, SILENT_SECONDS, LATEST_SECONDS = 0.4, 0.3, 1.6
 SURELY = 0.45  # this alike, a sentence also teaches how the owner sounds through today's microphone
 STOP = re.compile(r"\b(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)\b", re.IGNORECASE)
 SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough|cancel|yes|yeah|no|cauta)( it| that| please)?\W*", re.IGNORECASE)
@@ -269,8 +273,14 @@ class Listener:
         self.other = False  # it does not sound like the owner
         self.speaking = False  # Cauta itself is speaking just now
         self.mine = False  # and with a copy of the owner's voice, so a voice that fits proves nothing
-        self.echo = 0  # until here a sentence may still be the end of that
+        self.closed = 0  # the ears stay closed at least until this sample, and then until the echo is over. 0: open
         self.latest = np.zeros(0, dtype=np.float32)  # the last second and a bit, whoever it was
+        self.silent = 0  # samples of quiet while the ears are closed
+        self.echo, self.arrived, self.offset = Echo(), 0, None  # takes Cauta's sound out. Offset: the microphone's clock less the page's
+        self.noticed = 0  # until this sample somebody else may be speaking over Cauta
+        self.search: Future | None = None
+        self.over: list[bool] = []  # for each tenth of the last 1.5 seconds: did somebody speak over Cauta?
+        self.looked = 0  # when the careful reader last looked for a "stop" in that
         self.windows = 0
         self.hints = 0  # how many looks in a row sounded like the owner
         self.used: np.ndarray | None = None  # the owner's voice in everyday sentences, from the Pi
@@ -281,12 +291,57 @@ class Listener:
         return max(float(voice @ known) for known in (self.owner, self.used, self.near) if known is not None)
 
     def speaks(self, on: bool, mine: bool) -> None:
-        if self.mine and not on:
-            self.echo = self.heard + int(RATE * ECHO_SECONDS)
+        """With a copy of the owner's voice the ears close: neither the voice nor the misheard words tell Cauta from the
+        owner. Only "stop" and its name still count."""
+        if on and mine:
+            self.closed = sys.maxsize
+        elif self.mine and self.closed:
+            self.closed = self.heard + int(RATE * ECHO_SECONDS)
+        if on != self.speaking:
+            self.noticed, self.search, self.over = 0, None, []
         self.speaking, self.mine = on, mine
 
-    def _may_be_a_copy(self) -> bool:
-        return self.mine or self.began < self.echo
+    def _open_again(self, speaking: bool) -> None:
+        """After a short silence, so the last words from the room are over. The time they need is not always the same."""
+        late = self.heard - self.closed
+        self.silent = 0 if speaking else self.silent + WINDOW
+        if late >= 0 and (self.silent > RATE * SILENT_SECONDS or late > RATE * LATEST_SECONDS):
+            self.closed, self.stream, self.before = 0, None, np.zeros(0, dtype=np.float32)
+            self._drop_reading()
+
+    def plays(self, at: int, now: int, sound: np.ndarray) -> None:
+        """What Cauta's page plays, and when on its clock. After a mute the two clocks have moved apart."""
+        offset = self.arrived - now
+        if self.offset is None or abs(offset - self.offset) > RATE:
+            self.offset, self.echo.late = offset, None
+        self.echo.play(at, sound)
+
+    def _called_over_it(self) -> list[dict]:
+        """Somebody speaks over Cauta: turn it down at once, and look for "stop" or its name in what is left."""
+        news = []
+        self.over = [*self.over[-14:], self.echo.other >= 2]
+        if self.echo.other >= 2:
+            news.append({"perhaps": True})
+            self.noticed = self.arrived + int(RATE * NOTICED_SECONDS)
+        if self.search and self.search.done():
+            text, self.search = with_name(self.search.result()), None
+            name = CALLED.match(text)
+            if (name or STOP.search(text)) and len(text.split()) <= 8 and len(set(map(str.lower, STOP.findall(text)))) < 2:
+                logging.info("Called while it spoke: %s", "its name" if name else "stop")
+                self.noticed = 0
+                if not name:
+                    return [*news, {"final": STOP.search(text)[0], "alike": 0.0}]
+            # Or a whole sentence over it: what is left is no echo, it lasts, and it has words.
+            if name or (sum(self.over) >= OVER and len(text.split()) >= 3):
+                self.over, self.noticed = [], 0
+                self.closed, self.speaking, self.before = 0, False, self.latest  # you may go on: "Cauta, what about ..."
+                self._begin()
+                self.other, self.checks = False, len(CHECK_SECONDS)
+                return [*news, {"interrupt": True}]
+        if self.arrived < self.noticed and not self.search and self.arrived - self.looked > RATE * 0.3 and self.models.reader:
+            self.looked = self.arrived
+            self.search = self.models.reader.start(self.latest, ["Cauta", "stop", "pause", "wait"])
+        return news
 
     def _learn_microphone(self, voice: np.ndarray) -> None:
         """Only from sentences that fit the owner's own print, so nobody else can slip in step by step."""
@@ -296,6 +351,11 @@ class Listener:
 
     def hear(self, sound: np.ndarray) -> list[dict]:
         news = []
+        self.arrived += len(sound)
+        if self.offset is not None:
+            sound = self.echo.take_out(sound, self.arrived - self.offset)
+            if self.closed:
+                news += self._called_over_it()
         self.rest = np.concatenate([self.rest, sound])
         while len(self.rest) >= WINDOW:
             piece, self.rest = self.rest[:WINDOW], self.rest[WINDOW:]
@@ -303,6 +363,8 @@ class Listener:
             self.detector.accept_waveform(piece)
             speaking = self.detector.is_speech_detected()
             self.latest = np.concatenate([self.latest, piece])[-int(RATE * (LAST_SECONDS + 0.3)) :]
+            if self.closed:
+                self._open_again(speaking)
             alike = self._breaks_in(speaking) if self.speaking else None
             if looked := alike is not None:
                 self.hints = self.hints + 1 if alike > BREAKS_IN else 0
@@ -331,9 +393,9 @@ class Listener:
                     news += self._finish()
                 continue
             if self.quiet == 0:  # a pause has just begun
-                if not self.reading:
+                if not self.reading and not self.closed:
                     self._start_reading()
-                sure = 0 if self.learning or UNFINISHED.search(self._read()) else self.models.judge.finished(self._sound())
+                sure = 0 if self.learning or self.closed or UNFINISHED.search(self._read()) else self.models.judge.finished(self._sound())
                 self.wait = next(wait for least, wait in WAITS if sure >= least)
             self.quiet += WINDOW / RATE
             if self.quiet > self.wait:
@@ -342,9 +404,11 @@ class Listener:
             # Cauta's own words can surround a "stop", so look at every new word. The page checks who said it.
             stop = STOP.search(text, len(os.path.commonprefix([text, self.seen]))) if self.speaking else None
             self.seen = text
-            if stop or not self._is_someone_else():
+            if self.closed:
+                stop = stop or CALLED.search(text)
+            if stop or not (self.closed or self._is_someone_else()):
                 self.told = text
-                news.append({"partial": stop[0] if stop else text})
+                news.append({"partial": stop[0].strip() if stop else text})
         return news
 
     def _begin(self) -> None:
@@ -357,7 +421,7 @@ class Listener:
     def _breaks_in(self, speaking: bool) -> float | None:
         """How much it sounds like the owner talking over Cauta. Looked at every 0.13 s, and once more after a short word."""
         before, self.windows = self.windows, self.windows + 1 if speaking else 0
-        if self.owner is None or self.learning or self.mine or (self.windows % EVERY if speaking else not before):
+        if self.owner is None or self.learning or self.closed or (self.windows % EVERY if speaking else not before):
             return None  # not looked this time
         return self._alike(self.models.voices.print_of(self.latest[-int(RATE * LAST_SECONDS) :]))
 
@@ -374,6 +438,8 @@ class Listener:
 
     def _read_ahead(self) -> None:
         """Start reading as soon as it gets quiet, about 0.2 s before the detector is sure of a pause."""
+        if self.closed:
+            return  # the reader is needed for a "stop"
         loud = [float(np.abs(piece).mean()) for piece in self.pieces[-DIP:]]
         self.loudest = max(self.loudest, loud[-1])
         if max(loud) < self.loudest * DIP_SHARE:
@@ -442,6 +508,9 @@ class Listener:
         self.stream.input_finished()
         text, sound = self._read(), self._sound()
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
+        if self.closed:  # nothing is checked, learned or kept from it
+            self._drop_reading()
+            return [{"final": stop[0].strip(), "alike": 0.0}] if (stop := STOP.search(text) or CALLED.search(text)) else []
         if not text and not (text := self._missed(sound)):
             self.reading = None
             return []
@@ -451,7 +520,7 @@ class Listener:
         elif self.owner is not None:
             voice = self.models.voices.print_of(sound)
             facts["alike"] = round(self._alike(voice), 2)
-            if self._speech() > SURE_SECONDS and not self._may_be_a_copy():
+            if self._speech() > SURE_SECONDS:
                 self._learn_microphone(voice)
                 if float(voice @ self.owner) >= SURELY:
                     facts["print"] = [round(float(n), 5) for n in voice]  # the Pi learns from it too
@@ -460,8 +529,6 @@ class Listener:
                 logging.info("Someone else spoke, alike %.2f, loudness %.4f", facts["alike"], np.sqrt(np.mean(sound**2)))
                 self._drop_reading()
                 return [{"other": True, "alike": facts["alike"]}]
-            if self._may_be_a_copy():
-                facts["alike"] = 0.0  # it may be Cauta: no approval by voice, and nothing is learned or kept from it
         if self.models.reader and not self.learning:
             if not self.reading:
                 self.reading = self.models.reader.start(sound, self.names)
@@ -503,6 +570,8 @@ def serve(models: Models) -> None:
                     listeners[number].names = message["names"]
                 if "speaking" in message:
                     listeners[number].speaks(message["speaking"], message.get("mine", False))
+                if "played" in message:
+                    listeners[number].plays(message["at"], message["now"], as_sound(base64.b64decode(message["played"])))
                 if "learning" in message:
                     listeners[number].learning = message["learning"]
                 if "audio" not in message:
