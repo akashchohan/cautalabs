@@ -9,6 +9,7 @@ int main(int count, char **names) { // raw 16 kHz sound in, packets out, how oft
   FILE *in = fopen(names[1], "rb"), *out = fopen(names[2], "wb");
   std::vector<int16_t> wave;
   for (int16_t value; fread(&value, 2, 1, in);) wave.push_back(value);
+  const bool saves = count > 4; static Saver saver; int all = 0, sent = 0;
   Thinner thin; Packer packer; thin.begin(every);
   std::vector<int16_t> frame;
   for (size_t i = 0; i < wave.size() * every; i++) {
@@ -17,6 +18,9 @@ int main(int count, char **names) { // raw 16 kHz sound in, packets out, how oft
     int32_t small;
     if (!thin.add(int32_t(value * 65536.0f), small)) continue;
     frame.push_back(louder(small, 0));
-    if (frame.size() == FRAME) { uint8_t packet[PACKET]; packer.pack(frame.data(), packet); fwrite(packet, 1, PACKET, out); frame.clear(); }
+    if (frame.size() == FRAME) { uint8_t packet[PACKET]; int loud = 0; for (int v : frame) loud = abs(v) > loud ? abs(v) : loud;
+      packer.pack(frame.data(), packet); frame.clear(); all++;
+      saver.add(packet, loud, saves, [&](const uint8_t *one) { fwrite(one, 1, PACKET, out); sent++; }); }
   }
+  if (saves) printf("sent %d of %d packets: ", sent, all);
 }

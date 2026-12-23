@@ -33,7 +33,8 @@ private struct Light: UIViewRepresentable {
     }
     func updateUIView(_ view: MTKView, context: Context) {
         context.coordinator.wish(mood.rawValue, loud: Double(loud), still: still, dark: dark)
-        view.preferredFramesPerSecond = mood == .off || mood == .waiting ? 30 : 60 // half the work while nothing happens
+        let calm = ProcessInfo.processInfo.isLowPowerModeEnabled ? 2 : 1
+        view.preferredFramesPerSecond = (mood == .off || mood == .waiting ? 30 : 60) / calm // half the work while nothing happens, and half again when you save battery
     }
 }
 

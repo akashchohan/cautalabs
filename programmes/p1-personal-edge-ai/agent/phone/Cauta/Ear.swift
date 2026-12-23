@@ -55,25 +55,35 @@ final class Ear {
 final class Mix: @unchecked Sendable {
     static let shared = Mix()
     private let lock = NSLock()
-    private var speaks = false, spokeUntil = 0.0, earAt = -9.0
+    private var speaks = false, rests = false, spokeUntil = 0.0, earAt = -9.0
     private var sink: (@Sendable (Data, Float) -> Void)?
-    private var order: (@Sendable (Bool) -> Void)?
+    private var order: (@Sendable (String) -> Void)?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
     /// Someone wants to listen (a talk, a long recording), or nobody does any more.
     func open(_ new: (@Sendable (Data, Float) -> Void)?) {
         let tell = lock.withLock { sink = new; return order }
-        tell?(new != nil)
+        tell?(new != nil ? "S" : "X")
     }
-    func radio(_ new: (@Sendable (Bool) -> Void)?) {
-        let on = lock.withLock { order = new; return sink != nil }
-        new?(on)
+    func radio(_ new: (@Sendable (String) -> Void)?) {
+        let (on, calm) = lock.withLock { order = new; return (sink != nil, rests) }
+        new?(calm ? "W1" : "W0")
+        new?(on ? "S" : "X")
+    }
+    /// Cauta only waits for its name: the board sends almost nothing while the room is quiet.
+    func rest(_ on: Bool) {
+        let tell = lock.withLock { () -> (@Sendable (String) -> Void)? in
+            guard on != rests else { return nil }
+            rests = on
+            return order
+        }
+        tell?(on ? "W1" : "W0")
     }
     var isOpen: Bool { lock.withLock { sink != nil } }
 
     func speaking(_ on: Bool) { lock.withLock { if speaks, !on { spokeUntil = now + 0.4 }; speaks = on } }
-    /// The iPhone's own microphone counts while Cauta speaks, or when the ear has been silent for half a second.
-    var takesPhone: Bool { lock.withLock { speaks || now < spokeUntil || now - earAt > 0.5 } }
+    /// The iPhone's own microphone counts while Cauta speaks, or when nothing came from the ear for a second.
+    var takesPhone: Bool { lock.withLock { speaks || now < spokeUntil || now - earAt > 1 } }
     func ear(_ piece: Data) {
         let to = lock.withLock { () -> (@Sendable (Data, Float) -> Void)? in
             earAt = now
@@ -183,6 +193,6 @@ private final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
         UserDefaults.standard.set(board.identifier.uuidString, forKey: "ear-id")
         unpacker = Unpacker()
         tell?(.near)
-        Mix.shared.radio { [weak self] listen in self?.order(listen ? "S" : "X") }
+        Mix.shared.radio { [weak self] words in self?.order(words) }
     }
 }

@@ -33,6 +33,7 @@ final class Sound: @unchecked Sendable {
     /// calm: only listen, as for a long talk: the room as it is, little battery, and your music stays as it was.
     func start(calm: Bool = false) async throws {
         saving = calm
+        Mix.shared.rest(false) // a long talk needs every sound
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             work.async { [self] in
                 rests = calm
@@ -46,6 +47,7 @@ final class Sound: @unchecked Sendable {
     func save(_ on: Bool) {
         guard on != saving else { return }
         saving = on
+        Mix.shared.rest(on)
         work.async { [self] in
             guard running, rests != on else { return }
             rests = on

@@ -71,3 +71,29 @@ public:
     }
   }
 };
+
+// While Cauta only waits for its name: in a quiet room one packet in fifteen goes out, a sign of life. When somebody speaks,
+// the 0.3 seconds before go first, so no word loses its beginning. The app fills the holes with silence, by the numbers.
+class Saver {
+  static constexpr int KEPT = 15;
+  uint8_t kept[KEPT][PACKET];
+  int have = 0, first = 0, since = 0, quiet = 0;
+  float floor = 100;
+  bool flows = true;
+
+public:
+  template <typename Send> void add(const uint8_t *packet, int loud, bool saves, Send send) {
+    floor += (loud - floor) * (loud < floor ? .3f : .004f);
+    const bool speech = loud > (floor * 2.5f > 150 ? floor * 2.5f : 150);
+    quiet = speech ? 0 : quiet + 1;
+    if (!flows && (speech || !saves)) {
+      for (; have; have--, first = (first + 1) % KEPT) send(kept[first]);
+      flows = true;
+    }
+    if (saves && quiet > 75) flows = false; // 1.5 seconds
+    if (flows) { send(packet); since = 0; return; }
+    if (have == KEPT) { first = (first + 1) % KEPT; have--; }
+    memcpy(kept[(first + have) % KEPT], packet, PACKET); have++;
+    if (++since >= KEPT) { since = 0; send(kept[first]); first = (first + 1) % KEPT; have--; }
+  }
+};

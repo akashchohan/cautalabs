@@ -86,6 +86,7 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 ## Lessons that cost time
 
+- SwiftUI: a row inside `ForEach` must not look into the live list by number. A row that is leaving asks again when the list is already shorter: "New chat" from an open chat closed the app until 2026-12-23.
 - **Newest models:** `sonnet` and `opus` mean the versions known when that Claude Code was made. `NEWEST` in `core/backends/claude.py` names 5.6 directly; it works, with only a warning.
 - **Claude Code:** do not use `--bare`; it does not work with a subscription login. Options that take several values swallow the text after them.
 - **Gemini's login:** outside SSH, `agy` looks for a desktop keyring. `clean_environment()` sets an undocumented switch, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`. Check it when `agy` updates.
@@ -255,6 +256,13 @@ A home-screen app and a tab need https for the microphone. While talking the scr
 - Sound from the microphone goes to the Pi and to the Mac or Jetson only. Only sentences really sent to Cauta are saved, on the Pi (switch in the sound menu). The last 90 s are held in memory, not on disk.
 - When you switch between Claude and Gemini, the new one gets up to 6 recent questions and answers.
 - Speech is made on the Mac and never sent to the cloud.
+
+## Cauta Ear (the microphone board)
+
+- `Mix` in `phone/Cauta/Ear.swift` decides which microphone counts: the board, except while Cauta speaks (only the iPhone can take that voice out) and when nothing came from the board for a second.
+- A packet is 20 ms: number, value, step, 160 bytes. A lost one becomes silence, so time stays right. `Saver` in `sound.h` uses the same rule to send almost nothing while Cauta waits for its name.
+- The simulator has no Bluetooth. Start the app there with `-ear YES` to see its settings.
+- The board says nothing about its own battery: it has none.
 
 ## The iPhone app (`phone/`)
 

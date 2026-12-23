@@ -23,12 +23,16 @@ BLEServer server;
 BLECharacteristic sound, state, orders;
 i2s_chan_handle_t line = nullptr;
 volatile uint16_t phone = 0xFFFF; // the paired phone's connection
-volatile bool listening = false, wantsNews = false;
+volatile bool listening = false, saves = false, wantsNews = false; // saves: Cauta waits only for its name
 volatile int channel = -1, gain = 0; // -1: the side of the stereo line that has a voice in it
 volatile int peak = 0, side = 1, clockRate = 0, angle = -1, speech = 0;
 volatile uint32_t sent = 0, dropped = 0, presses = 0;
 char version[16] = "";
 QueueHandle_t ready; // finished packets on their way out
+
+constexpr int TRY = RATE * 3; // a test recording of 3 seconds over USB
+int16_t *kept = nullptr;
+volatile int keptSize = TRY;
 
 // ---- The array ----
 
@@ -83,6 +87,7 @@ void hearing(void *) { // on a core of its own
   static int16_t frame[2][FRAME];
   Thinner thin[2];
   Packer packer;
+  static Saver saver;
   int every = 0, filled = 0, loudest[2] = {};
   float level[2] = {};
   for (uint32_t missed = 0;;) {
@@ -109,11 +114,13 @@ void hearing(void *) { // on a core of its own
       if (channel >= 0) side = channel;
       else if (level[!side] > level[side] * 4 && level[!side] > 40) side = !side; // only when the other one is clearly the voice
       peak = max(int(peak), loudest[side]);
+      if (keptSize < TRY) { memcpy(kept + keptSize, frame[side], sizeof frame[side]); keptSize = keptSize + FRAME; }
+      const int loud = loudest[side];
       loudest[0] = loudest[1] = 0;
       if (!listening) continue;
       uint8_t packet[PACKET];
       packer.pack(frame[side], packet);
-      if (xQueueSend(ready, packet, 0) != pdTRUE) dropped = dropped + 1; // the air is slower than the voice: lose the newest 20 ms
+      saver.add(packet, loud, saves, [](const uint8_t *one) { if (xQueueSend(ready, one, 0) != pdTRUE) dropped = dropped + 1; }); // the air is slower than the voice: lose the newest 20 ms
     }
   }
 }
@@ -131,9 +138,9 @@ void sending(void *) {
 }
 
 String news() { // short words, so that it fits into one packet
-  char words[160];
-  snprintf(words, sizeof words, "v=1 array=%s rate=%d side=%d peak=%d angle=%d speech=%d on=%d gain=%d lost=%lu press=%lu",
-           *version ? version : "-", clockRate, side, peak, angle, speech, listening, gain, (unsigned long)dropped, (unsigned long)presses);
+  char words[180];
+  snprintf(words, sizeof words, "v=1 array=%s rate=%d side=%d peak=%d angle=%d speech=%d on=%d rests=%d gain=%d lost=%lu press=%lu",
+           *version ? version : "-", clockRate, side, peak, angle, speech, listening, saves, gain, (unsigned long)dropped, (unsigned long)presses);
   return words;
 }
 
@@ -153,8 +160,10 @@ void obey(const uint8_t *order, size_t size) {
   switch (order[0]) {
     case 'S': listen(true); break;
     case 'X': listen(false); break;
+    case 'W': saves = value == '1'; break;
     case 'C': channel = value == 'l' ? 0 : value == 'r' ? 1 : -1; break; // left, right, or by itself
     case 'G': gain = constrain(value - '0', 0, 5); break;
+    case 'R': if (kept && keptSize >= TRY) keptSize = 0; break; // loop() sends it when it is full
     case 'L': tellArray(20, 12, constrain(value - '0', 0, 5)); break; // the lights of the array, if it has some
   }
   wantsNews = true;
@@ -204,11 +213,13 @@ void openAir() {
 
 void setup() {
   Serial.begin(115200);
+  Serial.setTxTimeoutMs(5); // on a power bank nobody reads this
+  kept = (int16_t *)ps_malloc(TRY * 2);
   pinMode(LAMP, OUTPUT); digitalWrite(LAMP, HIGH);
   pinMode(BUTTON, INPUT_PULLUP); pinMode(BOOT_KEY, INPUT_PULLUP);
   setCpuFrequencyMhz(160);
   Wire.begin(DATA, CLOCK, 100000);
-  ready = xQueueCreate(12, PACKET); // a quarter of a second
+  ready = xQueueCreate(32, PACKET); // two thirds of a second
   const bool fine = openLine();
   openAir();
   if (!fine) Serial.println("The sound line did not open");
@@ -216,7 +227,21 @@ void setup() {
   xTaskCreatePinnedToCore(sending, "sending", 6144, nullptr, 9, nullptr, 0);
 }
 
+void sendTry() {
+  Serial.setTxTimeoutMs(500);
+  Serial.printf("\nWAVE %d\n", TRY * 2);
+  for (int at = 0; at < TRY * 2;) {
+    const size_t gone = Serial.write((const uint8_t *)kept + at, min(1024, TRY * 2 - at));
+    if (!gone) break;
+    at += gone;
+  }
+  Serial.setTxTimeoutMs(5);
+}
+
 void loop() {
+  static int before = TRY;
+  if (keptSize >= TRY && before < TRY) sendTry();
+  before = keptSize;
   static uint32_t told = 0, asked = 0, heldSince = 0;
   static bool was = false;
   const uint32_t now = millis();
@@ -243,7 +268,7 @@ void loop() {
     Serial.println(words);
     if (phone != 0xFFFF && state.getSubscribedCount()) state.notify(phone, (const uint8_t *)words.c_str(), words.length());
   }
-  // The same orders over USB, to try the board without a phone: S, X, Cl, Cr, Ca, G3, L0
+  // The same orders over USB, to try the board without a phone: S, X, Cl, Cr, Ca, G3, L0; R records 3 seconds (try_board.py)
   if (Serial.available()) { const String typed = Serial.readStringUntil('\n'); obey((const uint8_t *)typed.c_str(), typed.length()); }
   delay(20);
 }
