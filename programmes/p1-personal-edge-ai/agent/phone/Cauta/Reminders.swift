@@ -38,7 +38,9 @@ enum Reminders {
         let content = UNMutableNotificationContent()
         content.title = "Cauta"
         content.body = text
+        #if !targetEnvironment(simulator)
         content.sound = .default
+        #endif
         return content
     }
 }

@@ -74,6 +74,9 @@ final class Sound: @unchecked Sendable {
         connect()
         let pack = Packer { [weak self] piece, loud in self?.onPiece?(piece, loud) }
         microphone.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in pack.add(buffer, to: Sound.heard) }
+        #if targetEnvironment(simulator)
+        engine.mainMixerNode.outputVolume = 0 // the simulator is for looking; it must not talk in the room
+        #endif
         engine.prepare()
         try engine.start()
         player.play()
