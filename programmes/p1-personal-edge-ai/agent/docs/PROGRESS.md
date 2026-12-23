@@ -44,7 +44,7 @@ Last updated: 2026-12-23
 | Conversations: list, search, rename, switch, continue; above 40,000 tokens they are summarised in a quiet moment. Each has a short summary, shown in the list and given to a model that joins late | Working, tested with real models |
 | Voice clips of what the author said to Cauta | Saved on the Pi. "Delete that recording" removes the newest. The copy to Google Drive is not set up: it needs the author's sign-in |
 | Reminders and timers, also repeating | Working. Simple ones need no model (4 ms). Shown on open pages and as a Mac notification; missed ones are shown later |
-| **iPhone app** (`phone/`, native, Swift) | Written on 2026-12-23, compiles. Its line to the Pi (sign-in, answers, voice) and its battery-saving microphone are tested on the Mac; the app itself has not run on an iPhone yet. See "The iPhone app" in `NOTES.md` |
+| **iPhone app** (`phone/`, native, Swift) | Written on 2026-12-23, compiles for the iPhone and the simulator (3.5 MB). Its line to the Pi (sign-in, answers, voice), its battery-saving microphone, its ring and its reading of text are tested on the Mac; the app itself has not run yet, neither in the simulator nor on an iPhone. See "The iPhone app" in `NOTES.md` |
 | Diary, habits, reminders from what was said | Working on the Pi. Setting `diary` is `shared` and the Drive copy is on, both at the author's wish (2026-12-23) |
 | Backup | Every day a copy of the database on the Pi (14 kept); memory, diary and conversations also in Google Drive, folder `Cauta` (`core/backup.py`). Not encrypted, and voice clips are not in it (D-022 still open) |
 | Phone and Mac together | Only one device listens and answers at a time (`take_floor` in `core/app.py`) |
@@ -125,7 +125,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 - **iPhone app** with talking while locked, live camera, lock screen and reminders; the Pi can use the phone through the tool `iphone` (`core/phone.py`).
 
 **Needs the author, in this order:**
-1. iPhone app: Xcode > Settings > Accounts (Apple ID), the team number into `phone/Local.xcconfig` (not in git), iPhone by cable, Developer Mode on. Free: 7 days for each installation. Developer Program: 99 dollars a year. No https needed.
+1. iPhone app: allow the simulator in Claude's simulator panel, so it can be tested there first. Then Xcode > Settings > Accounts (Apple ID), the team number into `phone/Local.xcconfig` (not in git), iPhone by cable, Developer Mode on, `phone/install.sh`. Free: 7 days for each installation. Developer Program: 99 dollars a year. No https needed.
 2. Try interrupting in the real room; record the voice again with `docs/VOICE-RECORDING.md`.
 3. "Your town" in Settings for the weather.
 4. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
