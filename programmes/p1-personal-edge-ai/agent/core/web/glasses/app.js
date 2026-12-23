@@ -9,7 +9,8 @@ import { Keeper } from "./keep.js";
 import { Way, metresIn, far } from "./way.js";
 import * as draws from "./draw.js";
 const pretend = new URLSearchParams(location.search).has("pretend");
-const sdk = await import(pretend ? "./pretend.js" : "./sdk.js");
+const stand = pretend && await import("./pretend.js"); // first, because Even's kit looks for the Even app when it starts
+const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
 const QUIET_MS = 20000, NO_WORDS_MS = 9000;
@@ -170,7 +171,7 @@ function writingLook() {
 let turnToDraw = Promise.resolve();
 const once = act => (turnToDraw = turnToDraw.then(act, act));
 const make = (name, fields) => sdk[name] ? new sdk[name](fields) : fields;
-const box = (containerID, containerName, xPosition, yPosition, wide, height, content) => make("TextContainerProperty", { xPosition, yPosition, width: wide, height, borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0, containerID, containerName, isEventCapture: containerID === BODY ? 1 : 0, content });
+const box = (containerID, containerName, xPosition, yPosition, wide, height, content) => make("TextContainerProperty", { xPosition, yPosition, width: wide, height, borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0, containerID, containerName, isEventCapture: containerID === BODY ? 1 : 0, textColor: containerID === FOOT ? 3 : 4, content });
 const frame = (containerID, containerName, xPosition, yPosition, wide, height) => make("ImageContainerProperty", { xPosition, yPosition, width: wide, height, containerID, containerName });
 const PLANS = {
   words: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [BODY]: [80, 34, 496, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
@@ -178,6 +179,7 @@ const PLANS = {
   way: { ring: draws.canvas(136, 136), sign: draws.canvas(288, 144), text: { [HEAD]: [146, 6, 430, 32], [BODY]: [146, 44, 430, 60], [FOOT]: [10, 176, 270, 86] }, pictures: { [RING]: [4, 4], [SIGN]: [288, 140] } },
 };
 const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign" };
+const worked = answer => { if (answer === false) throw new Error("The glasses did not take it."); }; // Even's kit says "false" and never throws
 let plan = "", made = false, shown = {}, painted = {}, view = {}, drawing = false, again = false;
 
 async function layOut(next, texts) {
@@ -186,8 +188,9 @@ async function layOut(next, texts) {
     containerTotalNum: Object.keys(text).length + Object.keys(pictures).length,
     textObject: [HEAD, BODY, FOOT].map(id => box(id, NAMES[id], ...text[id], texts[id].slice(0, 900))),
     imageObject: Object.entries(pictures).map(([id, place]) => { const { wide, high } = +id === RING ? ring : sign; return frame(+id, NAMES[id], ...place, wide, high); }),
+    menuObject: make("MenuContainerProperty", { menuItems: OWN_MENU.map(([itemName], i) => make("MenuItemProperty", { itemName, itemID: i + 1 })) }),
   };
-  if (made || await bridge.createStartUpPageContainer(make("CreateStartUpPageContainer", wish)) !== 0) await bridge.rebuildPageContainer(make("RebuildPageContainer", wish)); // or the page was loaded again
+  if (made || await bridge.createStartUpPageContainer(make("CreateStartUpPageContainer", wish)) !== 0) worked(await bridge.rebuildPageContainer(make("RebuildPageContainer", wish))); // or the page was loaded again
   made = true; plan = next; shown = { ...texts }; painted = {};
 }
 async function draw() {
@@ -197,19 +200,22 @@ async function draw() {
     again = false;
     view = look();
     const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " " };
-    if (view.plan !== plan) await once(() => layOut(view.plan, texts)).catch(() => rest(500));
+    if (view.plan !== plan && !await once(() => layOut(view.plan, texts)).then(() => true, () => false)) break; // tried again within a second
     for (const id of [BODY, HEAD, FOOT]) {
       const content = texts[id];
       if (shown[id] === content) continue;
       shown[id] = content;
-      await once(() => bridge.textContainerUpgrade(make("TextContainerUpgrade", { containerID: id, containerName: NAMES[id], contentOffset: 0, contentLength: content.length, content }))).catch(() => delete shown[id]);
+      await once(async () => worked(await bridge.textContainerUpgrade(make("TextContainerUpgrade", { containerID: id, containerName: NAMES[id], contentOffset: 0, contentLength: content.length, content })))).catch(() => delete shown[id]);
     }
   } while (again);
   drawing = false;
   onPhone();
 }
-const paint = (id, art) => once(async () => bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: id, containerName: NAMES[id], imageData: await draws.png(art) })));
-let time = 0;
+const paint = (id, art) => once(async () => {
+  const answer = await bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: id, containerName: NAMES[id], imageData: await draws.png(art) }));
+  worked(sdk.ImageRawDataUpdateResult?.isSuccess(answer) ?? true);
+});
+let time = 0, failed = 0;
 async function paintAlong() {
   for (; ;) {
     const mine = plan, { mood, sign, turn } = view, { ring, sign: art } = PLANS[mine] ?? {};
@@ -227,7 +233,8 @@ async function paintAlong() {
         await paint(SIGN, art);
         if (plan === mine) painted.sign = signIs;
       }
-    } catch { await rest(1000); }
+      failed = 0;
+    } catch { await rest(Math.min(1000 * 2 ** failed++, 15000)); } // the glasses are away or in their case
     await rest(moves ? 280 : 200); // the words come first, so the ring moves calmly
   }
 }
@@ -431,7 +438,7 @@ const settingsMenu = () => open("Settings", [
 const GUIDE = { title: "Guide", text: `Press: talk to me. Press again to stop.
 Turn: pages and lists. On the start page it opens the menu.
 Press twice: one step back.
-Hold: the menu, from anywhere.
+Hold: the menu, from anywhere. The glasses' own menu has my main things too.
 
 Things you can say:
 "What is this?" I look through your phone.
@@ -489,6 +496,11 @@ function twice() {
   bridge.shutDownPageContainer(1); // asks whether to leave
 }
 
+const OWN_MENU = [ // in the glasses' own menu, which the system opens
+  ["Talk to Cauta", () => { if (!talk && key && base) listen(); }], ["Cauta's menu", () => { if (key) openMenu(); }], ["What do I see?", () => say("What is this?")],
+  ["Write a talk down", () => write()], ["Start page", () => goHome()],
+];
+let last = { kind: -1, at: 0 };
 bridge.onEvenHubEvent(event => {
   const sound = event.audioEvent?.audioPcm;
   if (sound) {
@@ -497,16 +509,22 @@ bridge.onEvenHubEvent(event => {
     if (talk?.line.readyState === WebSocket.OPEN) { talk.early?.forEach(piece => talk.line.send(piece)); talk.early = null; talk.line.send(bytes); } else if (talk) (talk.early ??= []).push(bytes); // the first words, while the line opens
     return;
   }
-  const kind = (event.sysEvent ?? event.textEvent ?? event.listEvent)?.eventType ?? 0; // a press can arrive without its number
+  if (event.menuItemClickEvent) { problem = ""; OWN_MENU[event.menuItemClickEvent.itemID - 1]?.[1](); return; }
+  const from = event.sysEvent ?? event.textEvent ?? event.listEvent;
+  if (!from) return;
+  const kind = sdk.OsEventTypeList?.fromJson?.(from.eventType) ?? from.eventType ?? 0; // a press can arrive without its number
+  if (kind === last.kind && Date.now() - last.at < 120) return; // the glasses can report one press twice
+  last = { kind, at: Date.now() };
   if (kind === 0) press();
   else if (kind === 1) turn(-1);
   else if (kind === 2) turn(1);
   else if (kind === 3) twice();
   else if (kind === 9) { if (!talk && key) { problem = ""; openMenu(); } }
-  else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; glance(); draw(); if (keeper.now) { microphone = false; needMicrophone(); } } // back in front: ask at once
+  else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; shown = {}; painted = {}; failed = 0; glance(); draw(); if (keeper.now) { microphone = false; needMicrophone(); } } // back in front: ask at once
   else if ([5, 6, 7].includes(kind)) { if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
 });
-bridge.onDeviceStatusChanged?.(state => { const battery = state?.batteryLevel ?? worn.battery; if (battery !== worn.battery) { worn = { battery }; draw(); } });
+const power = state => { const battery = state?.batteryLevel ?? worn.battery; if (battery !== worn.battery) { worn = { battery }; draw(); } };
+bridge.onDeviceStatusChanged?.(power);
 
 // ---- By itself ----
 
@@ -558,5 +576,5 @@ byId("sign-in").onsubmit = async event => {
   lastChange = Date.now(); glance(); draw();
 };
 
-draw(); keeper.start().then(draw); follow(); paintAlong(); readAlong(); glance();
+draw(); Promise.resolve(bridge.getDeviceInfo?.()).then(info => power(info?.status), () => { }); keeper.start().then(draw); follow(); paintAlong(); readAlong(); glance();
 if (pretend) globalThis.cauta = { keeper, look, guide, say, write, get way() { return way; }, far };

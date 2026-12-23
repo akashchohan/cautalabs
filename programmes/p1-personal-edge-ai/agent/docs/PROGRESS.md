@@ -45,7 +45,7 @@ Last updated: 2026-12-23
 | Voice clips of what the author said to Cauta | Saved on the Pi. "Delete that recording" removes the newest. The copy to Google Drive is not set up: it needs the author's sign-in |
 | Reminders and timers, also repeating | Working. Simple ones need no model (4 ms). Shown on open pages and as a Mac notification; missed ones are shown later |
 | **iPhone app** (`phone/`, native, Swift) | Runs in the simulator (iPhone 18 Pro Max) since 2026-12-23 and was tried there with real ears: talk, "stop", "bye", name, Dynamic Island, locked phone, live camera, chats, charts, long talks. Not yet on a real iPhone. See "The iPhone app" in `NOTES.md` |
-| **Glasses** (`core/web/glasses/`, `glasses/`): Even Realities G2 with the ring R1, as a home: clock, menu, answers, eyes, ways, long talks, light, music | Works in a stand-in for the glasses in the browser, checked against the G2's limits. Not yet on the real glasses: needs Even's SDK (download, the author's yes). See "Glasses" in `NOTES.md` |
+| **Glasses** (`core/web/glasses/`, `glasses/`): Even Realities G2 with the ring R1, as a home: clock, menu, answers, eyes, ways, long talks, light, music | Works with Even's real kit (SDK 0.0.16, taken from the author's older glasses app) over a pretend Even app, 2026-12-23. Packed as `dist/cauta.ehpk` 0.3.0. Not yet on the real glasses. See "Glasses" in `NOTES.md` |
 | **Long talks** (`core/talks.py`): who said what, translated into English, with sound, date and time, in `~/Cauta/Talks` on the Mac. Works without a network and sends later | Working from the iPhone app (simulator) and the stand-in glasses, with a made-up meeting in three languages. See `NOTES.md` |
 | Charts, key figures, steps and tables inside answers, sources as cards, suggestions for the next question | Working on the web page and the iPhone. The real Sonnet uses them by itself (2026-12-23) |
 | Diary, habits, reminders from what was said | Working on the Pi. Setting `diary` is `shared` and the Drive copy is on, both at the author's wish (2026-12-23) |
@@ -132,14 +132,14 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 **Needs the author, in this order:**
 1. iPhone app: Xcode > Settings > Accounts (Apple ID), the team number into `phone/Local.xcconfig` (not in git), iPhone by cable, Developer Mode on, `phone/install.sh`. Free: 7 days for each installation. Developer Program: 99 dollars a year. No https needed.
-   Glasses: a yes for Even's SDK (`glasses/get-sdk.sh`) and its command line program, then `evenhub login` by the author. Steps in `glasses/README.md`.
+   Glasses: `evenhub login` by the author, then create the app from `dist/cauta.ehpk`. Steps in `glasses/README.md`. No https needed: the author's older app already works over plain http through Tailscale.
    Mac app in the green look: a yes for replacing the installed one (macOS then asks for the microphone again).
 2. Try interrupting in the real room; record the voice again with `docs/VOICE-RECORDING.md`.
 3. "Your town" in Settings for the weather.
 4. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
 5. Mail for the diary: which account (sign-in by the author, reading only).
 6. Try the friends' faces with a real person: live camera, "Who's this?".
-7. Push to GitHub after a check of every outgoing commit.
+7. Three changed files of the author's are not committed: `DECISIONS.md` (D-022, D-023), the main `README.md`, `silent-speech/README.md`. Everything else was pushed on 2026-12-23. Check every outgoing commit before the next push.
 8. Only for the web page's microphone on the iPhone: https with `sudo tailscale serve --bg http://<the Pi's Tailscale address>:8420`. The Pi's name then appears in public certificate lists.
 
 **The clone** (habits, style, voice, face, calls): the plan is in `CLONE.md`.

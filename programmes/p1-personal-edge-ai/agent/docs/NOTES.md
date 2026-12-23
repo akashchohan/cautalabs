@@ -187,6 +187,7 @@ Not built: iPhone (its apps do not tell what you use; a Shortcuts automation cou
 - G2: 576x288, 16 greens, one font, at most 8 texts and 4 pictures. The stand-in complains when a limit is broken.
 - **Eyes** (setting `eyes`): `phone` or `room`. Phone: the open iPhone app sends a picture, otherwise the glasses app takes the photo. The answer is shown on the glasses. In the iPhone app, "Answers only on my glasses" keeps it silent.
 - **Ways** (`core/way.py`, tool `guide`): Photon finds the place, FOSSGIS Valhalla the route. They get the position and the destination, nothing else about the owner. Both are free public servers with fair use and no promise. The phone follows the route itself and only asks again after a wrong turn. Map data © OpenStreetMap.
+- **What the real kit does** (seen by running it, and in the author's older glasses app): one press can be reported twice within 120 ms, as `sysEvent` and `textEvent`; a press can come without its number; a failure is a quiet `false` or `sendFailed`, never an error; the glasses' own menu (press, then hold) takes up to 10 items of an app (`OWN_MENU`). With `sdk.js` there, `?pretend` plays the Even app underneath the real kit; `pretend.double(0)`, `pretend.choose("Talk to Cauta")` and `pretend.away = true` try these cases.
 - Even says that a glasses app may be paused when the phone is locked. So for long meetings with a locked phone, use the iPhone app.
 
 ## Phone

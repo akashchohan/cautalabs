@@ -12,9 +12,9 @@ The app itself is `core/web/glasses/`; the Pi serves it at `/glasses/app/index.h
 
 ## Onto the glasses
 
-1. `glasses/get-sdk.sh`, then `./deploy.sh`.
-2. Quick look: `npx @evenrealities/evenhub-cli qr --url http://<your Pi>:8420/glasses/app/index.html`, and scan it in the Even app.
-3. Worn all day: `glasses/pack.sh https://<your Pi>`, then `npx @evenrealities/evenhub-cli login`, `create`, `upload dist/cauta.ehpk`, and add yourself as a tester. The packed app has its own files, so it can start without a network.
+1. `glasses/get-sdk.sh`, then `./deploy.sh`. If another project of yours has Even's kit, give its folder and nothing is downloaded: `glasses/get-sdk.sh ~/other-app/node_modules/@evenrealities`. `evenhub` below is `npx @evenrealities/evenhub-cli`, or `node <that folder>/evenhub-cli/main.js`.
+2. Quick look: `evenhub qr --url http://<your Pi>:8420/glasses/app/index.html`, and scan it in the Even app.
+3. Worn all day: `glasses/pack.sh http://<your Pi>:8420`, then `evenhub login`, and once `evenhub create dist/cauta.ehpk --package-id org.cautalabs.cauta --name Cauta --tagline "Your own assistant, on your glasses" --icon glasses/icon.png`. Later: a higher `version` in `app.json`, pack, `evenhub upload dist/cauta.ehpk --package-id org.cautalabs.cauta`. Add yourself as a tester. The packed app has its own files, so it can start without a network.
 
 ## What iOS does
 
