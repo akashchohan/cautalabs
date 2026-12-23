@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import contextlib
 import functools
 import hmac
 import json
@@ -162,15 +163,17 @@ async def glasses_key(request: web.Request) -> web.Response:
 
 
 async def phone_battery(app: web.Application) -> dict | None:
-    """What the iPhone app says, or said within the last hour: iOS lets it answer only while it is open or listening."""
-    try:
-        said = (await app[PHONE].ask({"do": "battery"}, 2)).get("text", "")
-        if percent := re.match(r"(\d+)%", said):
-            app[PHONE].battery = {"percent": int(percent[1]), "charging": "charging" in said, "at": time.time()}
-    except PhoneError:
-        pass
-    known = app[PHONE].battery
-    return known if known and time.time() - known["at"] < 3600 else None
+    """What the iPhone says: over Bluetooth near the Pi, or its Cauta app, which iOS lets answer only while it is open or listening."""
+    phone, now = app[PHONE], time.time()
+    if (percent := app[REMOTE].state["battery"]) is not None:
+        phone.battery = {"percent": percent, "at": now}
+    else:
+        with contextlib.suppress(PhoneError):
+            if percent := re.match(r"(\d+)%", (await phone.ask({"do": "battery"}, 2)).get("text", "")):
+                phone.battery = {"percent": int(percent[1]), "at": now}
+    if not phone.battery or (age := now - phone.battery["at"]) > 3 * 3600:
+        return None
+    return {**phone.battery, "old": age > 20 * 60}
 
 
 async def glasses_home(request: web.Request) -> web.Response:
@@ -190,6 +193,10 @@ async def glasses_music(request: web.Request) -> web.Response:
         return web.json_response({"text": await use_mac(request.app[MAC], f"media {request.match_info['action']}")})
     except LinkError as error:
         raise web.HTTPServiceUnavailable(text=str(error)) from None
+
+
+async def glasses_phone_state(request: web.Request) -> web.Response:
+    return web.json_response(request.app[REMOTE].state)
 
 
 async def glasses_phone_music(request: web.Request) -> web.Response:
@@ -1237,6 +1244,7 @@ async def news(request: web.Request) -> web.StreamResponse:
     reply = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"})
     await reply.prepare(request)
     app[PAGES][mine] = request
+    asked = asyncio.create_task(phone_battery(app)) if is_phone(request.query.get("page", "")) else None  # now, because iOS stops the app when they leave it
     try:
         await reply.write(f"event: version\ndata: {VERSION}\n\n".encode())
         for reminder in app[REMINDERS].missed():
@@ -1255,6 +1263,8 @@ async def news(request: web.Request) -> web.StreamResponse:
         pass  # the page was closed
     finally:
         del app[PAGES][mine]
+        if asked:
+            asked.cancel()
     return reply
 
 
@@ -1691,6 +1701,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/glasses/light", light_panel)
     app.router.add_put("/glasses/light", light_panel)
     app.router.add_post("/glasses/music/{action:play|pause|next|previous|mute|unmute}", glasses_music)
+    app.router.add_get("/glasses/phone-music", glasses_phone_state)
     app.router.add_post("/glasses/phone-music/{action:play|pause|toggle|next|previous|louder|quieter|now|connect}", glasses_phone_music)
     app.router.add_post("/phone-music/{action:now|connect}", glasses_phone_music)
     app.router.add_get("/glasses/chats", list_conversations)

@@ -13,7 +13,7 @@ from pathlib import Path
 PYTHON = "/usr/bin/python3"  # the Pi's own: it has D-Bus
 KEYS = {"play": 0, "pause": 1, "toggle": 2, "next": 3, "previous": 4, "louder": 5, "quieter": 6}
 ORDERS = (*KEYS, "now", "connect")
-HOW = "On the iPhone, open Settings > Bluetooth and tap Cauta (or rasp5) in the next 3 minutes. Then allow what it asks."
+HOW = "On the iPhone, open Settings > Bluetooth and tap Cauta in the next 3 minutes, then Pair. You can say no to notifications."
 
 
 class RemoteProblem(Exception):
@@ -22,7 +22,7 @@ class RemoteProblem(Exception):
 
 class Remote:
     def __init__(self):
-        self.state = {"paired": False, "connected": False, "open": False, "playing": False, "app": "", "artist": "", "title": ""}
+        self.state = {"paired": False, "connected": False, "open": False, "playing": False, "app": "", "artist": "", "title": "", "battery": None}
         self.can: list[int] = []  # the keys that do something in the app that plays now
         self.process = self.task = None
         self.news = asyncio.Event()

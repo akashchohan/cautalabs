@@ -1,4 +1,4 @@
-// One line for each day, written for Cauta. The same all day, also without a network.
+// Small lines for the start page, written for Cauta. A new one every few minutes, also without a network.
 const LINES = [
   "Start small. Start now.", "One clear step beats ten good plans.", "Done today is better than perfect someday.", "Slow is fine. Stopping is not.",
   "Build the thing you wish existed.", "Your pace is still progress.", "Make it work, then make it lovely.", "Energy follows the first five minutes.",
@@ -11,4 +11,4 @@ const LINES = [
   "Walk first. The answer often follows.", "Focus is saying no with a smile.", "Brave is just scared and moving.", "One hour, one thing, no phone.",
   "Bugs are only questions with bad manners.", "Think big, test small.", "You don't need more time. You need a start.", "Good things grow quietly.",
 ];
-export const today = (now = new Date()) => LINES[Math.floor((now - now.getTimezoneOffset() * 60000) / 86400000) % LINES.length];
+export const thought = (minutes = 5) => LINES[Math.floor(Date.now() / (minutes * 60000)) % LINES.length];

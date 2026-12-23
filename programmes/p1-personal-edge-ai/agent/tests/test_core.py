@@ -596,10 +596,20 @@ class CoreTest(AioHTTPTestCase):
         self.assertNotIn("phone", (await ask("GET", "/glance"))[1])  # its app is not open and never told
         with patch.object(phone, "ask", AsyncMock(return_value={"text": "82%, charging"})):
             told = (await ask("GET", "/glance"))[1]["phone"]
-        self.assertEqual((told["percent"], told["charging"]), (82, True))
+        self.assertEqual((told["percent"], told["old"]), (82, False))
         self.assertEqual((await ask("GET", "/glance"))[1]["phone"]["percent"], 82)  # closed now, but told a moment ago
         phone.battery["at"] -= 4000
+        self.assertTrue((await ask("GET", "/glance"))[1]["phone"]["old"])
+        phone.battery["at"] -= 3 * 3600
         self.assertNotIn("phone", (await ask("GET", "/glance"))[1])
+        app[REMOTE].state["battery"] = 71  # near the Pi, Bluetooth knows it too
+        self.assertEqual((await ask("GET", "/glance"))[1]["phone"]["percent"], 71)
+        app[REMOTE].state["battery"] = phone.battery = None
+        self.assertFalse((await ask("GET", "/phone-music"))[1]["connected"])
+        with patch.object(phone, "ask", AsyncMock(return_value={"text": "55%"})):  # opening the app is enough
+            async with self.client.get("/news?page=phone-1", cookies={"cauta_token": GOOD}):
+                await asyncio.sleep(0.05)
+        self.assertEqual((await ask("GET", "/glance"))[1]["phone"]["percent"], 55)
         self.assertEqual((await ask("POST", "/ask", json={"text": "What is this?", "page": "glasses-1", "see": True}))[0], 428)  # Cauta is not open on the phone
         reply = await ask("POST", "/ask", json={"text": "What is this?", "page": "glasses-1", "picture": base64.b64encode(b"\xff\xd8 a picture").decode()})
         self.assertIn('"done"', reply[1])
@@ -733,7 +743,9 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual((await self.client.post(f"/phone/{job['id']}", json=result, headers=ours)).status, 200)
             return job["do"]
 
+        self.assertEqual(await phone({"text": "81%, charging"}), "battery")  # asked by itself as soon as the app opens
         self.assertEqual(await asyncio.gather(tools._iphone("battery"), phone({"text": "80%"})), ["80%", "battery"])
+        self.assertEqual(self.client.app[PHONE].battery["percent"], 81)
         (picture, _), _ = await asyncio.gather(tools._iphone("look"), phone({"picture": "/9j/"}))
         self.assertEqual((picture["type"], told[-1]), ("image", "photo"))
         with self.assertRaisesRegex(Exception, "No such"):

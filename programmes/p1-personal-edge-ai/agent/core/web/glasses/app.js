@@ -8,14 +8,14 @@
 import { Keeper } from "./keep.js";
 import { Way, metresIn, far } from "./way.js";
 import * as draws from "./draw.js";
-import { today as thought } from "./day.js";
+import { thought } from "./day.js";
 const pretend = new URLSearchParams(location.search).has("pretend");
 const stand = pretend && await import("./pretend.js"); // first, because Even's kit looks for the Even app when it starts
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
 const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, TOGETHER_MS = 60000;
-const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7, LEFT = 8, RIGHT = 9;
+const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7;
 
 const bridge = await sdk.waitForEvenAppBridge();
 const kept = async (name, usual) => { try { return JSON.parse(await bridge.getLocalStorage(name)) ?? usual; } catch { return usual; } };
@@ -53,7 +53,7 @@ async function follow() {
       const news = await reply.json(), changed = news.number !== now.number, first = !now.number;
       const other = news.heard !== now.heard || news.mood !== now.mood || news.note !== now.note || news.ask?.id !== now.ask?.id;
       if (changed && !first && other) { lastChange = Date.now(); problem = ""; }
-      if (news.heard !== now.heard || news.mood === "listening") { page = 0; turned = false; if (other && news.mood !== "rest") { menus = []; reader = null; } }
+      if (news.heard !== now.heard || news.mood === "listening") { page = 0; turned = false; if (other && news.mood !== "rest") { menus = []; reader = music = null; } }
       if (news.ask?.id !== now.ask?.id) yes = false; // a new question begins with "No"
       if (first) { awayAt = news.mood === "done" ? news.number : 0; goSeen = news.go?.number; } // an old answer or way stays away
       else if (awayAt === now.number && !other) awayAt = news.number;
@@ -73,7 +73,7 @@ async function follow() {
 const measure = document.createElement("canvas").getContext("2d");
 measure.font = "28px sans-serif"; // about as wide as the letters of the glasses, a little wider to be safe
 const width = text => measure.measureText(text).width;
-function lines(text, wide = 492) {
+function lines(text, wide = 466) {
   const all = [];
   for (const part of text.split("\n")) {
     let line = "";
@@ -113,10 +113,11 @@ function look() { // {plan, head, body, foot, mood, sign}
     page = Math.max(0, Math.min(page, all.length - 1));
     return words(fit(reader.title, 380), all[page], dots(page, all.length) || "Press twice to go back");
   }
+  if (music) return musicLook();
   if (menus.length) {
     // The words of a page stand still; only the arrow beside them moves.
     const { title, items, at } = menus.at(-1), first = at - at % ROWS, all = Math.ceil(items.length / ROWS);
-    return { plan: "menu", mood: "still", head: all > 1 ? `${title}   ${dots(first / ROWS, all)}` : title, mark: `${" \n".repeat(at - first)}▶`,
+    return { plan: "words", mood: "still", head: all > 1 ? `${title}   ${dots(first / ROWS, all)}` : title, mark: `${" \n".repeat(at - first)}▶`,
       body: items.slice(first, first + ROWS).map(({ name, note }) => fit(`${drawable(name)}${note ? `   ${drawable(note)}` : ""}`, 456)).join("\n") || "Nothing here yet.", foot: "Press: open   Twice: back" };
   }
   if (now.mood !== "rest" && awayAt !== now.number) {
@@ -147,18 +148,18 @@ function home() {
     !settings.guided && "Press: talk   Turn: menu", facts.idea?.text,
   ].find(Boolean);
   return {
-    plan: "home", mood: "calm", sign: { kind: "clock", words: timeNow() }, tiles: tiles(today),
+    plan: "home", mood: "calm", sign: { kind: "clock", words: timeNow() }, cards: cards(today),
     head: fit(`${today.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}${facts.weather ? `   ${facts.weather.now}°` : ""}`, 424),
-    body: lines(thought(today), 540).slice(0, 2).join("\n"), foot: news ? fit(drawable(news), 556) : "",
+    body: lines(thought(), 540).slice(0, 2).join("\n"), foot: news ? fit(drawable(news), 556) : "",
   };
 }
 
 const elsewhere = (when, timeZone, wish) => when.toLocaleString("en-GB", { timeZone, ...wish });
-function tiles(when) {
-  const phone = facts.phone, day = { weekday: "short" }, other = elsewhere(when, "Asia/Kolkata", day);
+function cards(when) {
+  const { phone } = facts;
   return [
-    { name: other === when.toLocaleString("en-GB", day) ? "Delhi" : `Delhi, ${other}`, words: elsewhere(when, "Asia/Kolkata", { hour: "2-digit", minute: "2-digit" }) },
-    { name: "iPhone", words: phone ? `${phone.percent}%` : "- -", full: phone ? phone.percent / 100 : 0, charging: phone?.charging },
+    { name: "Delhi", words: elsewhere(when, "Asia/Kolkata", { hour: "2-digit", minute: "2-digit" }) },
+    { name: "iPhone", words: phone ? `${phone.old ? "~" : ""}${phone.percent}%` : "- -", full: phone ? phone.percent / 100 : 0 },
     { name: "Glasses", words: worn.battery ? `${worn.battery}%` : "- -", full: (worn.battery ?? 0) / 100 },
   ];
 }
@@ -191,28 +192,28 @@ function writingLook() {
 let turnToDraw = Promise.resolve();
 const once = act => (turnToDraw = turnToDraw.then(act, act));
 const make = (name, fields) => sdk[name] ? new sdk[name](fields) : fields;
-const box = (containerID, containerName, xPosition, yPosition, wide, height, content) => make("TextContainerProperty", { xPosition, yPosition, width: wide, height, borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0, containerID, containerName, isEventCapture: containerID === HANDS ? 1 : 0, textColor: containerID === FOOT ? 3 : 4, content });
+const box = (containerID, containerName, xPosition, yPosition, wide, height, content) => make("TextContainerProperty", { xPosition, yPosition, width: wide, height, ...CARDS.includes(containerID) ? { borderWidth: 1, borderColor: 7, borderRadius: 10, paddingLength: 7 } : { borderWidth: 0, borderColor: 0, borderRadius: 0, paddingLength: 0 }, containerID, containerName, isEventCapture: containerID === HANDS ? 1 : 0, textColor: containerID === FOOT ? 3 : 4, content });
 const frame = (containerID, containerName, xPosition, yPosition, wide, height) => make("ImageContainerProperty", { xPosition, yPosition, width: wide, height, containerID, containerName });
 // A box that takes the turns of the ring also scrolls its own words on the real glasses. So an empty one behind everything
 // takes them, and what you read stands still.
 const EMPTY = [0, 0, 576, 288];
-const PLANS = {
-  words: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [BODY]: [80, 34, 496, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
-  menu: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [MARK]: [80, 34, 34, 220], [BODY]: [116, 34, 460, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
-  home: { ring: draws.canvas(128, 128), sign: draws.canvas(280, 88), tiles: draws.canvas(576, 56), text: { [HEAD]: [146, 98, 430, 32], [BODY]: [10, 202, 566, 54], [FOOT]: [10, 258, 566, 30] }, pictures: { [RING]: [4, 2], [SIGN]: [146, 4], [LEFT]: [0, 140], [RIGHT]: [288, 140] } },
+const CARDS = [8, 9, 10];
+const PLANS = { // talking, menus and answers share one page: building another page flickers and takes the glasses a moment
+  words: { ring: draws.canvas(64, 64), text: { [HEAD]: [104, 0, 472, 32], [MARK]: [74, 34, 30, 220], [BODY]: [104, 34, 472, 220], [FOOT]: [104, 256, 472, 32] }, pictures: { [RING]: [4, 4] } },
+  home: { ring: draws.canvas(104, 104), sign: draws.canvas(280, 88), text: { [HEAD]: [126, 98, 450, 32], ...Object.fromEntries(CARDS.map((id, i) => [id, [4 + i * 192, 138, 184, 42]])), [BODY]: [10, 192, 566, 58], [FOOT]: [10, 256, 566, 32] }, pictures: { [RING]: [6, 6], [SIGN]: [126, 4] } },
   way: { ring: draws.canvas(136, 136), sign: draws.canvas(288, 144), text: { [HEAD]: [146, 6, 430, 32], [BODY]: [146, 44, 430, 60], [FOOT]: [10, 176, 270, 86] }, pictures: { [RING]: [4, 4], [SIGN]: [288, 140] } },
 };
-const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign", [MARK]: "mark", [HANDS]: "hands", [LEFT]: "left", [RIGHT]: "right" };
+const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign", [MARK]: "mark", [HANDS]: "hands", 8: "delhi", 9: "iphone", 10: "glasses" };
 for (const { text } of Object.values(PLANS)) text[HANDS] = EMPTY;
 const worked = answer => { if (answer === false) throw new Error("The glasses did not take it."); }; // Even's kit says "false" and never throws
 let plan = "", made = false, shown = {}, painted = {}, view = {}, drawing = false, again = false;
 
 async function layOut(next, texts) {
-  const { text, pictures, ring, sign, tiles } = PLANS[next];
+  const { text, pictures, ring, sign } = PLANS[next];
   const wish = {
     containerTotalNum: Object.keys(text).length + Object.keys(pictures).length,
     textObject: Object.keys(text).sort((a, b) => (b == HANDS) - (a == HANDS)).map(id => box(+id, NAMES[id], ...text[id], texts[id].slice(0, 900))),
-    imageObject: Object.entries(pictures).map(([id, place]) => { const { wide, high } = +id === RING ? ring : +id === SIGN ? sign : { wide: tiles.wide / 2, high: tiles.high }; return frame(+id, NAMES[id], ...place, wide, high); }),
+    imageObject: Object.entries(pictures).map(([id, place]) => { const { wide, high } = +id === RING ? ring : sign; return frame(+id, NAMES[id], ...place, wide, high); }),
     menuObject: make("MenuContainerProperty", { menuItems: OWN_MENU.map(([itemName], i) => make("MenuItemProperty", { itemName, itemID: i + 1 })) }),
   };
   if (made || await bridge.createStartUpPageContainer(make("CreateStartUpPageContainer", wish)) !== 0) worked(await bridge.rebuildPageContainer(make("RebuildPageContainer", wish))); // or the page was loaded again
@@ -225,10 +226,12 @@ async function draw() {
     again = false;
     view = look();
     const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " ", [MARK]: view.mark || " ", [HANDS]: " " };
+    CARDS.forEach((id, i) => { const card = view.cards?.[i]; texts[id] = card ? `${card.name}   ${card.words}` : " "; });
     if (view.plan !== plan && !await once(() => layOut(view.plan, texts)).then(() => true, () => false)) break; // tried again within a second
-    for (const id of [MARK, BODY, HEAD, FOOT].filter(id => PLANS[plan].text[id])) {
+    for (const id of [MARK, BODY, HEAD, FOOT, ...CARDS].filter(id => PLANS[plan].text[id])) {
       const content = texts[id];
       if (shown[id] === content) continue;
+      if (plan === "words") wordsAt = performance.now();
       shown[id] = content;
       await once(async () => worked(await bridge.textContainerUpgrade(make("TextContainerUpgrade", { containerID: id, containerName: NAMES[id], contentOffset: 0, contentLength: content.length, content })))).catch(() => delete shown[id]);
     }
@@ -236,41 +239,40 @@ async function draw() {
   drawing = false;
   onPhone();
 }
+let cost = 100; // how long the glasses take for one picture just now, in milliseconds
 const paint = (id, art, page) => once(async () => {
   if (plan !== page) return; // the page changed while this picture waited for its turn
+  const began = performance.now();
   const answer = await bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: id, containerName: NAMES[id], imageData: await draws.png(art) }));
   worked(sdk.ImageRawDataUpdateResult?.isSuccess(answer) ?? true);
+  cost = cost * .7 + Math.min(2000, performance.now() - began) * .3;
 });
-let time = 0, drawnAt = 0, failed = 0;
-const PACE = { calm: 1, listening: 2.6, thinking: 3.4, speaking: 2.6 }; // how far the ring moves in a second, however many pictures get through
+// The ring is one whole picture after another over Bluetooth, and words use the same line. So it moves by the clock while
+// pictures are quick, but never by more than a small step, because big steps look like stumbling; it leaves the line free
+// at least as long as it uses it; and just after a press or new words it waits.
+let time = 0, drawnAt = 0, failed = 0, touchedAt = 0, wordsAt = 0;
+const PACE = { calm: .9, listening: 1.8, thinking: 2.2, speaking: 1.8 }, STEP = { calm: .13, listening: .24, thinking: .28, speaking: .24 };
 async function paintAlong() {
   for (; ;) {
-    const mine = plan, { mood, sign, turn, tiles } = view, { ring, sign: art } = PLANS[mine] ?? {};
-    const moves = ["listening", "thinking", "speaking", "calm"].includes(mood) && !(keeper.now && !talk), signIs = sign && (sign.kind === "clock" ? sign.words : way && `${Math.round(way.metres / 4)} ${Math.round(way.facing / 10)}`);
-    const ringIs = mood === "arrow" ? `arrow ${turn}` : mood;
+    const mine = plan, { mood, sign, turn } = view, { ring, sign: art } = PLANS[mine] ?? {};
+    const moves = mood in PACE && !(keeper.now && !talk), signIs = sign && (sign.kind === "clock" ? sign.words : way && `${Math.round(way.metres / 4)} ${Math.round(way.facing / 10)}`);
+    const ringIs = mood === "arrow" ? `arrow ${turn}` : mood, at = performance.now(), busy = at - touchedAt < 300 || at - wordsAt < 150;
     try {
-      if (ring && view.plan === mine && (moves || painted.ring !== ringIs)) {
-        const at = performance.now();
-        if (moves) time += Math.min(.4, (at - drawnAt) / 1000) * PACE[mood];
+      if (art && sign && view.plan === mine && painted.sign !== signIs) { // the clock first, then the ring
+        if (sign.kind === "clock") draws.clock(art, sign.words); else draws.map(art, way.ahead(art.wide, art.high));
+        await paint(SIGN, art, mine);
+        if (plan === mine) painted.sign = signIs;
+      }
+      if (ring && view.plan === mine && plan === mine && (painted.ring !== ringIs || moves && !busy)) {
+        if (moves) time += Math.min(STEP[mood], (at - drawnAt) / 1000 * PACE[mood]);
         drawnAt = at;
         if (["arrow", "there"].includes(mood)) draws.arrow(ring, turn, mood === "there"); else draws.ring(ring, time, mood);
         await paint(RING, ring, mine);
         if (plan === mine) painted.ring = ringIs;
       }
-      if (art && sign && view.plan === mine && plan === mine && painted.sign !== signIs) {
-        if (sign.kind === "clock") draws.clock(art, sign.words); else draws.map(art, way.ahead(art.wide, art.high));
-        await paint(SIGN, art, mine);
-        if (plan === mine) painted.sign = signIs;
-      }
-      if (tiles && view.plan === mine && plan === mine && painted.tiles !== JSON.stringify(tiles)) { // one strip, in two pictures
-        const strip = PLANS[mine].tiles;
-        draws.tiles(strip, tiles);
-        for (const [id, half] of draws.halves(strip).entries()) await paint([LEFT, RIGHT][id], half, mine);
-        if (plan === mine) painted.tiles = JSON.stringify(tiles);
-      }
       failed = 0;
     } catch { await rest(Math.min(1000 * 2 ** failed++, 15000)); } // the glasses are away or in their case
-    await rest(!moves ? 200 : mood === "calm" ? 160 : 50); // a short breath, so the words and the sound get through too
+    await rest(moves ? Math.max(60, Math.min(600, cost)) : 200);
   }
 }
 
@@ -313,7 +315,7 @@ async function listen(place = "", pressed = false) {
 const BYE = /^((ok|okay|alright|thanks|thank you|cauta|and|so|well) )*(stop listening|stop|good ?bye|bye( bye)*|good ?night|see you( later| soon| tomorrow)?|that's (all|it)|that is all|go to sleep)( (cauta|thanks|thank you|now|for now))*$/;
 const talkOn = () => { flow = true; spokeAt = Date.now(); listen("", true); };
 function carryOn() { // listen again as soon as the answer is there and nothing else is open
-  const free = !talk && !asking && !keeper.now && !menus.length && !reader && !mine && !now.ask && !problem && !lost && key;
+  const free = !talk && !asking && !keeper.now && !music && !menus.length && !reader && !mine && !now.ask && !problem && !lost && key;
   if (flow && free && (now.mood === "done" || now.mood === "rest" || awayAt === now.number)) listen();
 }
 function endTalk(keepIt = false) {
@@ -462,11 +464,11 @@ function endWay() { stopMoving(); way = null; lastChange = Date.now(); draw(); }
 // ---- The menu ----
 
 const open = (title, items) => { menus.push({ title, items, at: 0 }); lastChange = Date.now(); draw(); };
-const goHome = () => { menus = []; reader = null; problem = ""; awayAt = now.number; lastChange = Date.now(); wayHidden = writingHidden = true; draw(); };
+const goHome = () => { menus = []; reader = music = null; problem = ""; awayAt = now.number; lastChange = Date.now(); wayHidden = writingHidden = true; draw(); };
 const read = (title, text) => { reader = { title, text }; page = 0; draw(); };
 const day = when => new Date(when).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 async function openMenu() {
-  menus = []; reader = null; glance();
+  menus = []; reader = music = null; glance();
   open("Menu", [
     { name: "Talk", note: "until you press", act: talkOn },
     { name: "Look", note: facts.eyes === "room" ? "room camera" : "phone camera", act: () => say("What do you see?", { see: true }) },
@@ -474,7 +476,7 @@ async function openMenu() {
     way ? { name: `The way to ${way.route.name}`, act: () => { menus = []; wayHidden = false; draw(); } } : { name: "Take me somewhere", act: places },
     ...way ? [{ name: "End the way", act: () => { menus = []; endWay(); } }] : [],
     { name: "Light", note: facts.lamp ? facts.lamp.on ? `${facts.lamp.brightness} %` : "off" : "", act: lightMenu },
-    { name: "Music", note: "on your iPhone", act: phoneMusic },
+    { name: "Music", note: "on your iPhone", act: openMusic },
     { name: "Music on the Mac", act: musicMenu },
     { name: "Reminders", act: async () => { const all = await got("/reminders"); open("Reminders", all.map(({ due, text }) => ({ name: `${day(due)} ${due.slice(11, 16)}   ${text}`, act: () => read(`${day(due)} ${due.slice(11, 16)}`, text) }))); } },
     { name: "Chats", act: chatMenu },
@@ -499,19 +501,39 @@ async function lightMenu() {
   ]);
 }
 const musicMenu = () => open("Music on the Mac", [["Pause", "pause"], ["Play", "play"], ["Next", "next"], ["Previous", "previous"], ["Mute", "mute"], ["Sound on", "unmute"]].map(([name, action]) => ({ name, act: () => got(`/music/${action}`, "POST").catch(trouble) })));
-// Whatever plays on the iPhone, in Safari or any other app: the Pi presses its media keys over Bluetooth.
-async function onPhoneMusic(action) {
-  try {
-    const { text } = await got(`/phone-music/${action}`, "POST");
-    if (action === "connect") { menus = []; return tell(text); }
-    const here = menus.at(-1);
-    if (here?.title.startsWith("Music")) { here.title = fit(`Music   ${drawable(text)}`, 480); draw(); } else tell(text);
-  } catch (error) { trouble(error); }
+// Whatever plays on the iPhone, in Safari or any other app: one screen that shows it. Press: pause. Turn: next or back.
+// The Pi presses the iPhone's media keys over Bluetooth, so the iPhone must be near the Pi.
+let music = null, skippedAt = 0, musicOpened = 0;
+async function openMusic() {
+  const mine = ++musicOpened;
+  music = { asking: true }; draw();
+  while (music && mine === musicOpened) {
+    if (!document.hidden && !music.busy) {
+      const news = await got("/phone-music").catch(error => ({ problem: String(error.message) }));
+      if (music && !music.busy) { music = news; draw(); }
+    }
+    await rest(music?.open ? 1000 : 2500);
+  }
 }
-const phoneMusic = async () => {
-  open("Music", [["Play or pause", "toggle"], ["Next", "next"], ["Before", "previous"], ["Louder", "louder"], ["Quieter", "quieter"], ["Connect my iPhone", "connect"]].map(([name, action]) => ({ name, act: () => onPhoneMusic(action) })));
-  got("/phone-music/now", "POST").then(({ text }) => { const here = menus.at(-1); if (here?.title === "Music") { here.title = fit(`Music   ${drawable(text)}`, 480); draw(); } }).catch(() => { });
-};
+async function musicKey(order) {
+  if (music.busy) return;
+  if (order === "toggle") music.playing = !music.playing; // shown at once; the iPhone's own word follows
+  music.busy = true; draw();
+  const news = await got(`/phone-music/${order}`, "POST").catch(error => ({ problem: String(error.message) }));
+  if (music) { music = news; draw(); }
+}
+function musicLook() {
+  const page = (head, body, foot, mood = "still") => ({ plan: "words", mood, head, body: lines(drawable(body)).slice(0, 8).join("\n"), foot });
+  if (music.asking) return page("Music", " ", "One moment");
+  if (music.problem) return page("Music", music.problem, "Twice: back");
+  if (music.connected) {
+    const { title, artist, app, playing } = music;
+    return page(title ? playing ? "Playing" : "Paused" : "Music", title ? [title, artist, app && `in ${app}`].filter(Boolean).join("\n\n") : "Nothing plays on your iPhone now.\nStart something there, in any app.", title ? `Press: ${playing ? "pause" : "play"}   Turn: next, back` : "Press: play", playing ? "calm" : "still");
+  }
+  if (music.open) return page("Connect your iPhone", "On your iPhone, near your Pi:\n1. Open Settings, Bluetooth.\n2. Tap Cauta under Other devices.\n3. Tap Pair.\nYou can say no to notifications.", "Waiting for your iPhone ...", "calm");
+  if (music.paired) return page("Music", "Your iPhone is too far from your Pi, or its Bluetooth is off.\nI show what plays as soon as it is back.", "Twice: back");
+  return page("Music", "Connect your iPhone once, near your Pi. Then I show here what plays, and your ring controls it.", "Press: connect");
+}
 async function chatMenu() {
   const { open: current, list } = await got("/chats");
   const go = path => async () => { await got(path, "POST"); menus = []; now = { ...now, mood: "rest" }; talkOn(); };
@@ -551,12 +573,14 @@ Long talks and the way go on without a network. Everything is saved with its dat
 // ---- The ring on your finger, and the touch on the glasses ----
 
 async function press() {
+  touchedAt = performance.now();
   if (problem) { problem = ""; lastChange = Date.now(); return draw(); }
   if (mine) { const { act } = mine; mine = null; if (yes) act(); return draw(); }
   if (now.ask) { const { id } = now.ask; now.ask = null; draw(); await send(`/approve/${id}/${yes ? "yes" : "no"}`, "POST").catch(() => { }); return; }
   if (talk) { flow = false; return endTalk(); }
   if (now.note && now.note !== noteSeen) { noteSeen = now.note; lastChange = Date.now(); return draw(); }
   if (reader) return key && talkOn();
+  if (music) { lastChange = Date.now(); return music.connected ? musicKey("toggle") : music.paired || music.open || music.problem || music.asking ? undefined : musicKey("connect"); }
   if (menus.length) { const menu = menus.at(-1), item = menu.items[menu.at]; lastChange = Date.now(); if (item && !menu.busy) { menu.busy = true; try { await item.act(); } catch (error) { trouble(error); } menu.busy = false; } return; }
   if (!settings.guided) { settings.guided = true; keep("settings", settings); }
   if (awayAt !== now.number && ["thinking", "answering", "speaking"].includes(now.mood)) { flow = false; return send("/stop", "POST").catch(() => { }); }
@@ -569,10 +593,11 @@ async function press() {
 let turnedAt = 0;
 function turn(by) {
   if (Date.now() - turnedAt < (menus.length ? 120 : 250)) return; // one turn of the ring can arrive twice
-  turnedAt = lastChange = Date.now();
+  turnedAt = lastChange = Date.now(); touchedAt = performance.now();
   if (problem) return;
   if (mine || now.ask) { yes = by > 0; return draw(); }
   if (talk && !answerStays()) return;
+  if (music && !reader) { if (music.connected && Date.now() - skippedAt > 900) { skippedAt = Date.now(); musicKey(by > 0 ? "next" : "previous"); } return; }
   if (menus.length && !reader) { const menu = menus.at(-1), all = menu.items.length || 1; menu.at = (menu.at + by + all) % all; return draw(); }
   const answers = now.mood !== "rest" && awayAt !== now.number;
   if (!reader && !answers) { if (key) openMenu(); return; }
@@ -581,12 +606,13 @@ function turn(by) {
   draw();
 }
 function twice() {
-  lastChange = Date.now();
+  lastChange = Date.now(); touchedAt = performance.now();
   if (problem) { problem = ""; return draw(); }
   if (mine) { mine = null; return draw(); }
   if (talk) { flow = false; return endTalk(); }
   if (now.ask) { yes = false; return press(); }
   if (reader) { reader = null; page = 0; return draw(); }
+  if (music) { music = null; return draw(); }
   if (menus.length) { menus.pop(); return draw(); }
   if (now.mood !== "rest" && awayAt !== now.number) { awayAt = now.number; return draw(); }
   if (way && !wayHidden) { if (way.arrived) return endWay(); mine = { text: `End the way to ${drawable(way.route.name)}?`, act: endWay }; yes = false; return draw(); }
@@ -641,13 +667,16 @@ async function readAlong() { // the pages turn at the pace of the voice, until y
 }
 setInterval(() => {
   if (!talk && !menus.length && now.mood === "done" && awayAt !== now.number && Date.now() - lastChange > 60000) { awayAt = now.number; } // read long ago
-  if (menus.length && !reader && Date.now() - lastChange > 60000) menus = [];
+  if ((menus.length || music) && !reader && Date.now() - lastChange > 60000) { menus = []; music = null; }
+  if (view.plan === "home" && Date.now() - glancedAt > 60000) glance();
   carryOn();
   if (keeper.now && Date.now() - keeper.now.heardAt > 4000) { microphone = false; needMicrophone(); } // the phone took it away for a while
   draw();
 }, 1000);
-const glance = () => key && got("/glance").then(found => { facts = found; draw(); }, () => { });
+let glancedAt = 0;
+const glance = () => key && (glancedAt = Date.now()) && got("/glance").then(found => { facts = found; draw(); }, () => { });
 setInterval(glance, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) glance(); }); // perhaps you come from the Cauta app, which has just told its battery
 
 // ---- On the phone's screen: signing in, and what this is ----
 
@@ -657,10 +686,10 @@ function onPhone() {
   byId("write").textContent = keeper.now ? `Stop and save   ${length(keeper.seconds)}` : "Write a talk down";
   byId("eyes").textContent = facts.eyes === "room" ? "Room camera" : "This phone";
   if (key) {
-    const cards = tiles(new Date()), told = JSON.stringify(cards);
+    const all = cards(new Date()), told = JSON.stringify(all);
     if (byId("cards").dataset.told !== told) {
       byId("cards").dataset.told = told;
-      byId("cards").replaceChildren(...cards.map(({ name, words, full }) => {
+      byId("cards").replaceChildren(...all.map(({ name, words, full }) => {
         const card = document.createElement("div"), parts = [["span", name], ["b", words], ...full === undefined ? [] : [["i", ""]]];
         card.append(...parts.map(([kind, text]) => Object.assign(document.createElement(kind), { textContent: text })));
         card.style.setProperty("--full", `${(full ?? 0) * 100}%`);
@@ -675,13 +704,13 @@ function onPhone() {
 }
 byId("address").value = base;
 // The same ring on the phone, in Cauta's green. It rests with the page, so it costs nothing in your pocket.
-const onPage = draws.canvas(304, 304);
+const onPage = draws.canvas(304, 304), still = matchMedia("(prefers-reduced-motion: reduce)");
 let turned3d = 0, drawn = 0;
 (function move(at = 0) {
   requestAnimationFrame(move);
-  if (at - drawn < 30) return;
+  if (at - drawn < 40) return;
   const mood = talk ? "listening" : view.mood in PACE ? view.mood : "calm";
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) turned3d += Math.min(.1, (at - drawn) / 1000) * PACE[mood];
+  if (!still.matches) turned3d += Math.min(.1, (at - drawn) / 1000) * PACE[mood];
   drawn = at;
   draws.ring(onPage, turned3d, mood);
   const { pen } = onPage, green = pen.createLinearGradient(0, 0, 304, 304);

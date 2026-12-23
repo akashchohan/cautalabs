@@ -14,6 +14,7 @@ import dbus.service
 from gi.repository import GLib
 
 SERVICE = "89d3502b-0f36-433a-8ef4-c502ad55f8dc"
+NOTICES = "7905f431-b5ce-4e99-a40f-4b1e122d00d0"  # iPhones list an accessory in Settings when it asks for this one. Never read
 KEYS = "9b3c81d8-57b1-4a8a-b8df-0e56f7ca51c2"
 NEWS = "2f7cabce-808d-411f-9a0c-bb92ba96c102"
 PROPERTIES, OBJECTS = "org.freedesktop.DBus.Properties", "org.freedesktop.DBus.ObjectManager"
@@ -33,7 +34,7 @@ class Sign(dbus.service.Object):
         return {
             "Type": "peripheral",
             "LocalName": "Cauta",
-            "SolicitUUIDs": dbus.Array([SERVICE], signature="s"),
+            "SolicitUUIDs": dbus.Array([NOTICES], signature="s"),
             "Discoverable": dbus.Boolean(remote.is_open),
         }
 
@@ -115,8 +116,9 @@ class Remote:
             self.phone, self.keys = "", None
         elif here not in (self.phone, self.taking) and (phones[here].get("Paired") or self.is_open):
             self.take(here, keys, news)
+        battery = found.get(here, {}).get("org.bluez.Battery1", {}).get("Percentage")
         self.show(self.is_open or (paired and not self.phone))
-        say(paired=bool(paired), connected=bool(self.phone), open=self.is_open and not self.phone)
+        say(battery=None if battery is None else int(battery), paired=bool(paired), connected=bool(self.phone), open=self.is_open and not self.phone)
 
     def take(self, phone: str, keys: str, news: str) -> None:
         """Ask the iPhone to tell what plays. The first time, this is what makes it ask its owner to pair, so nothing here may wait."""
@@ -155,6 +157,8 @@ class Remote:
 
     def changed(self, what, values, _, path) -> None:
         if what == "org.bluez.Device1" and {"Connected", "ServicesResolved", "Paired", "UUIDs"} & set(values):
+            self.look()
+        elif what == "org.bluez.Battery1":
             self.look()
         elif what == "org.bluez.GattCharacteristic1" and "Value" in values and (mine := self.phone or self.taking) and path.startswith(mine):
             value = bytes(values["Value"])

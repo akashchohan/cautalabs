@@ -13,7 +13,9 @@ function paint() {
   pen.fillStyle = "#3dee7c"; pen.font = "400 42px ui-rounded, system-ui"; pen.textBaseline = "top";
   for (const box of boxes.values()) {
     if (box.picture) { pen.drawImage(box.picture, box.xPosition * 2, box.yPosition * 2, box.width * 2, box.height * 2); pen.globalCompositeOperation = "multiply"; pen.fillRect(box.xPosition * 2, box.yPosition * 2, box.width * 2, box.height * 2); pen.globalCompositeOperation = "source-over"; }
-    (box.content ?? "").split("\n").forEach((line, i) => pen.fillText(line, box.xPosition * 2, (box.yPosition + i * 27) * 2 + 3));
+    const inside = (box.paddingLength ?? 0) + (box.borderWidth ?? 0);
+    if (box.borderWidth) { pen.strokeStyle = `rgba(61,238,124,${box.borderColor / 15})`; pen.lineWidth = box.borderWidth * 2; pen.beginPath(); pen.roundRect(box.xPosition * 2 + 1, box.yPosition * 2 + 1, box.width * 2 - 2, box.height * 2 - 2, box.borderRadius * 2); pen.stroke(); }
+    (box.content ?? "").split("\n").forEach((line, i) => pen.fillText(line, (box.xPosition + inside) * 2, (box.yPosition + inside + i * 27) * 2 + 3));
   }
 }
 function lay({ containerTotalNum, textObject = [], imageObject = [], menuObject }) {
@@ -34,6 +36,7 @@ function lay({ containerTotalNum, textObject = [], imageObject = [], menuObject 
   return true;
 }
 const pretend = globalThis.pretend = {
+  slow: 100, // how long one picture takes, in milliseconds
   wrong: [], calls: 0, pictures: 0, microphone: false, left: false, screen,
   away: false, menu: [], // away: the glasses are in their case
   send: kind => tell("sysEvent", { eventType: kind || undefined, eventSource: 2 }),
@@ -58,14 +61,14 @@ const app = {
     must(new TextEncoder().encode(content).length <= 999, `too much text: ${content.length}`);
     must(content.split("\n").length * 27 <= box.height + 27, `too many lines in ${containerName}`);
     pen.font = "400 42px ui-rounded, system-ui";
-    for (const line of content.split("\n")) must(pen.measureText(line).width <= box.width * 2, `too wide: ${line}`);
+    for (const line of content.split("\n")) must(pen.measureText(line).width <= (box.width - 2 * (box.paddingLength ?? 0)) * 2, `too wide: ${line}`);
     box.content = content; paint(); return true;
   }),
   updateImageRawData: async ({ containerID, imageData }) => {
     if (pretend.away) return "sendFailed";
     must(!busy, "two pictures at once"); busy = true;
     const picture = await createImageBitmap(new Blob([new Uint8Array(imageData)]));
-    await new Promise(done => setTimeout(done, 100));
+    await new Promise(done => setTimeout(done, pretend.slow));
     busy = false;
     const box = boxes.get(containerID); must(box, `no place for picture ${containerID}`); must(picture.width === box.width && picture.height === box.height, "picture of another size");
     box.picture = picture; paint(); pretend.pictures++; return "success";
