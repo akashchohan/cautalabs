@@ -37,6 +37,7 @@ final class Talks {
     var going: Bool { !name.isEmpty }
     /// How good the sound of a whole hour is: 115 MB on this phone, about 15 MB on the Mac.
     @ObservationIgnored private let sound = Sound()
+    @ObservationIgnored private var starting = false
     @ObservationIgnored private var writer: Writer?
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var began = Date.now
@@ -59,7 +60,9 @@ final class Talks {
     }
 
     func begin() async {
-        guard !going else { return }
+        guard !going, !starting else { return }
+        starting = true
+        defer { starting = false }
         guard await Sound.allowed() else { note = "Allow the microphone in Settings > Apps > Cauta"; return }
         if Cauta.shared.listens { Cauta.shared.endTalk() } // one of them at a time
         let when = DateFormatter()
@@ -73,7 +76,7 @@ final class Talks {
             Task { @MainActor in self?.heard(loud, new.size) }
         }
         sound.onPause = { [weak self] on in Task { @MainActor in self?.paused = on } }
-        do { try sound.start(calm: true) } catch { note = "The microphone didn't start: \(error.localizedDescription)"; kept.remove(); return }
+        do { try await sound.start(calm: true) } catch { note = "The microphone didn't start: \(error.localizedDescription)"; kept.remove(); return }
         (lines, partial, marks, seconds, paused, note, began) = ([], "", 0, 0, false, "", .now)
         name = kept.name
         Live.shared.begin("listening", "Writing down")

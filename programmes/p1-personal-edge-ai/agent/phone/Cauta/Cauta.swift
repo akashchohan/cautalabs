@@ -76,6 +76,7 @@ final class Cauta {
     @ObservationIgnored private var answered = ""
     @ObservationIgnored private var spokenLately: [String] = [] // its own words, so it does not answer itself
     @ObservationIgnored private var fromButton = false
+    @ObservationIgnored private var starting = false
     @ObservationIgnored private var refused = ""
     @ObservationIgnored private var tookSpeaking = ""
     @ObservationIgnored private var over = 0 // tenths of a second in which somebody talked over Cauta
@@ -147,6 +148,9 @@ final class Cauta {
     private func failed(_ error: Error) {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
         if !pi.isSignedIn || (error as? Problem)?.words == "Please sign in again." { pi.signOut(); signedIn = false; turns = []; Kept.write([]); endTalk() }
+        #if PROBE
+        Probe.say("failed: \(error)")
+        #endif
         trouble = error is Problem ? error.localizedDescription : "Your Pi doesn't answer. Is Tailscale switched on?"
     }
 
@@ -199,14 +203,19 @@ final class Cauta {
             return setNote("Listening")
         }
         guard await Sound.allowed() else { return setNote("Allow the microphone in Settings > Apps > Cauta") }
-        do { try sound.start() } catch { return setNote("The microphone didn't start: \(error.localizedDescription)") }
+        guard !starting else { return }
+        starting = true
+        defer { starting = false }
+        setNote("One moment")
+        do { try await sound.start() } catch { return setNote("The microphone didn't start: \(error.localizedDescription)") }
+        guard starting else { return sound.stop() } // you closed it meanwhile
         listens = true
         waiting = false
         muted = false
         gate.muted = false
         awake()
         lastTalk = .now
-        sound.speed = Float(choices["pace"].flatMap(Double.init) ?? 1) * 1.02
+        sound.speed(Float(choices["pace"].flatMap(Double.init) ?? 1) * 1.02)
         turnTo(1)
         connect()
         watchClock()
@@ -217,6 +226,7 @@ final class Cauta {
     func endTalk() {
         gate.text("free")
         hush()
+        starting = false
         listens = false
         waiting = false
         talking = false
@@ -260,7 +270,12 @@ final class Cauta {
                         self?.heardLine(news)
                     }
                 }
-            } catch { self?.lostLine(line) }
+            } catch {
+        #if PROBE
+        Probe.say("line ended: \((error as NSError).domain) \((error as NSError).code), closed \(line.closeCode.rawValue)")
+        #endif
+                self?.lostLine(line)
+            }
         }
         Task { [weak self] in // a dead line is noticed within seconds, also when Wi-Fi becomes 5G
             while !Task.isCancelled, self?.line === line {
@@ -331,6 +346,9 @@ final class Cauta {
     }
 
     private func heardLine(_ news: [String: Any]) {
+        #if PROBE
+        Probe.say("ears: \(news.map { "\($0.key)=\(($0.value as? String).map { "\($0.split(separator: " ").count) words" } ?? "\($0.value)")" }.joined(separator: ", "))")
+        #endif
         if let error = news["error"] as? String { refused = error; return setNote(error) }
         refused = ""
         if news["interrupt"] != nil { return cutIn() }
@@ -642,13 +660,18 @@ final class Cauta {
 
     private func turnTo(_ part: Float, for seconds: Double = 0) {
         louder?.cancel()
-        sound.volume = part * Float(choices["loud"].flatMap(Double.init) ?? 1)
+        sound.volume(part * Float(choices["loud"].flatMap(Double.init) ?? 1))
         if seconds > 0 { louder = Task { try? await Task.sleep(for: .seconds(seconds)); if !Task.isCancelled { turnTo(1) } } }
     }
 
     // MARK: Showing
 
-    private func setNote(_ words: String) { note = words; show() }
+    private func setNote(_ words: String) {
+        #if PROBE
+        Probe.say("note: \(words), waiting \(waiting), playing \(playing)")
+        #endif
+        note = words; show()
+    }
     private func show() { tellMood(); if listens { Live.shared.show(mood.rawValue, waiting ? "Say “Cauta”" : state, playing > 0 ? tells : hears) } }
 
     /// The ears must know when Cauta speaks, above all with a copy of your voice.

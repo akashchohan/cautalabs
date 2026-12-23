@@ -8,13 +8,19 @@ final class Sound: @unchecked Sendable {
     /// iOS took the sound away (a phone call), or gave it back.
     var onPause: (@Sendable (Bool) -> Void)?
 
+    /// Waiting for its name only: no echo work, no earphone calls, long rests for the processor. Music keeps its quality.
+    private(set) var saving = false
+
+    // Everything below happens on this queue and never on the screen's thread: iOS can take a second to switch echo removal on.
+    private static let work = DispatchQueue(label: "sound", qos: .userInteractive) // one for the talk and the recorder, so they never cross
+    private var work: DispatchQueue { Sound.work }
     private var engine = AVAudioEngine()
     private var player = AVAudioPlayerNode()
     private var pace = AVAudioUnitTimePitch()
     private var rate = 48_000.0
-    private var running = false
-    /// Waiting for its name only: no echo work, no earphone calls, long rests for the processor. Music keeps its quality.
-    private(set) var saving = false
+    private var running = false, rests = false
+    private var loudness: Float = 1, tempo: Float = 1
+    private var restarts = 0, lastRestart = Date.distantPast
     private var watching: [NSObjectProtocol] = []
     #if targetEnvironment(simulator)
     private var pretend: Task<Void, Never>?
@@ -25,23 +31,46 @@ final class Sound: @unchecked Sendable {
     static func allowed() async -> Bool { await AVAudioApplication.requestRecordPermission() }
 
     /// calm: only listen, as for a long talk: the room as it is, little battery, and your music stays as it was.
-    func start(calm: Bool = false) throws {
+    func start(calm: Bool = false) async throws {
         saving = calm
-        try choose()
-        try build()
-        running = true
-        watch(AVAudioSession.sharedInstance())
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            work.async { [self] in
+                rests = calm
+                running = true
+                watch()
+                do { try choose(); try build(); done.resume() } catch { halt(); done.resume(throwing: error) }
+            }
+        }
     }
 
     func save(_ on: Bool) {
-        guard running, on != saving else { return }
+        guard on != saving else { return }
         saving = on
-        recover()
+        work.async { [self] in
+            guard running, rests != on else { return }
+            rests = on
+            again()
+        }
+    }
+
+    func stop() { work.async { [self] in halt() } }
+
+    private func halt() {
+        running = false
+        #if targetEnvironment(simulator)
+        pretend?.cancel()
+        #endif
+        watching.forEach(NotificationCenter.default.removeObserver)
+        watching = []
+        player.stop() // whoever waits for the end of a sentence goes on
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) // your music goes on
     }
 
     private func choose() throws {
         let session = AVAudioSession.sharedInstance()
-        if saving {
+        if rests {
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers])
             try? session.setPreferredSampleRate(16_000)
             try? session.setPreferredIOBufferDuration(0.09)
@@ -53,46 +82,40 @@ final class Sound: @unchecked Sendable {
         try session.setActive(true)
     }
 
-    func stop() {
-        running = false
-        #if targetEnvironment(simulator)
-        pretend?.cancel()
-        #endif
-        watching.forEach(NotificationCenter.default.removeObserver)
-        watching = []
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) // your music goes on
-    }
-
     private func build() throws {
         engine = AVAudioEngine()
         player = AVAudioPlayerNode()
         pace = AVAudioUnitTimePitch()
-        let microphone = engine.inputNode
         #if !targetEnvironment(simulator)
-        if !saving {
-            try microphone.setVoiceProcessingEnabled(true)
-            microphone.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: true, duckingLevel: .min)
+        if !rests {
+            try engine.inputNode.setVoiceProcessingEnabled(true)
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: true, duckingLevel: .min)
         }
         #endif
         engine.attach(player)
         engine.attach(pace)
         connect()
-        let pack = Packer { [weak self] piece, loud in self?.onPiece?(piece, loud) }
+        try run()
+    }
+
+    /// Start the engine as it is. iOS stops it once when echo removal comes on, or when earphones come and go.
+    private func run() throws {
         #if targetEnvironment(simulator)
         pretend?.cancel()
         pretend = Pretend.microphone { [weak self] piece, loud in self?.onPiece?(piece, loud) }
-        _ = pack
-        #else
-        microphone.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in pack.add(buffer, to: Sound.heard) }
-        #endif
-        #if targetEnvironment(simulator)
         engine.mainMixerNode.outputVolume = 0 // the simulator is for looking; it must not talk in the room
+        #else
+        let microphone = engine.inputNode, pack = Packer { [weak self] piece, loud in self?.onPiece?(piece, loud) }
+        microphone.removeTap(onBus: 0)
+        microphone.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in pack.add(buffer, to: Sound.heard) }
         #endif
         engine.prepare()
         try engine.start()
+        (player.volume, pace.rate) = (loudness, tempo)
         player.play()
+        #if PROBE
+        Probe.say("sound on: saving \(rests), microphone \(engine.inputNode.outputFormat(forBus: 0)), out \(engine.outputNode.inputFormat(forBus: 0)), route \(AVAudioSession.sharedInstance().currentRoute.inputs.map(\.portName)) to \(AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName)), volume \(AVAudioSession.sharedInstance().outputVolume)")
+        #endif
     }
 
     private func connect() {
@@ -101,63 +124,85 @@ final class Sound: @unchecked Sendable {
         engine.connect(pace, to: engine.mainMixerNode, format: format)
     }
 
-    /// Other earphones, a phone call, or iOS starting its sound anew: build everything again and go on.
-    private func watch(_ session: AVAudioSession) {
+    private func watch() {
         let center = NotificationCenter.default
-        let again: @Sendable (Notification) -> Void = { [weak self] _ in if self?.engine.isRunning == false { self?.recover() } }
         watching = [
-            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main, using: again),
-            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main, using: again),
-            center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] note in
+                let which = note.object as AnyObject?
+                self?.work.asyncAfter(deadline: .now() + 0.1) { if let self, which === self.engine { self.settle() } }
+            },
+            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { [weak self] _ in self?.work.async { self?.again() } },
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
                 let kind = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
                 self?.onPause?(kind == .began)
-                if kind == .ended { self?.recover(tries: 4) }
+                if kind == .ended { self?.work.async { self?.again(tries: 4) } }
             },
         ]
     }
 
-    private func recover(tries: Int = 5) {
+    /// The same engine goes on. Building a new one here would make iOS stop it again, and so on for ever.
+    private func settle() {
+        guard running, !engine.isRunning else { return }
+        #if PROBE
+        Probe.say("sound was stopped by iOS, going on")
+        #endif
+        restarts = Date.now.timeIntervalSince(lastRestart) < 10 ? restarts + 1 : 1
+        lastRestart = .now
+        guard restarts < 6 else { onPause?(true); return } // rather quiet and honest than a loop
+        player.stop()
+        do { try run() } catch { again() }
+    }
+
+    /// Everything new: another way of listening, or iOS gave the sound back after a call.
+    private func again(tries: Int = 5) {
         guard running else { return }
+        player.stop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         do {
-            let (loud, fast) = (player.volume, pace.rate)
             try choose()
             try build()
-            (player.volume, pace.rate) = (loud, fast)
             if tries < 5 { onPause?(false) }
         } catch where tries > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.recover(tries: tries - 1) }
+            work.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.again(tries: tries - 1) }
         } catch { onPause?(true) }
     }
 
     // MARK: Speaking
 
-    var volume: Float { get { player.volume } set { player.volume = newValue } }
-    var speed: Float { get { pace.rate } set { pace.rate = newValue } }
+    func volume(_ new: Float) { work.async { [self] in loudness = new; player.volume = new } }
+    func speed(_ new: Float) { work.async { [self] in tempo = new; pace.rate = new } }
 
     /// Get ready for a voice that comes at this rate. Only while nothing plays.
     func prepare(rate new: Double) {
-        guard new != rate, new > 0 else { return }
-        rate = new
-        player.stop()
-        engine.disconnectNodeOutput(player)
-        engine.disconnectNodeOutput(pace)
-        connect()
+        work.async { [self] in
+            guard new != rate, new > 0 else { return }
+            rate = new
+            player.stop()
+            engine.disconnectNodeOutput(player)
+            engine.disconnectNodeOutput(pace)
+            connect()
+        }
     }
 
     /// Put this piece behind the ones before it.
     func add(_ samples: Data) {
-        guard let buffer = buffer(samples) else { return }
-        if !player.isPlaying { player.play() }
-        player.scheduleBuffer(buffer)
+        work.async { [self] in
+            guard let buffer = buffer(samples) else { return }
+            if !player.isPlaying { player.play() }
+            player.scheduleBuffer(buffer)
+        }
     }
 
-    /// A moment of silence. In front of a sentence it is a reserve against a slow network; after it, it returns when
-    /// everything before has been heard, or was stopped.
+    /// A moment of silence after a sentence. It returns when everything before has been heard, or was stopped.
     func silence(_ seconds: Double) async {
-        guard let buffer = buffer(Data(count: Int(rate * seconds) * 2)) else { return }
-        await player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            work.async { [self] in
+                guard let buffer = buffer(Data(count: Int(rate * seconds) * 2)) else { return done.resume() }
+                if !player.isPlaying { player.play() }
+                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in done.resume() }
+            }
+        }
     }
 
     private func buffer(_ samples: Data) -> AVAudioPCMBuffer? {
@@ -171,18 +216,20 @@ final class Sound: @unchecked Sendable {
         return buffer
     }
 
-    func hush() { player.stop() }
+    func hush() { work.async { [self] in player.stop() } }
 
     /// Two soft notes: it heard its name.
     func chime() {
-        let size = Int(rate * 0.42)
-        var wave = Data(capacity: size * 2)
-        for i in 0..<size {
-            let at = Double(i) / rate, note = at < 0.13 ? 660.0 : 880.0, since = at < 0.13 ? at : at - 0.13
-            let value = Int16(sin(2 * .pi * note * at) * exp(-since * 13) * min(1, since * 200) * 4_500)
-            withUnsafeBytes(of: value.littleEndian) { wave.append(contentsOf: $0) }
+        work.async { [self] in
+            let size = Int(rate * 0.42)
+            var wave = Data(capacity: size * 2)
+            for i in 0..<size {
+                let at = Double(i) / rate, note = at < 0.13 ? 660.0 : 880.0, since = at < 0.13 ? at : at - 0.13
+                let value = Int16(sin(2 * .pi * note * at) * exp(-since * 13) * min(1, since * 200) * 4_500)
+                withUnsafeBytes(of: value.littleEndian) { wave.append(contentsOf: $0) }
+            }
+            add(wave)
         }
-        add(wave)
     }
 }
 
@@ -213,6 +260,9 @@ private final class Packer: @unchecked Sendable { // used only on the sound thre
             rest = Data(rest.dropFirst(3_200))
             let sum = piece.withUnsafeBytes { raw in raw.bindMemory(to: Int16.self).reduce(Float(0)) { $0 + Float($1) * Float($1) } }
             done(piece, (sum / 1_600).squareRoot() / 32_768)
+            #if PROBE
+            Meter.microphone.add((sum / 1_600).squareRoot() / 32_768)
+            #endif
         }
     }
 }
