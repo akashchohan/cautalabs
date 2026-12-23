@@ -8,19 +8,23 @@ CautaLabs is a personal research programme. It is not a company and has no produ
 
 | # | Programme | Question | Status |
 | --- | --- | --- | --- |
-| 1 | [Personal edge AI](programmes/p1-personal-edge-ai/) | Can an assistant that runs only on hardware I own listen, remember, see and act well enough to use every day? | Active |
+| 1 | [Personal edge AI](programmes/p1-personal-edge-ai/) | Can an assistant whose memory, voice and control stay on hardware I own listen, remember, see and act well enough to use every day? | Active |
 | 2 | [Heterogeneous orchestration](programmes/p2-hetero-orchestration/) | Which model should run on which processor (CPU, NPU, GPU) to minimise latency and energy? | Parked |
 | 3 | [New compute substrates](programmes/p3-new-substrates/) | Quantum sensing, neuromorphic computing, DNA storage | Reading only |
+
+## Working now: Cauta
+
+[Cauta](programmes/p1-personal-edge-ai/agent/) is a personal assistant whose core runs on a Raspberry Pi 5. It listens and speaks, keeps its own memory, looks through a camera that it can turn, sets reminders, and controls a Mac. Speech recognition and the voice run locally. The thinking is done by Claude or Gemini in the cloud, and the model can be swapped without losing the memory. It is an early personal build, written with the help of AI coding tools. What works and what does not: [progress notes](programmes/p1-personal-edge-ai/agent/docs/PROGRESS.md).
 
 ## Programme 1 projects
 
 | Code | Project | What it should produce | Status |
 | --- | --- | --- | --- |
-| P1.1 | [home](programmes/p1-personal-edge-ai/home/) – desk voice assistant | A voice loop with every stage timed, and word error rate measured against distance | Waiting for the mic and speakers |
-| P1.2 | [silent-speech](programmes/p1-personal-edge-ai/silent-speech/) – commands nobody can hear | A skin-contact sensor, an open dataset, a fine-tuned speech model, a preprint. Murmur first, then muscle signals (EMG) | Starting |
+| P1.1 | [home](programmes/p1-personal-edge-ai/home/) – desk voice assistant | A voice loop with every stage timed, and word error rate measured against distance | Voice working through the agent; measurements to come |
+| P1.2 | [silent-speech](programmes/p1-personal-edge-ai/silent-speech/) – commands nobody can hear | A skin-contact sensor, an open dataset, a fine-tuned speech model, a preprint. Murmur first, then muscle signals (EMG) | Starting: first recordings next |
 | P1.3 | [wear](programmes/p1-personal-edge-ai/wear/) – behind-the-ear wearable | Hidden audio out and silent-speech in, linked to the home system | After the P1.2 sensor gate |
 | P1.4 | [ring](programmes/p1-personal-edge-ai/ring/) – control ring | Press to wake, double press to stop, hold to mute | Later |
-| P1.5 | [agent](programmes/p1-personal-edge-ai/agent/) – action layer | Commands carried out on the Mac; local vs cloud vs router measured | Starting (timeboxed) |
+| P1.5 | [agent](programmes/p1-personal-edge-ai/agent/) – action layer | Commands carried out on the Mac; local vs cloud vs router measured | **Working, early** |
 
 ## Layout
 

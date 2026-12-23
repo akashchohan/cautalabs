@@ -138,3 +138,27 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 - **Why:** 3 s of 16 kHz, 16-bit mono speech is 96 kB, under 1 ms at gigabit speed. The wait comes from detecting the end of speech, the model's first words and the first piece of audio. Splitting mic and speakers across machines would save about 1 ms and make echo cancellation much harder.
 - **How:** transcribe while the user speaks; keep model sessions warm; speak the first sentence while the rest is written; run simple commands without a large model; for long tasks, acknowledge at once and work in the background.
 - **Targets to measure:** simple command under 1 s; first spoken words of an answer under 2 s; acknowledgement of a long task under 1 s.
+
+### D-022 · 2026-12-22 · Keep every conversation with Cauta, including the owner's voice (extends D-019)
+- **Text:** every message, step and answer is kept in the database on the Pi, with a readable daily export.
+- **Voice:** save only speech addressed to Cauta: from the wake word or talk button until the end of the request, and only when it is the owner's voice. Everything else is still dropped from memory (D-019).
+- **With each clip:** time, device, what was recognised, the corrected text if it was wrong, and whether the command worked. A clip without checked text is weak training data.
+- **Format and size:** FLAC, 16 kHz mono. Before compression 100 commands of 5 s are about 16 MB a day, or 6 GB a year.
+- **Where:** the USB SSD on the Pi, then an encrypted copy to cloud storage every night. Copy and verify, never move; keep both.
+- **Controls:** a visible "saving" indicator, a pause command, and "delete that" for the last clip. Never in git.
+- **Limits:** normal-voice commands help with recognition, wake word and speaker checks. They do not replace skin-sensor recordings for murmur.
+- **When:** text from L0. Voice from L2.
+
+### D-023 · 2026-12-22 · What Cauta is for, and the gate for a public Mac beta
+- **Purpose:** a private assistant that belongs to its user, not to one AI company. It keeps its own memory, works across the user's devices, can swap models, and is the test bed for silent speech. General chat and computer use are not the contribution; others already do them.
+- **The `.dmg` is a second door, not a replacement:** the web page stays for phone, Pi and other systems.
+- **Own use:** the Mac app connected to the author's Pi.
+- **Public beta only when all of these hold:**
+  1. It works on a clean Mac with no Raspberry Pi: the core runs inside the app, or the user connects a core of their own.
+  2. API key or local model by default. An already installed, unmodified Claude Code is an opt-in for its own user. The app never offers a Claude login of its own.
+  3. "Ask me first" is on by default.
+  4. No other program can use the screen and cursor permissions of Cauta Hands.
+  5. Signed with a Developer ID and notarised.
+  6. Every model, voice and sound that ships may be redistributed, and its licence is listed.
+  7. No personal data, names or addresses in the build. Tested by five people first.
+- **Order:** silent speech first (gate 2027-01-31). Windows and Linux only after the Mac beta is stable.

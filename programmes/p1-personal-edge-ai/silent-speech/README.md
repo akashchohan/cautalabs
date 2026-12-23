@@ -14,6 +14,29 @@ Give my assistant commands without anyone around hearing that I said anything, i
 
 Each stage keeps the same command set and the same evaluation, so the results line up.
 
+## Main experiment: does the assistant's context help it understand murmur?
+
+**Claim to test:** a recogniser trained on murmur and given the assistant's context carries out more silent commands correctly than general speech recognition, and makes fewer wrong actions.
+
+Context means what the assistant already knows: the app in front, the last request, contact names, open reminders, time of day. If it cuts 100 likely commands to 10, the choice falls from 6.6 bits to 3.3 bits, so a weak signal has less work to do.
+
+The same recordings go through every system:
+
+| System | Trained on murmur | Command list | Live context |
+| --- | --- | --- | --- |
+| A. Whisper as published | No | No | No |
+| B. A large cloud speech service | No | No | No |
+| C. A or B, whichever is better, with the command list | No | Yes | No |
+| D. Fine-tuned model | Yes | Yes | No |
+| E. Fine-tuned model inside Cauta | Yes | Yes | Yes |
+
+- D minus C shows what training adds. E minus D shows what context adds.
+- The recognised text from each system also goes to the same assistants (Cauta and at least one other), so hearing and acting are judged separately.
+- **Measure:** command carried out correctly, wrong action taken, "please repeat" rate, and time from the end of the murmur to the action. Test quiet and at 60, 70 and 80 dB SPL of babble.
+- **Fair test:** same audio, same commands, unseen sessions, settings fixed before the test. Report where others win. Send only prompted test recordings to a cloud service.
+- **Limit:** one speaker shows it works for one person. Add 3 to 5 volunteers, with consent, before claiming more.
+- **When unsure:** Cauta shows or says its best guess and asks. It never guesses on sending, deleting or paying.
+
 ## Three properties that come from physics, not software
 
 1. **Works in noise.** Airborne sound loses about 30 dB getting into tissue (the impedance table below), so a skin sensor is largely deaf to the room. This is why throat microphones are used in aircraft, on motorcycles and by the military. Test: play café babble from the MR4 at 60, 70 and 80 dB SPL and compare command accuracy with the room mic array.
