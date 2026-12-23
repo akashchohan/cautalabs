@@ -135,11 +135,8 @@ class Vox:
         "3": "A man in his forties with a very deep, low baritone voice, calm and relaxed, talking casually with an old friend, natural everyday speech, not acting",
         "4": "A man around thirty with a deep, warm, slightly husky voice, easygoing and confident, chatting with a buddy at work, natural everyday speech, not acting",
         "5": "A young Indian woman from Delhi, natural Indian English accent, warm and soft voice, chatting with a close friend, thinking while she speaks, slight smile, natural everyday speech, not acting",
-        "6": "An Indian woman in her late twenties, clear Indian English accent, low, calm and slightly husky voice, relaxed and intimate, natural pauses, everyday speech, not acting",
-        "7": "A young Indian woman from Mumbai, Indian English accent, lively, expressive and playful, talking to her best friend, natural everyday speech, not acting",
-        "8": "An Indian woman in her thirties, gentle Indian English accent, rich warm voice, caring and thoughtful, speaking slowly to someone she likes, natural everyday speech, not acting",
     }  # fmt: skip
-    THINKS = "5678"  # these say "hmm" and "umm", because their recording does
+    THINKS = "5"  # says "hmm" and "umm", because its recording does
     CLIP = "Oh, hey! Yeah, I was just thinking about that, actually. Hmm... it's one of those things, you know? Anyway, tell me."
     STORY = (
         "So the walrus walks into the bakery, right, and he just stands there, looking at the bread. Nobody says a word. "
@@ -328,7 +325,7 @@ class Drama:
 
 
 KINDS = {"turbo": Turbo, "vox": Vox, "orpheus": Orpheus, "drama": Drama}
-LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "vox-5": 2.3, "vox-6": 2.25, "vox-7": 2.3, "vox-8": 2.1, "vox-me": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
+LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "vox-5": 2.3, "vox-me": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
 
 
 class Voices:

@@ -121,12 +121,12 @@ The author asked for full control on 2026-12-22, so it is on; "Ask me first" is 
 
 | Voice | Size, licence | First sound | Speed | Notes |
 | --- | --- | --- | --- | --- |
-| **Deep, studio** (VoxCPM2, speaker 3), usual since 2026-12-23 | 3.2 GB, Apache 2.0 | 0.4 to 0.9 s | 1.05 to 1.8 | The author's choice: a calm baritone (about 88 Hz), 48 kHz, with tones. The library gives a sentence only when it is finished (3.7 s); `Vox._speak` is its loop, heard while it is made |
+| **Deep, studio** (VoxCPM2, speaker 3) | 3.2 GB, Apache 2.0 | 0.4 to 0.9 s | 1.05 to 1.8 | The author's choice: a calm baritone (about 88 Hz), 48 kHz, with tones. The library gives a sentence only when it is finished (3.7 s); `Vox._speak` is its loop, heard while it is made |
 | Deep, quick; Warm, studio | 3 GB | 0.3 s; 0.4 to 0.9 s | 2.8; 1.7 | The same man in Turbo (`Turbo.LIKE`); a younger man in VoxCPM2 |
 | Simple (Chatterbox Turbo) | 3 GB, MIT | 0.35 s | 2.5 | The usual one until 2026-12-23 |
 | Quick Drama: bright, warm, deep | 3 GB, runs in Turbo | 0.5 s | 3.6 | **Taken out of the menu on 2026-12-22: the author hears a robot.** Drama's three speakers inside Turbo, from clips `quick-1` to `quick-3` that Drama recorded. Turbo repeats words of its clip when a sentence is similar, so these clips tell a story about a walrus in a bakery. 24 test sentences without a wrong word |
 | VoxCPM2, woman and man | 3.2 GB | 0.4 to 0.9 s | 1.6 to 2.0 | Makes its own pauses |
-| Indian woman: soft, low, lively, gentle (VoxCPM2, speakers 5 to 8) | 3.2 GB | 0.4 s | 1.5 to 1.8 | Invented from a description, no real person. They say "hmm" and "umm" because their recording does (`Vox.THINKS`), and have the four tones. The model may write a hmm only while one of them is chosen (`THINKS` in `core/app.py`) |
+| **Indian woman** (VoxCPM2, speaker 5), usual since 2026-12-23, 22:45 | 3.2 GB | 0.4 s | 1.5 to 1.8 | The author's choice of four. Invented from a description, no real person. She says "hmm" and "umm" because her recording does (`Vox.THINKS`), and has the four tones. The recording `vox-5.wav` is only on the Mac. The model may write a hmm only while she is chosen (`THINKS` in `core/app.py`) |
 | Orpheus: Tara, Leah, Leo, Dan | 2.2 GB, Apache 2.0 | 0.35 to 0.9 s | 1.05 to 1.25, slower while other programs use the graphics chip | Tara speaks slowly |
 | Drama 3, three speakers | 24 GB, free for personal use | 0.4 s once loaded | 1.0 to 1.4 | Many moods; needs 15 to 26 s to load |
 
@@ -158,7 +158,7 @@ Orpheus runs through its own loop in `mac/voice.py`: it is shrunk from 8 to 4 bi
 
 Ideas not tried yet for Drama: its sound decoder at half precision (about 1 GB less), its largest part at 3 bits (about 4.5 GB less; the sound must be compared by ear).
 
-The usual voice is a choice of the page, kept on the Pi (`natural-vox-3`). 
+The usual voice is a choice of the page, kept on the Pi (now `natural-vox-5`). 
 
 Speech to text: NVIDIA Nemotron Speech Streaming EN 0.6B (int8, sherpa-onnx) writes the words while you speak. On the Mac, Qwen3-ASR 1.7B (Apache 2.0) reads the sentence again during the pause, with a short list of names from the memory; its text counts unless it differs too much, because in silence it recites the names. The Jetson has only the first one. Smart Turn v3.2 judges from the tone whether you have finished: 0.15 to 1 s of silence. CAM++ compares the voice with the owner's; it is a filter, not a lock. It writes "Cauta" wrongly, so `ears.py` corrects the usual mistakes at the start of a sentence.
 

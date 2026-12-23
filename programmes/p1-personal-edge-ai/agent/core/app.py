@@ -93,7 +93,7 @@ ANSWER_SECONDS = 90  # the longest an answer may take until it is heard
 MAC_MEANT = re.compile(r"\b(mac|computer|laptop|tabs?|windows?|displays?|desktop|chrome|finder)\b", re.I)
 PHONE_NOTE = "(They talk through their iPhone. “Open” and “here” mean the iPhone, unless they name the Mac.) "
 PHONE_SEES = "(The picture is what their iPhone's camera sees now. Say the one thing that helps, in a sentence or two.) "
-THINKING_VOICES = {f"natural-vox-{n}" for n in "5678"}  # as THINKS in mac/voice.py
+THINKING_VOICES = {"natural-vox-5"}  # as THINKS in mac/voice.py
 THINKS = (
     " Your voice today can think aloud: where a person would really hesitate, search for a word or weigh something, write a 'Hmm,' or an 'umm,' there, "
     "in about one answer of three and at most one or two; never in orders, warnings or plain facts. Use the tone words freely when there is a feeling."
