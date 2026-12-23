@@ -2,11 +2,21 @@
 import SwiftUI
 
 extension Font {
-    /// The name and big words: wide and calm.
-    static func grand(_ size: CGFloat) -> Font { .system(size: size, weight: .medium).width(.init(0.1)) }
+    /// The name and big words. All of Cauta's letters have round ends.
+    static func grand(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
     /// What you read: a little larger and stronger than usual. It follows the text size you chose for the iPhone.
-    static let read = Font.system(.title3, weight: .medium)
-    static let small = Font.system(.subheadline, weight: .medium)
+    static let read = Font.system(.title3, design: .rounded, weight: .medium)
+    static let small = Font.system(.subheadline, design: .rounded, weight: .medium)
+}
+
+/// Round letters also where Apple draws them: titles and search fields.
+@MainActor func roundLetters() {
+    func font(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+        let usual = UIFont.systemFont(ofSize: size, weight: weight)
+        return usual.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? usual
+    }
+    UINavigationBar.appearance().titleTextAttributes = [.font: font(19, .semibold)]
+    UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self]).defaultTextAttributes = [.font: font(18, .medium), .foregroundColor: UIColor.label]
 }
 
 extension Animation {

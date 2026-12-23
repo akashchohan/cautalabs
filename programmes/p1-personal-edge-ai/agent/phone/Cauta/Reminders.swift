@@ -12,7 +12,7 @@ enum Reminders {
         if !list.isEmpty { _ = await allowed() }
         var wanted: Set<String> = []
         for item in list {
-            guard let number = item["id"] as? Int, let text = item["text"] as? String, let due = (item["due"] as? String).flatMap(time) else { continue }
+            guard let number = item["id"] as? Int, let text = item["text"] as? String, let due = (item["due"] as? String).flatMap({ time($0) }) else { continue }
             let name = "cauta-\(number)-\(item["due"] ?? "")"
             wanted.insert(name)
             guard due > .now else { continue }
@@ -23,11 +23,13 @@ enum Reminders {
         center.removePendingNotificationRequests(withIdentifiers: old)
     }
 
-    static func time(_ words: String) -> Date? {
+    /// Reminders carry your own clock time, everything else the Pi writes down is world time.
+    static func time(_ words: String, world: Bool = false) -> Date? {
         let plan = DateFormatter()
+        if world { plan.timeZone = .gmt }
         plan.locale = Locale(identifier: "en_US_POSIX")
         plan.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        return plan.date(from: words)
+        return plan.date(from: String(words.prefix(19)))
     }
 
     static func tell(_ text: String) async {

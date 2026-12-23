@@ -73,6 +73,13 @@ final class Pi: @unchecked Sendable {
         return (try? JSONSerialization.jsonObject(with: data)) ?? [:]
     }
 
+    func tell(_ path: String, _ method: String, _ wish: [String: Any]) async throws {
+        var ask = request(path, method)
+        ask.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        ask.httpBody = try JSONSerialization.data(withJSONObject: wish)
+        try Pi.check(try await web.data(for: ask).1)
+    }
+
     /// The answer arrives as lines: words as they are written, then the finished record.
     func send(_ wish: [String: Any]) async throws -> URLSession.AsyncBytes {
         var ask = request("commands", "POST")

@@ -54,8 +54,8 @@ struct TalkActivity: Widget {
             HStack(spacing: 16) {
                 Mark(mood: talk.state.mood, size: 46)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(talk.state.note).font(.headline)
-                    if !talk.state.words.isEmpty { Text(talk.state.words).font(.subheadline).foregroundStyle(.secondary).lineLimit(3) }
+                    Text(talk.state.note).font(.headline).fontDesign(.rounded)
+                    if !talk.state.words.isEmpty { Text(talk.state.words).font(.subheadline).fontDesign(.rounded).foregroundStyle(.secondary).lineLimit(3) }
                 }
                 Spacer(minLength: 0)
                 Stop()
@@ -65,9 +65,9 @@ struct TalkActivity: Widget {
         } dynamicIsland: { talk in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { Mark(mood: talk.state.mood, size: 40).padding(6) }
-                DynamicIslandExpandedRegion(.center) { Text(talk.state.note).font(.headline).lineLimit(1) }
+                DynamicIslandExpandedRegion(.center) { Text(talk.state.note).font(.headline).fontDesign(.rounded).lineLimit(1) }
                 DynamicIslandExpandedRegion(.trailing) { Stop().padding(6) }
-                DynamicIslandExpandedRegion(.bottom) { Text(talk.state.words).font(.subheadline).foregroundStyle(.secondary).lineLimit(3) }
+                DynamicIslandExpandedRegion(.bottom) { Text(talk.state.words).font(.subheadline).fontDesign(.rounded).foregroundStyle(.secondary).lineLimit(3) }
             } compactLeading: { Mark(mood: talk.state.mood, size: 22) } compactTrailing: {
                 Image(systemName: talk.state.mood == "speaking" ? "waveform" : talk.state.mood == "waiting" ? "ear" : "mic.fill").foregroundStyle(Color.mood(talk.state.mood))
             } minimal: { Mark(mood: talk.state.mood, size: 20) }

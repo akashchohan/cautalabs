@@ -8,13 +8,16 @@ struct CautaApp: App {
     @State private var cauta = Cauta.shared
     @Environment(\.scenePhase) private var phase
 
-    init() { UNUserNotificationCenter.current().delegate = Notices.shared }
+    init() {
+        UNUserNotificationCenter.current().delegate = Notices.shared
+        roundLetters()
+    }
 
     var body: some Scene {
         WindowGroup {
             Group { if cauta.signedIn { Home() } else { SignIn() } }
                 .environment(cauta)
-                .tint(Color.brand[1])
+                .tint(Color.brand[1]).fontDesign(.rounded)
                 .onReceive(NotificationCenter.default.publisher(for: .talk)) { _ in Task { await cauta.beginTalk() } }
                 .onOpenURL { if $0.host() == "talk" { Task { await cauta.beginTalk() } } }
         }

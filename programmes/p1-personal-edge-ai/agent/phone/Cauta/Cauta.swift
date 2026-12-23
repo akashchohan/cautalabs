@@ -31,6 +31,7 @@ final class Cauta {
     var signedIn: Bool
     var turns: [Turn] = []
     var note = "Ready"
+    @ObservationIgnored var chats: [Chat]? // the last list, so it is there at once
     var state: String { playing > 0 && note == "Listening" ? "Speaking" : note }
     var hears = ""
     var tells = ""
@@ -123,7 +124,7 @@ final class Cauta {
             guard let number = item["id"] as? Int, let text = item["text"] as? String else { return nil }
             var turn = old[number] ?? Turn(number: number, question: text)
             turn.answer = (item["result"] as? [String: Any])?["text"] as? String ?? ""
-            if let at = item["received_at"] as? String, let time = try? Date(at, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .colon)) { turn.time = time }
+            if let at = item["received_at"] as? String, let time = Reminders.time(at, world: true) { turn.time = time }
             return turn
         }
         Kept.write(turns)
@@ -133,7 +134,7 @@ final class Cauta {
         guard let day = try? await pi.ask("glance") as? [String: Any] else { return }
         var parts: [String] = []
         if let weather = day["weather"] as? [String: Any], let now = weather["now"] as? Double { parts.append("\(Int(now.rounded()))°, \(weather["sky"] as? String ?? "")") }
-        if let next = day["reminder"] as? [String: Any], let text = next["text"] as? String, let due = (next["due"] as? String).flatMap(Reminders.time) {
+        if let next = day["reminder"] as? [String: Any], let text = next["text"] as? String, let due = (next["due"] as? String).flatMap({ Reminders.time($0) }) {
             parts.append("\(text)  ·  \(due.formatted(Calendar.current.isDateInToday(due) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))")
         }
         glance = parts.joined(separator: "\n")
@@ -556,6 +557,11 @@ final class Cauta {
     func newChat() async {
         await stopAnswer()
         do { try await pi.ask("conversations", "POST"); turns = []; Kept.write([]) } catch { failed(error) }
+    }
+
+    func openChat(_ number: Int) async {
+        await stopAnswer()
+        do { try await pi.ask("conversations/\(number)", "POST"); try await refresh() } catch { failed(error) }
     }
 
     // MARK: Speaking

@@ -86,6 +86,7 @@ struct Home: View {
     @Environment(Cauta.self) private var cauta
     @State private var text = ""
     @State private var corner: Corner?
+    @State private var chats = false
     @FocusState private var typing: Bool
     @Namespace private var space
 
@@ -104,6 +105,7 @@ struct Home: View {
         .animation(.glide, value: cauta.talking) // the ring glides from one place to the other
         .animation(.silk, value: fresh)
         .fullScreenCover(isPresented: $cauta.looking) { LiveView().environment(cauta) }
+        .sheet(isPresented: $chats) { ChatsView().environment(cauta).presentationDragIndicator(.visible).presentationCornerRadius(34) }
         .fullScreenCover(item: $corner) { WebCorner(corner: $0).environment(cauta) }
     }
 
@@ -116,12 +118,13 @@ struct Home: View {
             .contentTransition(.opacity).animation(.smooth, value: cauta.note)
             Spacer(minLength: 0)
             if !fresh { Button { Task { await cauta.newChat() } } label: { Image(systemName: "square.and.pencil").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("New chat") }
+            Button { typing = false; chats = true } label: { Image(systemName: "bubble.left.and.bubble.right").font(.headline).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("Chats")
             Menu {
                 ForEach(Corner.allCases) { place in Button(place.name, systemImage: place.icon) { corner = place } }
                 Divider()
                 Toggle("Keep listening for “Cauta”", isOn: Bindable(cauta).stays)
                 if !cauta.spent.isEmpty { Text(cauta.spent) }
-            } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("More")
+            } label: { Image(systemName: "ellipsis").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("More").tint(.primary)
         }
         .buttonStyle(Soft()).padding(.horizontal, 18).padding(.vertical, 8)
     }
@@ -185,7 +188,7 @@ struct TurnView: View, Equatable {
             Text(turn.question).font(.read).padding(.horizontal, 18).padding(.vertical, 12)
                 .background(Color.brand[1].opacity(0.18), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40)
-            if let data = turn.photo, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) }
+            if let data = turn.photo, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)).frame(maxWidth: .infinity, alignment: .trailing) }
             if turn.answer.isEmpty, turn.writing { Dots() }
             ForEach(Array(paragraphs(Rules.readable(parts.words)).enumerated()), id: \.offset) { _, words in Paragraph(words: words, writing: turn.writing) }
             if !parts.sources.isEmpty {
@@ -211,10 +214,13 @@ struct TurnView: View, Equatable {
     }
 
     private func paragraphs(_ text: String) -> [String] {
-        var found: [String] = [], code = false
+        var found: [String] = [], code = false, table = false
         for line in text.components(separatedBy: "\n") {
             if line.hasPrefix("```") { code.toggle(); if code { found.append("```") }; continue }
-            if code { found[found.count - 1] += "\n\(line)" } else if !line.trimmingCharacters(in: .whitespaces).isEmpty { found.append(line) }
+            if code { found[found.count - 1] += "\n\(line)"; continue }
+            let row = line.hasPrefix("|")
+            defer { table = row }
+            if row, table { found[found.count - 1] += "\n\(line)" } else if !line.trimmingCharacters(in: .whitespaces).isEmpty { found.append(line) }
         }
         return found
     }
@@ -227,6 +233,8 @@ private struct Paragraph: View {
         if words.hasPrefix("```") {
             ScrollView(.horizontal) { Text(words.dropFirst(4)).font(.callout.monospaced()).textSelection(.enabled).padding(16) }
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        } else if words.hasPrefix("|"), words.contains("\n") {
+            table
         } else if let found = words.firstMatch(of: /^#{1,4}\s+(.*)/) {
             Flowing(words: tidy("\(found.1)"), writing: writing).font(.grand(24)).padding(.top, 8)
         } else if words.firstMatch(of: /^\s*-{3,}\s*$/) != nil {
@@ -237,6 +245,19 @@ private struct Paragraph: View {
                 Flowing(words: tidy("\(found.3)"), writing: writing)
             }.font(.read).lineSpacing(6).padding(.leading, CGFloat(found.1.count) * 6)
         } else { Flowing(words: tidy(words), writing: writing).font(.read).lineSpacing(7).textSelection(.enabled) }
+    }
+    private var table: some View {
+        let rows = words.split(separator: "\n").filter { $0.contains { !"|-: ".contains($0) } }.map { row in
+            row.trimmingCharacters(in: CharacterSet(charactersIn: "| ")).split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        let grid = Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 12) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { number, row in
+                GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(tidy(cell)).font(number == 0 ? .small : .body.weight(.medium)).foregroundStyle(number == 0 ? .secondary : .primary) } }
+                if number < rows.count - 1 { Divider() }
+            }
+        }.padding(18)
+        return Group { if (rows.first?.count ?? 0) > 3 { ScrollView(.horizontal) { grid } } else { grid.frame(maxWidth: .infinity, alignment: .leading) } }
+            .glass(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
     private func mark(_ sign: String) -> String { sign.first?.isNumber == true ? sign : "•" }
     private func tidy(_ text: String) -> AttributedString {
@@ -318,7 +339,7 @@ struct TalkView: View {
     private var words: some View {
         VStack(spacing: 16) {
             if !cauta.hears.isEmpty { Text(cauta.hears).font(.read).foregroundStyle(.secondary).lineLimit(3).truncationMode(.head).transition(.blurReplace) }
-            if !cauta.tells.isEmpty { Text(cauta.tells).font(.system(size: 28, weight: .semibold)).lineSpacing(4).lineLimit(7).minimumScaleFactor(0.7).id(cauta.tells).transition(.blurReplace) }
+            if !cauta.tells.isEmpty { Text(cauta.tells).font(.grand(28)).lineSpacing(4).lineLimit(7).minimumScaleFactor(0.7).id(cauta.tells).transition(.blurReplace) }
         }
         .multilineTextAlignment(.center).padding(.horizontal, 28).padding(.top, 24).frame(maxWidth: .infinity, minHeight: 190, alignment: .top)
         .animation(.silk, value: cauta.tells).animation(.silk, value: cauta.hears.isEmpty)
