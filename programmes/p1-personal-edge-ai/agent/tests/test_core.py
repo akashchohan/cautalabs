@@ -610,6 +610,9 @@ class CoreTest(AioHTTPTestCase):
         kept = (app[RECORDINGS].folder.parent / "glasses.log").read_text()
         self.assertIn('"why": "no sound"', kept)
         self.assertNotIn("x" * 21, kept)
+        self.assertEqual((await ask("POST", "/note", json={"why": "battery", "battery": 58, "lit": 12}))[0], 200)
+        self.assertIn('"battery": 58', (app[RECORDINGS].folder.parent / "glasses-battery.log").read_text())
+        self.assertEqual((app[RECORDINGS].folder.parent / "glasses.log").read_text(), kept)
         with patch.object(phone, "ask", AsyncMock(return_value={"text": "55%"})):  # opening the app is enough
             async with self.client.get("/news?page=phone-1", cookies={"cauta_token": GOOD}):
                 await asyncio.sleep(0.05)

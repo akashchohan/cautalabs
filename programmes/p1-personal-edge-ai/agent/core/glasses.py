@@ -54,7 +54,7 @@ NOTES = 300  # lines
 
 
 def keep_note(file: Path, said: dict) -> None:
-    """How a listening went, sent by the glasses app: numbers, yes or no and a few fixed words, never what was said."""
+    """How a listening went, or the battery, sent by the glasses app: numbers, yes or no and a few fixed words, never what was said."""
     plain_facts = {str(name)[:12]: value if isinstance(value, (int, float)) or value is None else str(value)[:20] for name, value in list(said.items())[:16]}
     old = file.read_text().splitlines()[-NOTES + 1 :] if file.exists() else []
     file.write_text("\n".join([*old, f"{time.strftime('%Y-%m-%d %H:%M:%S')} {json.dumps(plain_facts)}"]) + "\n")

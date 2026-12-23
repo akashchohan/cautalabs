@@ -497,6 +497,14 @@ class Listener:
                 news.append({"partial": stop[0].strip() if stop else text})
         return news
 
+    def done(self) -> list[dict]:
+        """They pressed: what was said so far is the whole sentence, because a noisy place never gets quiet."""
+        if self.stream is None or self.closed:
+            return [{"nothing": True}]
+        if self.quiet == 0:
+            self._drop_reading()  # it began in a dip, and they went on
+        return self._finish() or [{"nothing": True}]
+
     def _begin(self) -> None:
         self.stream = self.models.words.create_stream()
         self.stream.accept_waveform(RATE, np.concatenate([LEAD, self.before]))
@@ -607,6 +615,8 @@ class Listener:
         quick = text
         if not text and not (text := self._missed(sound)):
             self.reading = None
+            if self.worn:
+                logging.info("No words in %.1f s, loudness %.4f, glasses %s", len(sound) / RATE, np.sqrt(np.mean(sound**2)), self.roles)
             return []
         facts = {"from": self.began, "to": self.heard}
         if self.learning:
@@ -682,6 +692,9 @@ def serve(models: Models) -> None:
                     listeners[number].worn = bool(message.get("worn"))
                 if message.get("pressed"):
                     listeners[number].pressed = True
+                if message.get("done"):
+                    for news in listeners[number].done():
+                        tell(number, news)
                 if "role" in message:
                     listeners[number].role = message["role"]
                 if message.get("write_down"):

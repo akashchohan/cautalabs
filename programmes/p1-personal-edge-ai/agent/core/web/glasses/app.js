@@ -1,5 +1,6 @@
 // Cauta on the Even Realities G2, worn all day and used with the R1 ring. One place to stay in.
 //   press         talk; it goes on listening after every answer until you press again. In a list: choose.
+//                 While you talk: "I am done, answer me".
 //   turn          pages, lists, No / Yes. On the start page: open the menu
 //   press twice   one step back; on the start page: leave
 //   hold          the menu, from anywhere
@@ -14,7 +15,7 @@ const stand = pretend && await import("./pretend.js"); // first, because Even's 
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
-const VERSION = "0.4.3"; // the same as in glasses/app.json
+const VERSION = "0.4.4"; // the same as in glasses/app.json
 const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, TOGETHER_MS = 60000;
 const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7;
 
@@ -24,6 +25,8 @@ const keep = (name, value) => bridge.setLocalStorage(name, JSON.stringify(value)
 let base = await bridge.getLocalStorage("pi") || (location.pathname.startsWith("/glasses/app") ? location.origin : "");
 let key = await bridge.getLocalStorage("key") || "";
 const settings = await kept("settings", { clock: true, guided: false, places: [] });
+const nothingSpent = () => ({ awake: 0, lit: 0, mic: 0, pictures: 0, texts: 0 });
+let spent = nothingSpent(), charge = await kept("charge", null), countedAt = Date.now(); // for the battery; charge: when it last came off the charger
 let now = { number: 0, mood: "rest", heard: "", doing: "", answer: "", note: "", ask: null, go: null }, facts = {}, worn = {};
 let lost = false, page = 0, turned = false, yes = false, awayAt = 0, noteSeen = "", talk = null, lastChange = Date.now(), problem = "";
 let menus = [], reader = null, mine = null, way = null, wayHidden = false, writingHidden = false, goSeen = null, said = "";
@@ -105,8 +108,8 @@ function look() { // {plan, head, body, foot, mood, sign}
   const question = mine ?? now.ask;
   if (question) return words(mine ? "Cauta" : "May I?", [question.text, question.detail].filter(Boolean).map(drawable).flatMap(text => lines(text)).slice(0, 8).join("\n"), yes ? "     No          ▶ Yes" : "▶ No             Yes");
   if (talk && !answerStays()) {
-    if (flow && !talk.words && Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: `○ Listening   ${timeNow()}`, mood: "gone" };
-    return words(!talk.pieces ? "One moment" : talk.place ? "Where to?" : "Listening", lines(drawable(talk.words || (talk.place ? "Say a place, a street,\nor something like \"a pharmacy\"." : ""))).slice(-8).join("\n") || " ", "Press to stop", talk.pieces ? "listening" : "still");
+    if (flow && !talk.words && Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: `○ Listening   ${timeNow()}`, mood: "gone", light: 2 };
+    return words(!talk.pieces ? "One moment" : talk.done ? "One moment" : talk.place ? "Where to?" : "Listening", lines(drawable(talk.words || (talk.place ? "Say a place, a street,\nor something like \"a pharmacy\"." : ""))).slice(-8).join("\n") || " ", talk.done ? " " : talk.said ? "Press: done   Twice: cancel" : "Press to stop", talk.pieces ? "listening" : "still");
   }
   if (now.note && now.note !== noteSeen) return words("Reminder", lines(drawable(now.note)).slice(0, 8).join("\n"), "Press when seen");
   if (reader) {
@@ -130,7 +133,7 @@ function look() { // {plan, head, body, foot, mood, sign}
   }
   if (way && !wayHidden) return wayLook();
   if (writing && !writingHidden) return writingLook();
-  if (Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: [writing ? `● ${length(keeper.seconds)}` : "", settings.clock ? timeNow() : "", way ? metresIn(way.left) : ""].filter(Boolean).join("   ") || "○", mood: "gone" }; // all day: almost nothing in your view
+  if (Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: [writing ? `● ${length(keeper.seconds)}` : "", settings.clock ? timeNow() : "", way ? metresIn(way.left) : ""].filter(Boolean).join("   ") || " ", mood: "gone", light: writing || way ? 2 : 1 }; // all day: a dim clock, or nothing at all
   return home();
 }
 
@@ -207,7 +210,8 @@ const PLANS = { // talking, menus and answers share one page: building another p
 const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign", [MARK]: "mark", [HANDS]: "hands", 8: "delhi", 9: "iphone", 10: "glasses" };
 for (const { text } of Object.values(PLANS)) text[HANDS] = EMPTY;
 const worked = answer => { if (answer === false) throw new Error("The glasses did not take it."); }; // Even's kit says "false" and never throws
-let plan = "", made = false, shown = {}, painted = {}, view = {}, drawing = false, again = false;
+let wake = () => { }; // the ring sleeps while nothing moves
+let plan = "", made = false, shown = {}, lit = 3, painted = {}, view = {}, drawing = false, again = false;
 
 async function layOut(next, texts) {
   const { text, pictures, ring, sign } = PLANS[next];
@@ -218,32 +222,36 @@ async function layOut(next, texts) {
     menuObject: make("MenuContainerProperty", { menuItems: OWN_MENU.map(([itemName], i) => make("MenuItemProperty", { itemName, itemID: i + 1 })) }),
   };
   if (made || await bridge.createStartUpPageContainer(make("CreateStartUpPageContainer", wish)) !== 0) worked(await bridge.rebuildPageContainer(make("RebuildPageContainer", wish))); // or the page was loaded again
-  made = true; plan = next; shown = { ...texts }; painted = {};
+  made = true; plan = next; shown = { ...texts }; painted = {}; lit = 3; // how bright the last line is, from 0 to 4
 }
 async function draw() {
   if (drawing) { again = true; return; }
   drawing = true;
   do {
     again = false;
+    const before = view.mood;
     view = look();
+    if (view.mood !== before) wake();
     const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " ", [MARK]: view.mark || " ", [HANDS]: " " };
     CARDS.forEach((id, i) => { const card = view.cards?.[i]; texts[id] = card ? `${card.name}   ${card.words}` : " "; });
     if (view.plan !== plan && !await once(() => layOut(view.plan, texts)).then(() => true, () => false)) break; // tried again within a second
     for (const id of [MARK, BODY, HEAD, FOOT, ...CARDS].filter(id => PLANS[plan].text[id])) {
-      const content = texts[id];
-      if (shown[id] === content) continue;
+      const content = texts[id], light = id === FOOT ? view.light ?? 3 : undefined;
+      if (shown[id] === content && (light ?? lit) === lit) continue;
       if (plan === "words") wordsAt = performance.now();
-      shown[id] = content;
-      await once(async () => worked(await bridge.textContainerUpgrade(make("TextContainerUpgrade", { containerID: id, containerName: NAMES[id], contentOffset: 0, contentLength: content.length, content })))).catch(() => delete shown[id]);
+      shown[id] = content; spent.texts++;
+      if (light !== undefined) lit = light;
+      await once(async () => worked(await bridge.textContainerUpgrade(make("TextContainerUpgrade", { containerID: id, containerName: NAMES[id], contentOffset: 0, contentLength: content.length, content, ...light === undefined ? {} : { textColor: light } })))).catch(() => delete shown[id]);
     }
   } while (again);
   drawing = false;
-  onPhone();
+  if (!document.hidden) onPhone();
 }
 let cost = 100; // how long the glasses take for one picture just now, in milliseconds
 const paint = (id, art, page) => once(async () => {
   if (plan !== page) return; // the page changed while this picture waited for its turn
   const began = performance.now();
+  spent.pictures++;
   const answer = await bridge.updateImageRawData(make("ImageRawDataUpdate", { containerID: id, containerName: NAMES[id], imageData: await draws.png(art) }));
   worked(sdk.ImageRawDataUpdateResult?.isSuccess(answer) ?? true);
   cost = cost * .7 + Math.min(2000, performance.now() - began) * .3;
@@ -273,7 +281,7 @@ async function paintAlong() {
       }
       failed = 0;
     } catch { await rest(Math.min(1000 * 2 ** failed++, 15000)); } // the glasses are away or in their case
-    await rest(moves ? Math.max(60, Math.min(600, cost)) : 200);
+    await (moves ? rest(Math.max(60, Math.min(600, cost))) : Promise.race([rest(mood === "gone" && view.mood === "gone" ? 5000 : 200), new Promise(done => wake = done)]));
   }
 }
 
@@ -313,31 +321,48 @@ async function listen(place = "", pressed = false) {
   const late = setTimeout(() => { if (talk === own && !own.opened) line.close(); }, 6000);
   line.onopen = () => { own.opened = Date.now() - own.began; line.send("mine"); if (pressed) line.send("pressed"); };
   line.onmessage = ({ data }) => {
-    const { partial, final, error, other } = JSON.parse(data);
+    const { partial, final, error, other, nothing } = JSON.parse(data);
     if (talk !== own) return;
     if (error) { endTalk("ears away"); return trouble(error); }
+    if (own.done && (other || nothing)) return unheard(own, other);
     if (other) { own.others = (own.others ?? 0) + 1; talk.words = flow ? "" : "(Someone else spoke)"; return draw(); }
-    if (partial ?? final) { clearTimeout(silence); talk.words = partial ?? final; lastChange = Date.now(); draw(); }
-    if (final) {
-      const words = final.trim();
-      own.heard = true;
-      endTalk("", true);
-      if (BYE.test(words.toLowerCase().replace(/[.,!?]+/g, ""))) { flow = false; return goHome(); }
-      if (flow && since > TOGETHER_MS && !/cauta/i.test(words)) return say(words, { overheard: Math.round(since / 1000) }); // perhaps it was meant for somebody else
-      if (words) place ? guide(words.replace(/^(take me |guide me |go )?to /i, "").replace(/[.?!]+$/, ""), place) : say(words);
-    }
+    if (partial ?? final) { clearTimeout(silence); talk.words = own.said = partial ?? final; lastChange = Date.now(); draw(); }
+    if (final) own.take(final);
+  };
+  own.take = final => {
+    const words = final.trim();
+    own.heard = true;
+    endTalk(own.done ? "done" : "", true);
+    if (BYE.test(words.toLowerCase().replace(/[.,!?]+/g, ""))) { flow = false; return goHome(); }
+    if (flow && !own.done && since > TOGETHER_MS && !/cauta/i.test(words)) return say(words, { overheard: Math.round(since / 1000) }); // perhaps it was meant for somebody else
+    if (words) place ? guide(words.replace(/^(take me |guide me |go )?to /i, "").replace(/[.?!]+$/, ""), place) : say(words);
   };
   line.onclose = () => {
     clearTimeout(silence); clearTimeout(late);
     if (talk !== own) return;
+    if (own.done) return unheard(own);
     endTalk(own.opened === undefined ? "no line" : "line closed");
     if (own.opened === undefined) { flow = false; trouble("I can't reach your Pi to hear you. Is Tailscale on?"); }
   };
   draw();
   if (!await needMicrophone()) await needMicrophone(true); // if that fails too, watchMicrophone goes on trying
 }
+// A press while you talk says "I am done". The ears wait for a silence, and in a noisy place there is none, so until 0.4.3
+// people pressed and their words were thrown away. Nothing said yet: the press means "stop". Pressing twice throws it away.
+function doneTalking() {
+  const own = talk, spoke = own.said || own.pressed && own.pieces && Date.now() - own.began > 1500;
+  if (own.done) return;
+  if (!spoke || own.line.readyState !== WebSocket.OPEN) { flow = false; return endTalk("stopped"); }
+  own.done = true; own.line.send("done"); draw();
+  setTimeout(() => { if (talk === own) unheard(own); }, 4000);
+}
+function unheard(own, other = false) { // the ears made no sentence of it: the words you saw are good enough, if there are any
+  if (own.said && !other) return own.take(own.said);
+  flow = false; endTalk(other ? "somebody else" : "no words");
+  if (own.peak > 8000) tell(other ? "That sounded like somebody else.\nPress and say it again." : "I heard you, but no words.\nPress and say it again.");
+}
 // How a listening went, in numbers and never in words, so that "it does not hear me" can be looked into on the Pi.
-const note = facts => { if (key && !lost) send("/note", "POST", { version: VERSION, ...facts }).catch(() => { }); };
+const note = async facts => !!key && !lost && send("/note", "POST", { version: VERSION, ...facts }).then(reply => reply.ok, () => false);
 const BYE = /^((ok|okay|alright|thanks|thank you|cauta|and|so|well) )*(stop listening|stop|good ?bye|bye( bye)*|good ?night|see you( later| soon| tomorrow)?|that's (all|it)|that is all|go to sleep)( (cauta|thanks|thank you|now|for now))*$/;
 const talkOn = () => { flow = true; spokeAt = Date.now(); listen("", true); };
 function carryOn() { // listen again as soon as the answer is there and nothing else is open
@@ -346,7 +371,7 @@ function carryOn() { // listen again as soon as the answer is there and nothing 
 }
 function endTalk(why = "", keepIt = false) {
   const { line } = talk ?? {};
-  if (talk) note({ why, ms: Date.now() - talk.began, opened: talk.opened, first: talk.first, pieces: talk.pieces, peak: talk.peak, pressed: talk.pressed, heard: !!talk.heard, others: talk.others ?? 0, role: talk.role, hidden: document.hidden, retries });
+  if (talk) note({ why, ms: Date.now() - talk.began, opened: talk.opened, first: talk.first, pieces: talk.pieces, peak: talk.peak, pressed: talk.pressed, heard: !!talk.heard, others: talk.others ?? 0, role: talk.role, hidden: document.hidden, retries, words: !!talk.said });
   talk = null;
   needMicrophone();
   line?.close();
@@ -579,11 +604,13 @@ async function talkMenu() {
 }
 const settingsMenu = () => open("Settings", [
   { name: "Cauta sees through", note: facts.eyes === "room" ? "room camera" : "phone", act: () => eyes(facts.eyes === "room" ? "phone" : "room") },
-  { name: "Clock while quiet", note: settings.clock ? "on" : "off", act: () => { settings.clock = !settings.clock; keep("settings", settings); menus.pop(); settingsMenu(); menus.at(-1).at = 1; draw(); } },
+  { name: "While quiet", note: settings.clock ? "a small clock" : "an empty screen", act: () => { settings.clock = !settings.clock; keep("settings", settings); menus.pop(); settingsMenu(); menus.at(-1).at = 1; draw(); } },
+  { name: "Battery", note: worn.battery ? [`${worn.battery}%`, lasts()?.until].filter(Boolean).join(", ") : "not known yet", act: () => tell(batteryTold()) },
   { name: "Leave Cauta", act: () => bridge.shutDownPageContainer(1) },
 ]);
 const GUIDE = { title: "Guide", text: `Press: talk to me. I go on listening after every
 answer, until you press again or say "that's all".
+Press while you talk: I am done, answer me.
 Turn: pages and lists. On the start page it opens the menu.
 Press twice: one step back.
 Hold: the menu, from anywhere. The glasses' own menu has my main things too.
@@ -604,7 +631,7 @@ async function press() {
   if (problem) { problem = ""; lastChange = Date.now(); return draw(); }
   if (mine) { const { act } = mine; mine = null; if (yes) act(); return draw(); }
   if (now.ask) { const { id } = now.ask; now.ask = null; draw(); await send(`/approve/${id}/${yes ? "yes" : "no"}`, "POST").catch(() => { }); return; }
-  if (talk) { flow = false; return endTalk(); }
+  if (talk) return doneTalking();
   if (now.note && now.note !== noteSeen) { noteSeen = now.note; lastChange = Date.now(); return draw(); }
   if (reader) return key && talkOn();
   if (music) { lastChange = Date.now(); return music.connected ? musicKey("toggle") : music.paired || music.open || music.problem || music.asking ? undefined : musicKey("connect"); }
@@ -636,7 +663,7 @@ function twice() {
   lastChange = Date.now(); touchedAt = performance.now();
   if (problem) { problem = ""; return draw(); }
   if (mine) { mine = null; return draw(); }
-  if (talk) { flow = false; return endTalk(); }
+  if (talk) { flow = false; return endTalk("thrown away"); }
   if (now.ask) { yes = false; return press(); }
   if (reader) { reader = null; page = 0; return draw(); }
   if (music) { music = null; return draw(); }
@@ -683,8 +710,40 @@ bridge.onEvenHubEvent(event => {
   else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; shown = {}; painted = {}; failed = 0; glance(); draw(); needMicrophone(true); } // back in front: ask at once
   else if ([5, 6, 7].includes(kind)) { flow = false; if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
 });
-const power = state => { const battery = state?.batteryLevel ?? worn.battery; if (battery !== worn.battery) { worn = { battery }; draw(); } };
+
+// ---- The battery of the glasses ----
+
+// Every new percent goes to the Pi as one line of numbers, with what Cauta did since the last one: seconds awake, seconds
+// with something in view, seconds of microphone, pictures and texts sent. So it can be seen what costs battery.
+const power = async state => {
+  const { batteryLevel: battery, isCharging: charging = false, isInCase: inCase = false } = state ?? {};
+  if (!(battery > 0) || battery === worn.battery && charging === worn.charging) return;
+  worn = { battery, charging };
+  if (!charge || charging || inCase || battery > charge.last + 2) charge = { at: Date.now(), from: battery };
+  charge.last = battery; keep("charge", charge);
+  draw();
+  const told = spent;
+  if (await note({ why: "battery", battery, charging, inCase, ...Object.fromEntries(Object.entries(told).map(([name, much]) => [name, Math.round(much)])), clock: settings.clock })) spent = nothingSpent();
+};
+function count() {
+  const seconds = Math.min(5, (Date.now() - countedAt) / 1000); // more than that: the phone had put the page to sleep
+  countedAt = Date.now(); spent.awake += seconds;
+  if (view.mood !== "gone") spent.lit += seconds;
+  if (microphone) spent.mic += seconds;
+}
+function lasts() { // how fast it went since the charger, and until when that would last; nothing before it can be told
+  const hours = (Date.now() - charge?.at) / 3600000, used = charge?.from - worn.battery;
+  if (!(hours > .5 && used >= 4)) return null;
+  const left = worn.battery / used * hours, end = new Date(Date.now() + left * 3600000);
+  return { rate: used / hours, until: left > 20 ? "more than a day" : `until about ${two(end.getHours())}:${two(Math.floor(end.getMinutes() / 15) * 15)}` };
+}
+function batteryTold() {
+  if (!worn.battery) return "Your glasses have not told me their battery yet.";
+  const pace = lasts(), since = charge && new Date(charge.at);
+  return `Your glasses: ${worn.battery}%${worn.charging ? ", charging" : ""}.\n${pace ? `${charge.from}% at ${two(since.getHours())}:${two(since.getMinutes())}, so ${pace.rate.toFixed(1)}% an hour.\nAt this pace: ${pace.until}.` : "How long that lasts I can say after half an hour of wearing them."}`;
+}
 bridge.onDeviceStatusChanged?.(power);
+const askPower = () => Promise.resolve(bridge.getDeviceInfo?.()).then(info => power(info?.status), () => { });
 
 // ---- By itself ----
 
@@ -702,14 +761,15 @@ setInterval(() => {
   if (!talk && !menus.length && now.mood === "done" && awayAt !== now.number && Date.now() - lastChange > 60000) { awayAt = now.number; } // read long ago
   if ((menus.length || music) && !reader && Date.now() - lastChange > 60000) { menus = []; music = null; }
   if (view.plan === "home" && Date.now() - glancedAt > 60000) glance();
+  count();
   carryOn();
   watchMicrophone();
   draw();
 }, 1000);
 let glancedAt = 0;
 const glance = () => key && (glancedAt = Date.now()) && got("/glance").then(found => { facts = found; draw(); }, () => { });
-setInterval(glance, 5 * 60 * 1000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) glance(); }); // perhaps you come from the Cauta app, which has just told its battery
+setInterval(() => { askPower(); if (view.mood !== "gone") glance(); }, 5 * 60 * 1000); // while quiet nobody sees the news; the start page asks as it opens
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { glance(); onPhone(); } }); // perhaps you come from the Cauta app, which has just told its battery
 
 // ---- On the phone's screen: signing in, and what this is ----
 
@@ -768,5 +828,5 @@ byId("sign-in").onsubmit = async event => {
   lastChange = Date.now(); glance(); draw();
 };
 
-draw(); Promise.resolve(bridge.getDeviceInfo?.()).then(info => power(info?.status), () => { }); keeper.start().then(draw); follow(); paintAlong(); readAlong(); glance();
+draw(); askPower(); keeper.start().then(draw); follow(); paintAlong(); readAlong(); glance();
 if (pretend) globalThis.cauta = { keeper, look, guide, say, write, get way() { return way; }, far };

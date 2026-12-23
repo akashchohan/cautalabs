@@ -196,7 +196,9 @@ async def glasses_music(request: web.Request) -> web.Response:
 
 
 async def glasses_note(request: web.Request) -> web.Response:
-    glasses.keep_note(request.app[RECORDINGS].folder.parent / "glasses.log", dict(await request.json()))
+    said = dict(await request.json())
+    name = "glasses-battery.log" if said.get("why") == "battery" else "glasses.log"
+    glasses.keep_note(request.app[RECORDINGS].folder.parent / name, said)
     return web.json_response({})
 
 
@@ -1143,8 +1145,8 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 if message.data in ("mute", "unmute"):
                     deaf["muted"] = message.data == "mute"
                     continue
-                if message.data in ("pressed", "role self", "role other", "role unknown"):  # the glasses: a press, and who speaks now
-                    ears.send(number, {"pressed": True} if message.data == "pressed" else {"role": message.data[5:]})
+                if message.data in ("pressed", "done", "role self", "role other", "role unknown"):  # the glasses: a press before and after a sentence, and who speaks now
+                    ears.send(number, {"role": message.data[5:]} if message.data.startswith("role") else {message.data: True})
                     continue
                 if message.data == "mine":  # you pressed the button here
                     take_floor(request.app, page, FLOOR_SECONDS)

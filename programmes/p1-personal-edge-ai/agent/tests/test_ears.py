@@ -66,6 +66,16 @@ class NameTest(unittest.TestCase):
         heard.set_result("Hey, Kota.")
         self.assertEqual(says("Hey", 0.22, SimpleNamespace(start=lambda *_: heard)).get("other"), None)
 
+    def test_a_press_ends_the_sentence(self):
+        listener = ears.Listener.__new__(ears.Listener)
+        listener.stream, listener.closed, listener.quiet, listener.reading = None, 0, 0.0, MagicMock()
+        self.assertEqual(listener.done(), [{"nothing": True}])  # nobody spoke
+        listener.stream = MagicMock()
+        listener._finish = lambda: [{"final": "What time is it", "early": listener.reading}]
+        self.assertEqual(listener.done(), [{"final": "What time is it", "early": None}])  # and a reading from a dip is not used
+        listener._finish = list
+        self.assertEqual(listener.done(), [{"nothing": True}])  # a noise without words
+
     def test_the_ears_close_while_the_owners_copy_speaks(self):
         listener = ears.Listener.__new__(ears.Listener)
         listener.owner, listener.learning, listener.windows, listener.heard, listener.closed, listener.silent = 1, False, 7, 0, 0, 0

@@ -15,7 +15,7 @@ function paint() {
     if (box.picture) { pen.drawImage(box.picture, box.xPosition * 2, box.yPosition * 2, box.width * 2, box.height * 2); pen.globalCompositeOperation = "multiply"; pen.fillRect(box.xPosition * 2, box.yPosition * 2, box.width * 2, box.height * 2); pen.globalCompositeOperation = "source-over"; }
     const inside = (box.paddingLength ?? 0) + (box.borderWidth ?? 0);
     if (box.borderWidth) { pen.strokeStyle = `rgba(61,238,124,${box.borderColor / 15})`; pen.lineWidth = box.borderWidth * 2; pen.beginPath(); pen.roundRect(box.xPosition * 2 + 1, box.yPosition * 2 + 1, box.width * 2 - 2, box.height * 2 - 2, box.borderRadius * 2); pen.stroke(); }
-    (box.content ?? "").split("\n").forEach((line, i) => pen.fillText(line, (box.xPosition + inside) * 2, (box.yPosition + inside + i * 27) * 2 + 3));
+    (box.content ?? "").split("\n").forEach((line, i) => { pen.globalAlpha = .3 + .7 * (box.textColor ?? 4) / 4; pen.fillText(line, (box.xPosition + inside) * 2, (box.yPosition + inside + i * 27) * 2 + 3); pen.globalAlpha = 1; });
   }
 }
 function lay({ containerTotalNum, textObject = [], imageObject = [], menuObject }) {
@@ -38,7 +38,7 @@ function lay({ containerTotalNum, textObject = [], imageObject = [], menuObject 
 const pretend = globalThis.pretend = {
   slow: 100, // how long one picture takes, in milliseconds
   refuse: 0, switched: [], // how often the microphone does not start, and what it was told
-  wrong: [], calls: 0, pictures: 0, microphone: false, left: false, screen,
+  wrong: [], calls: 0, pictures: 0, texts: 0, microphone: false, left: false, screen,
   away: false, menu: [], // away: the glasses are in their case
   send: kind => tell("sysEvent", { eventType: kind || undefined, eventSource: 2 }),
   double: kind => { pretend.send(kind); tell("textEvent", { eventType: kind || undefined, containerID: 2, containerName: "body" }); }, // one press, reported twice
@@ -55,7 +55,7 @@ const slowly = async (ms, act) => { must(!busy || ms < 0, "two changes at once")
 const app = {
   createStartUpPageContainer: async wish => made ? 1 : lay(wish) ? (made = true, 0) : 3,
   rebuildPageContainer: async wish => lay(wish),
-  textContainerUpgrade: ({ containerID, containerName, content }) => slowly(-60, () => {
+  textContainerUpgrade: ({ containerID, containerName, content, textColor }) => slowly(-60, () => {
     if (pretend.away) return false;
     const box = boxes.get(containerID);
     must(box?.containerName === containerName && box.content !== undefined, "no such text");
@@ -63,7 +63,8 @@ const app = {
     must(content.split("\n").length * 27 <= box.height + 27, `too many lines in ${containerName}`);
     pen.font = "400 42px ui-rounded, system-ui";
     for (const line of content.split("\n")) must(pen.measureText(line).width <= (box.width - 2 * (box.paddingLength ?? 0)) * 2, `too wide: ${line}`);
-    box.content = content; paint(); return true;
+    must(textColor === undefined || textColor >= 0 && textColor <= 4, "text brightness"); pretend.texts++;
+    box.content = content; box.textColor = textColor ?? box.textColor; paint(); return true;
   }),
   updateImageRawData: async ({ containerID, imageData }) => {
     if (pretend.away) return "sendFailed";
