@@ -157,6 +157,13 @@ final class Pi: @unchecked Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    func keep(_ words: String, in file: String) async throws {
+        var ask = request("memory/file", "PUT", ["name": file])
+        ask.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        ask.httpBody = Data(words.utf8)
+        try Pi.check(try await web.data(for: ask).1)
+    }
+
     private func socket(_ wish: URLRequest) -> URLSessionWebSocketTask {
         var ask = wish
         var parts = URLComponents(url: ask.url!, resolvingAgainstBaseURL: false)!

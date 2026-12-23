@@ -10,10 +10,12 @@ struct Turn: Identifiable, Equatable {
     var question: String
     var answer = ""
     var photo: Data?
+    var fromCauta = false // it took the photo, not you
     var time = Date.now
+    var done: Date? // when the answer was complete
     var writing = false
     var lost: Bool? // it never reached the Pi
-    static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.lost == b.lost && a.answer == b.answer && a.writing == b.writing && a.photo == b.photo }
+    static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.lost == b.lost && a.answer == b.answer && a.writing == b.writing && a.photo == b.photo && a.time == b.time && a.done == b.done }
 }
 
 struct Question: Identifiable, Equatable {
@@ -65,7 +67,7 @@ final class Cauta {
     @ObservationIgnored private let gate = Gate()
     @ObservationIgnored private var line: URLSessionWebSocketTask?
     @ObservationIgnored private var knowsVoice = false
-    @ObservationIgnored private var choices: [String: String] = [:]
+    private(set) var choices: [String: String] = [:] // shared with the Mac app and every browser
     @ObservationIgnored private var lastTalk = Date.distantPast
     @ObservationIgnored private var cutInAt = Date.distantPast
     @ObservationIgnored private var sentAt = Date.distantPast
@@ -118,6 +120,7 @@ final class Cauta {
             knowsVoice = status?["knows_voice"] as? Bool ?? false
             try await refresh()
             trouble = ""
+            useChoices()
         } catch { failed(error) }
         await Reminders.sync(with: pi)
     }
@@ -129,10 +132,25 @@ final class Cauta {
             guard let number = item["id"] as? Int, let text = item["text"] as? String else { return nil }
             var turn = old[number] ?? Turn(number: number, question: text)
             turn.answer = (item["result"] as? [String: Any])?["text"] as? String ?? ""
-            if let at = item["received_at"] as? String, let time = Reminders.time(at, world: true) { turn.time = time }
+            if let at = item["received_at"] as? String, let time = Reminders.time(at, world: true) {
+                turn.time = time
+                let took = (item["steps"] as? [[String: Any]])?.reduce(0) { $0 + ($1["ms"] as? Double ?? 0) } ?? 0
+                turn.done = turn.done ?? time.addingTimeInterval(took / 1000)
+            }
             return turn
         } + unsent
         Kept.write(turns)
+    }
+
+    /// The voice, how loud, how fast: at once here, and through the Pi on every other device.
+    func choose(_ name: String, _ value: String) {
+        choices[name] = value
+        useChoices()
+        Task { do { try await pi.tell("page", "PUT", [name: value]) } catch { failed(error) } }
+    }
+    private func useChoices() {
+        sound.speed(Float(choices["pace"].flatMap(Double.init) ?? 1) * 1.02)
+        turnTo(1)
     }
 
     private func lookAhead() async {
@@ -176,7 +194,7 @@ final class Cauta {
     }
 
     private func heardNews(_ item: [String: Any]) async {
-        if let new = item["choices"] as? [String: String] { choices.merge(new) { $1 }; return }
+        if let new = item["choices"] as? [String: String] { choices.merge(new) { $1 }; return useChoices() }
         if let job = item["phone"] as? [String: Any], let number = job["id"] as? Int { return await pi.answer(number, await Hands.work(job)) }
         if item["chat"] != nil { try? await refresh(); return }
         guard let text = item["text"] as? String else { return }
@@ -215,8 +233,7 @@ final class Cauta {
         gate.muted = false
         awake()
         lastTalk = .now
-        sound.speed(Float(choices["pace"].flatMap(Double.init) ?? 1) * 1.02)
-        turnTo(1)
+        useChoices()
         connect()
         watchClock()
         setNote("Listening")
@@ -548,13 +565,13 @@ final class Cauta {
                     if aloud { say(question!.text) }
                     if UIApplication.shared.applicationState != .active { await Reminders.tell("Yes or no? \(question!.text)") }
                 case "approved": question = nil
-                case "photo": turn.photo = (item["data"] as? String).flatMap { Data(base64Encoded: $0) }; update()
+                case "photo": turn.fromCauta = true; turn.photo = (item["data"] as? String).flatMap { Data(base64Encoded: $0) }; update()
                 case "words":
                     soFar += item["text"] as? String ?? ""
                     let words = Rules.split(soFar).words
                     turn.answer = soFar
                     update()
-                    if aloud { cutter.next(in: words, last: false).forEach(say) }
+                    if aloud { cutter.next(in: words, last: false).forEach(say) } else if shown { Touch.word() }
                 case "done":
                     over = true
                     if soFar.isEmpty { soFar = ((item["command"] as? [String: Any])?["result"] as? [String: Any])?["text"] as? String ?? "" }
@@ -570,11 +587,13 @@ final class Cauta {
             turn.answer += turn.answer.isEmpty ? "I couldn't reach your Pi. Is Tailscale switched on?" : "\n\nThe connection broke off here."
         }
         turn.writing = false
+        turn.done = .now
         busy = false
         question = nil
         cutAt = ""
         if ignored { turns.removeAll { $0.id == turn.id }; hears = "" } else {
             update()
+            if !aloud, turn.lost != true { Touch.breath() }
             lastTalk = .now
             answered = Rules.readable(Rules.split(soFar).words)
             if !aloud { tells = "" }
@@ -601,9 +620,12 @@ final class Cauta {
 
     // MARK: Speaking
 
-    private var voice: (kind: String, speaker: String) {
-        let parts = (choices["voice"] ?? "natural-vox-me").split(separator: "-").map(String.init)
-        guard parts.first == "natural" else { return ("vox", "me") }
+    private var voice: (kind: String, speaker: String) { Cauta.voice(choices["voice"] ?? "natural-vox-3") }
+    /// One sentence in any voice, to compare them.
+    func speech(_ words: String, in name: String) -> Speech { let voice = Cauta.voice(name); return pi.speech(words, voice: voice.kind, speaker: voice.speaker) }
+    private static func voice(_ name: String) -> (kind: String, speaker: String) {
+        let parts = name.split(separator: "-").map(String.init)
+        guard parts.first == "natural" else { return ("vox", "3") }
         return (parts.count > 1 ? parts[1] : "", parts.count > 2 ? parts[2] : "")
     }
 
@@ -685,11 +707,12 @@ final class Cauta {
 private enum Kept {
     private static let file = URL.cachesDirectory.appending(path: "talk.json")
     static func read() -> [Turn] {
+        func at(_ row: [String], _ n: Int) -> Date? { row.count > n ? Double(row[n]).map(Date.init(timeIntervalSince1970:)) : nil }
         guard let data = try? Data(contentsOf: file), let rows = try? JSONDecoder().decode([[String]].self, from: data) else { return [] }
-        return rows.compactMap { $0.count == 3 ? Turn(number: Int($0[0]) ?? 0, question: $0[1], answer: $0[2]) : nil }
+        return rows.compactMap { $0.count > 3 ? Turn(number: Int($0[0]) ?? 0, question: $0[1], answer: $0[2], time: at($0, 3) ?? .now, done: at($0, 4)) : nil }
     }
     static func write(_ turns: [Turn]) {
-        let data = try? JSONEncoder().encode(turns.suffix(12).map { ["\($0.number)", $0.question, $0.answer] })
+        let data = try? JSONEncoder().encode(turns.suffix(12).map { ["\($0.number)", $0.question, $0.answer, "\($0.time.timeIntervalSince1970)", "\(($0.done ?? $0.time).timeIntervalSince1970)"] })
         try? data?.write(to: file, options: [.atomic, .completeFileProtection])
     }
 }

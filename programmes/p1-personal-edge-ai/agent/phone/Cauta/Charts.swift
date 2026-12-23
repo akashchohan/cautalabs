@@ -75,11 +75,11 @@ struct DrawingView: View {
                     if numbers { table(drawing) }
                 }
             }
-            .padding(20).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .transition(.opacity.combined(with: .scale(0.97)))
         } else if writing {
             Label("Drawing", systemImage: "chart.xyaxis.line").font(.small).foregroundStyle(Color.soft).symbolEffect(.pulse)
-                .frame(maxWidth: .infinity, minHeight: 150).glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .frame(maxWidth: .infinity, minHeight: 150).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         } else {
             ScrollView(.horizontal) { Text(text).font(.callout.monospaced()).textSelection(.enabled).padding(16) }.background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
@@ -108,7 +108,7 @@ struct DrawingView: View {
             .chartXAxis { AxisMarks(values: marks(places)) { mark in AxisValueLabel(anchor: mark.index == 0 ? .topLeading : mark.as(Int.self) == places.count - 1 ? .topTrailing : .top) { if let place = mark.as(Int.self), places.indices.contains(place) { Text(places[place]).font(.cauta(.caption1, .regular)).lineLimit(1).fixedSize() } } } }
             .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { mark in AxisGridLine().foregroundStyle(.secondary.opacity(0.18)); AxisValueLabel { if let value = mark.as(Double.self) { Text(drawing.tell(value)).font(.cauta(.caption1, .regular)) } } } }
             .chartXSelection(value: $touched.animation(.snappy))
-            .sensoryFeedback(.selection, trigger: touched)
+            .onChange(of: touched) { Touch.step() }
             .frame(height: 220)
         }
     }

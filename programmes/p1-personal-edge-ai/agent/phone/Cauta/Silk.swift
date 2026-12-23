@@ -16,9 +16,15 @@ extension Font {
     UITextField.appearance(whenContainedInInstancesOf: [UISearchBar.self]).defaultTextAttributes = [.font: UIFont.cauta(18, .medium), .foregroundColor: UIColor.label]
 }
 
+extension Color {
+    /// Under what Cauta says: a little lighter than the page, in the dark and in the light.
+    static let card = Color(UIColor { UIColor(white: 1, alpha: $0.userInterfaceStyle == .dark ? 0.08 : 0.72) })
+}
+
 extension Animation {
     /// Slow to stop and without a bounce, like silk.
     static let silk = Animation.spring(duration: 0.6, bounce: 0)
+    static let panel = Animation.spring(duration: 0.42, bounce: 0.06)
     static let glide = Animation.spring(duration: 0.7, bounce: 0.12)
 }
 
@@ -27,7 +33,7 @@ struct Soft: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.scaleEffect(configuration.isPressed ? 0.93 : 1).opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.spring(duration: 0.35, bounce: 0.3), value: configuration.isPressed)
-            .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: configuration.isPressed) { _, pressed in pressed }
+            .onChange(of: configuration.isPressed) { _, pressed in if pressed { Touch.tap() } }
     }
 }
 

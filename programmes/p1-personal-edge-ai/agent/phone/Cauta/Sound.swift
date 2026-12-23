@@ -79,6 +79,7 @@ final class Sound: @unchecked Sendable {
             try? session.setPreferredSampleRate(48_000)
             try? session.setPreferredIOBufferDuration(0.02)
         }
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true) // else the phone never taps while it listens
         try session.setActive(true)
     }
 

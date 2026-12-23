@@ -268,7 +268,7 @@ struct TalksView: View {
             }.defaultScrollAnchor(.bottom).padding(.top, 14)
                 .mask { VStack(spacing: 0) { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 40); Color.black } }
             HStack(spacing: 34) {
-                button(talks.marks > 0 ? "star.fill" : "star", talks.marks > 0 ? "\(talks.marks) marked" : "Mark", .primary) { talks.mark() }.sensoryFeedback(.impact, trigger: talks.marks)
+                button(talks.marks > 0 ? "star.fill" : "star", talks.marks > 0 ? "\(talks.marks) marked" : "Mark", .primary) { talks.mark(); Touch.go() }
                 button("stop.fill", "Stop and save", .red) { talks.end() }
             }.padding(.bottom, 14).padding(.top, 8)
         }
