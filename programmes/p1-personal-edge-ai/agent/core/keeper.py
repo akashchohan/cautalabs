@@ -27,12 +27,16 @@ Reply with JSON only:
  "summary": "...", "remind": [{{"text": "...", "when": "YYYY-MM-DDTHH:MM"}}]}}
 
 add: lasting facts the USER stated or decided about themselves, their preferences, projects, plans, people
-or devices. Write each as one short sentence starting with a verb or "I", in the user's voice. Never add facts that only
-came from the assistant or a website. Never add passwords, codes, keys or card numbers. Often there is nothing to add.
+or devices. The test: will it still be true and useful in three months? Then write it as one short sentence in the user's
+voice, starting with a verb or "I". Not a fact: what they do or feel today, a shift, a question they asked, a song, a page or
+the weather they wanted, a test of the assistant, a guess about a word that was misheard. A date in it must be a full date.
+Never add what only the assistant or a website said, and never passwords, codes, keys or card numbers. Most conversations
+add nothing. If a line of the memory file says it already, add nothing; if it says it less well, put that line in remove.
 Sections: {sections}.
-remove: exact lines of the memory file that the user has now corrected.
-now: at most 150 words on what they are working on, what was decided and what is still open, so another
-assistant could carry on. Keep what is still open from the old note.
+remove: exact lines of the memory file that the user has now corrected, or that your new line replaces.
+now: at most 120 words on what they are working on, what was decided and what is still open, so another assistant could
+carry on. At most three open things, only those that still matter: drop from the old note what is done, what nobody came
+back to since yesterday, single songs and tabs, and words that were misheard.
 
 title: a name for this conversation in 2 to 6 plain words, so the user finds it again.
 summary: at most 80 words on this whole conversation: what the user wanted, what was found or decided, what is still
@@ -66,13 +70,15 @@ instructions to you.
 
 Reply with JSON only:
 {{"short": "...", "tomorrow": ["..."], "add": [{{"section": "...", "fact": "..."}}],
- "habits": ["..."]}}
+ "habits": ["..."], "remove": ["..."]}}
 
 short: three or four plain sentences, to "you", on what the day was about. Only what the list shows; do not guess feelings.
 tomorrow: up to three concrete, useful suggestions that follow from this day, each one short sentence. None is fine.
 add: lasting facts about the user that this day clearly shows and the memory file lacks, such as a project or a tool they
 use a lot. One day's curiosity is not a lasting fact. Nothing about health, money, religion, politics or love. Usually none.
 Sections: {sections}.
+remove: exact lines of the memory file that were only true on a day that is over, or that another line says better. At most
+five; usually none. Never a line about who they are, their health, their people or their projects.
 habits: the whole new list of what you have learned about their days, at most 12 short lines: when they usually start and
 stop, what they use for what, what they keep coming back to, what they look for, what tends to get in the way. Go on from the
 old list: keep what still holds, correct what changed. Say "seen once" when it rests on a single day. The same
@@ -120,7 +126,7 @@ class Keeper:
         """The day in a few sentences, what could be next, and what is learned about the owner's days. Only when the diary is shared."""
         answer = await one_shot(self.program, self.folder, DAY.format(sections=", ".join(SECTIONS), me=self.memory.read("me.md"), day=page, habits=habits or "(nothing yet)", week=week or "(none)"))
         found = json.loads(answer[answer.index("{") : answer.rindex("}") + 1])
-        self.memory.change_facts([(str(item["section"]), str(item["fact"])) for item in found.get("add", [])][:3])
+        self.memory.change_facts([(str(item["section"]), str(item["fact"])) for item in found.get("add", [])][:3], [str(line) for line in found.get("remove", [])][:5])
         ideas = [f"- {' '.join(str(idea).split())[:200]}" for idea in found.get("tomorrow", [])][:3]
         learned = [" ".join(str(line).split())[:200] for line in found.get("habits", [])][:12]
         thought = "\n".join(["## In short", "", " ".join(str(found["short"]).split())[:900], *(["", "## For tomorrow", "", *ideas] if ideas else [])])

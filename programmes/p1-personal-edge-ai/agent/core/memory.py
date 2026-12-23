@@ -19,6 +19,7 @@ from core.store import Store
 SECTIONS = ("Who I am", "Preferences", "Projects and plans", "People", "Other")
 EMPTY = "# About me\n\n" + "\n".join(f"## {section}\n" for section in SECTIONS)
 LONGEST_FILE = 200_000
+COMMON = frozenset("the and for with that this what when where who how was were did does about have has had you your from are can could would should tell show know".split())
 GOOD_NAME = re.compile(r"[\w][\w .,'()-]{0,80}\.(md|txt|csv)")
 
 
@@ -78,19 +79,21 @@ class Memory:
         gone = {_plain(line) for line in remove}
         kept = [line for line in lines if not (line.startswith("- ") and _plain(line) in gone)]
         changes = len(lines) - len(kept)
-        known = {_plain(line) for line in kept}
+        known = {_words(line) for line in kept if line.startswith("- ")}
         for section, fact in add:
             fact = " ".join(fact.split())[:400]
-            if not fact or _plain(fact) in known:
-                continue
+            if not fact or _words(fact) in known:
+                continue  # the same words again, perhaps in another order; what only looks alike is left to the model
             heading = f"## {section if section in SECTIONS else 'Other'}"
             if heading not in kept:
                 kept += ["", heading]
             place = kept.index(heading) + 1
-            while place < len(kept) and kept[place].startswith("- "):
+            while place < len(kept) and not kept[place].startswith("## "):
                 place += 1
+            while not kept[place - 1].strip():  # after the last line of this part, not after the empty one below it
+                place -= 1
             kept.insert(place, f"- {fact}")
-            known.add(_plain(fact))
+            known.add(_words(fact))
             changes += 1
         if changes:
             self._save("me.md", "\n".join(kept) + "\n")
@@ -145,13 +148,16 @@ class Memory:
         for turn in self.store.search(words):
             when = datetime.fromisoformat(turn["received_at"]).astimezone().strftime("%Y-%m-%d %H:%M")
             found.append(f"[{when}] User: {turn['text'][:500]}\n{turn['who']}: {turn['answer'][:900]}")
-        wanted = [w.lower() for w in re.findall(r"\w{3,}", words)]
+        wanted = {w for w in re.findall(r"\w{3,}", words.lower()) if w not in COMMON}
+        files = []
         for file in self.list():
-            if file["name"].startswith("files/"):
-                text = self.read(file["name"])
-                hits = [line for line in text.splitlines() if any(w in line.lower() for w in wanted)]
-                if hits or any(w in file["name"].lower() for w in wanted):
-                    found.append(f"[file {file['name']}]\n" + "\n".join(hits[:5]))
+            if file["name"].startswith("files/") and wanted:
+                lines = [(sum(w in line.lower() for w in wanted), line) for line in self.read(file["name"]).splitlines()]
+                best = sorted((line for line in lines if line[0]), key=lambda line: -line[0])[:6]  # the lines that fit best first
+                fits = max([line[0] for line in best], default=0) + 2 * sum(w in file["name"].lower() for w in wanted)
+                if fits:
+                    files.append((fits, f"[file {file['name']}]\n" + "\n".join(line for _, line in best)))
+        found = [text for _, text in sorted(files, key=lambda file: -file[0])[:4]] + found
         return "\n\n".join(found)[:12_000] or "Nothing found. Try other words, or read a file from days/."
 
     # ---- Inside ----
@@ -176,6 +182,10 @@ class Memory:
         if old := self._text(name):
             when = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             (self.folder / ".old" / f"{when} {name.replace('/', ' ')}").write_text(old)
+
+
+def _words(line: str) -> frozenset[str]:
+    return frozenset(_plain(line).split()) - {"i", "a", "an", "the", "am", "is", "my"}
 
 
 def _plain(line: str) -> str:

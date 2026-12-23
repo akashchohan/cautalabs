@@ -1075,6 +1075,17 @@ class CoreTest(AioHTTPTestCase):
         reply = await self.client.get("/memory/file", params={"name": "me.md"})
         self.assertIn("I like tea.", await reply.text())
 
+    async def test_facts_are_kept_once_and_files_are_found(self):
+        memory = self.client.app[MEMORY]
+        memory.write("me.md", "# About me\n\n## People\n- Mina is my sister.\n\n## Other\n- I have a lamp.\n")
+        added = [("People", "My sister is Mina."), ("People", "Nina is my sister."), ("Other", "I do not have a lamp.")]
+        self.assertEqual(memory.change_facts(added), 2)  # the same words again are nothing new; another name or a "not" is
+        self.assertIn("- Mina is my sister.\n- Nina is my sister.\n\n## Other", memory.read("me.md"))
+        memory.write("files/Holiday.md", "The boat leaves at nine.\nThe hotel is by the sea.")
+        memory.write("files/Work.md", "The report about the thermal satellite model is due in May.")
+        self.assertTrue(memory.search("what did I say about the thermal model").startswith("[file files/Work.md]"))
+        self.assertNotIn("Holiday", memory.search("what about the thermal model"))
+
     async def test_memory_is_noted_after_a_conversation(self):
         await self.log_in()
         with patch("core.keeper.QUIET_SECONDS", 0):
