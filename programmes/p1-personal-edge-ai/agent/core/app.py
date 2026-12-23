@@ -37,6 +37,7 @@ from core.faces import FaceProblem, Faces, in_words
 from core.phone import Phone, PhoneError
 from core.recordings import ENOUGH, Microphone, Recordings
 from core.reminders import Reminders, quick
+from core.remote import Remote, RemoteProblem
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
@@ -69,6 +70,7 @@ REMINDERS = web.AppKey("reminders", Reminders)
 DIARY = web.AppKey("diary", Diary)
 FACES = web.AppKey("faces", Faces)
 PHONE = web.AppKey("phone", Phone)
+REMOTE = web.AppKey("remote", Remote)
 BACKUP = web.AppKey("backup", Backup)
 FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the microphones of the others are deaf
 OPEN = web.AppKey("open", set)  # the lines that never end by themselves: microphone, long talk, joystick, live picture
@@ -175,6 +177,14 @@ async def glasses_music(request: web.Request) -> web.Response:
     try:
         return web.json_response({"text": await use_mac(request.app[MAC], f"media {request.match_info['action']}")})
     except LinkError as error:
+        raise web.HTTPServiceUnavailable(text=str(error)) from None
+
+
+async def glasses_phone_music(request: web.Request) -> web.Response:
+    """What plays on the iPhone, in any app or browser."""
+    try:
+        return web.json_response({"text": await request.app[REMOTE].press(request.match_info["action"]), **request.app[REMOTE].state})
+    except RemoteProblem as error:
         raise web.HTTPServiceUnavailable(text=str(error)) from None
 
 
@@ -363,7 +373,9 @@ async def add_command(request: web.Request) -> web.Response:
     start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
     command_id = store.add_command(text)
     decision = Route("model", "", "You asked for another answer") if again else route(text)
-    if picture or (is_phone(page) and decision.node == "mac" and re.match(r"(open|play) ", decision.action) and not MAC_MEANT.search(text)):
+    if (key := phone_key(decision, text)) and is_worn_or_phone(page) and request.app[REMOTE].state["paired"] and not picture and not MAC_MEANT.search(text):
+        decision = Route("iphone", key, "What plays on your iPhone")
+    elif picture or (is_phone(page) and decision.node == "mac" and re.match(r"(open|play|media) ", decision.action) and not MAC_MEANT.search(text)):
         decision = Route("model", "", "What your phone sees" if picture else "You are on your phone")
     elif wish.get("see"):
         decision = Route("model", "see", "What the room camera sees")
@@ -435,6 +447,11 @@ async def carry_out(
             return "mac", str(error)
         app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
         return "mac", result
+    if decision.node == "iphone":
+        try:
+            return "iphone", await app[REMOTE].press(decision.action)
+        except RemoteProblem as error:
+            return "iphone", str(error)
     if decision.node == "light":
         try:
             return "light", await use_light(app[LIGHT], decision.action)
@@ -1278,6 +1295,18 @@ def is_phone(page: str) -> bool:
     return page.startswith("phone-")
 
 
+def is_worn_or_phone(page: str) -> bool:
+    return page.startswith(("phone-", "glasses-"))
+
+
+def phone_key(decision: Route, text: str) -> str:
+    """The key of the iPhone for a quick sound command, or nothing."""
+    what = decision.action.removeprefix("media ") if decision.node == "mac" else ""
+    if what == "play_pause":
+        return "play" if re.search(r"play|resume", text, re.I) else "pause"
+    return what if what in ("play", "pause", "next", "previous") else ""
+
+
 def tell_pages(app: web.Application, item: dict, but: str = "") -> None:
     """The Mac app and every browser tab show the same Cauta. but: the page that did it itself."""
     for mine, request in app[PAGES].items():
@@ -1504,6 +1533,7 @@ async def warm_up(app: web.Application) -> None:
     app[DIARY].task = asyncio.create_task(app[DIARY].run())
     app[BACKUP].task = asyncio.create_task(app[BACKUP].run())
     app[TALKS].start()
+    app[REMOTE].start()
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
     if app[STORE].setting("lend", "no") == "yes":
         app[LENDING]["task"] = asyncio.create_task(lend_webcam(app))
@@ -1517,6 +1547,7 @@ async def close_all(app: web.Application) -> None:
     app[DIARY].task.cancel()
     app[BACKUP].task.cancel()
     app[TALKS].stop()
+    await app[REMOTE].stop()
     if lending := app[LENDING].get("task"):
         lending.cancel()
     for link in (VOICE, EARS, MAC_EARS, MAC):
@@ -1567,6 +1598,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
     app[FACES] = app[TOOLS].faces = Faces(home / "faces", home / "models")
     app[PHONE] = app[TOOLS].phone = Phone(lambda job: tell_phone(app, job))
+    app[REMOTE] = app[TOOLS].remote = Remote()
     app[BACKUP] = Backup(app[STORE], app[MEMORY], app[MAC], home / "backup")
     app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
     app[GUARD] = Guard()
@@ -1641,6 +1673,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/glasses/light", light_panel)
     app.router.add_put("/glasses/light", light_panel)
     app.router.add_post("/glasses/music/{action:play|pause|next|previous|mute|unmute}", glasses_music)
+    app.router.add_post("/glasses/phone-music/{action:play|pause|toggle|next|previous|louder|quieter|now|connect}", glasses_phone_music)
+    app.router.add_post("/phone-music/{action:now|connect}", glasses_phone_music)
     app.router.add_get("/glasses/chats", list_conversations)
     app.router.add_post("/glasses/chats", new_conversation)
     app.router.add_post(r"/glasses/chats/{number:\d+}", open_conversation)

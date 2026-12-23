@@ -4,7 +4,7 @@ import asyncio
 import itertools
 from collections.abc import Callable
 
-ACTIONS = ("look", "open", "shortcut", "location", "calendar", "add_event", "battery", "copy")
+ACTIONS = ("look", "open", "shortcut", "location", "calendar", "add_event", "battery", "copy", "music")
 AWAY = "The iPhone app is not open. The user opens Cauta on the iPhone, then it works"
 
 

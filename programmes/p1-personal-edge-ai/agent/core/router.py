@@ -52,6 +52,8 @@ SOUND = {
     "pause the music": "play_pause",
     "play music": "play_pause",
     "play the music": "play_pause",
+    "resume": "play_pause",
+    "resume the music": "play_pause",
     "stop the music": "pause",
     "stop the song": "pause",
     "stop the video": "pause",

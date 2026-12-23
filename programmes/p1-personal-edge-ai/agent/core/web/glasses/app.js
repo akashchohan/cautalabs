@@ -1,5 +1,5 @@
 // Cauta on the Even Realities G2, worn all day and used with the R1 ring. One place to stay in.
-//   press         talk; press again to stop. While it answers: stop it. In a list: choose.
+//   press         talk; it goes on listening after every answer until you press again. In a list: choose.
 //   turn          pages, lists, No / Yes. On the start page: open the menu
 //   press twice   one step back; on the start page: leave
 //   hold          the menu, from anywhere
@@ -13,8 +13,8 @@ const stand = pretend && await import("./pretend.js"); // first, because Even's 
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
-const QUIET_MS = 20000, NO_WORDS_MS = 9000;
-const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5;
+const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, TOGETHER_MS = 60000;
+const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6;
 
 const bridge = await sdk.waitForEvenAppBridge();
 const kept = async (name, usual) => { try { return JSON.parse(await bridge.getLocalStorage(name)) ?? usual; } catch { return usual; } };
@@ -25,6 +25,7 @@ const settings = await kept("settings", { clock: true, guided: false, places: []
 let now = { number: 0, mood: "rest", heard: "", doing: "", answer: "", note: "", ask: null, go: null }, facts = {}, worn = {};
 let lost = false, page = 0, turned = false, yes = false, awayAt = 0, noteSeen = "", talk = null, lastChange = Date.now(), problem = "";
 let menus = [], reader = null, mine = null, way = null, wayHidden = false, writingHidden = false, goSeen = null, said = "";
+let flow = false, asking = false, spokeAt = 0; // flow: it listens again after every answer, until you press
 
 // ---- The Pi ----
 
@@ -88,6 +89,7 @@ const pages = (text, high = 8) => { const all = lines(text), found = []; for (le
 // The glasses have only one kind of letter. What it cannot draw is left out.
 const drawable = text => String(text ?? "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/…/g, "...").replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, "");
 const dots = (at, all) => all < 2 ? "" : all < 14 ? Array.from({ length: all }, (_, i) => i === at ? "●" : "○").join(" ") : `${at + 1} of ${all}`;
+const ROWS = 8;
 const two = n => String(n).padStart(2, "0");
 const timeNow = () => `${two(new Date().getHours())}:${two(new Date().getMinutes())}`;
 const length = seconds => `${seconds >= 3600 ? `${Math.floor(seconds / 3600)}:` : ""}${two(Math.floor(seconds / 60) % 60)}:${two(Math.floor(seconds) % 60)}`;
@@ -100,7 +102,10 @@ function look() { // {plan, head, body, foot, mood, sign}
   if (problem) return words("Cauta", lines(drawable(problem)).slice(0, 8).join("\n"), "Press to go on");
   const question = mine ?? now.ask;
   if (question) return words(mine ? "Cauta" : "May I?", [question.text, question.detail].filter(Boolean).map(drawable).flatMap(text => lines(text)).slice(0, 8).join("\n"), yes ? "     No          ▶ Yes" : "▶ No             Yes");
-  if (talk) return words(talk.place ? "Where to?" : "Listening", lines(drawable(talk.words || (talk.place ? "Say a place, a street,\nor something like \"a pharmacy\"." : ""))).slice(-8).join("\n") || " ", "Press to stop", "listening");
+  if (talk && !answerStays()) {
+    if (flow && !talk.words && Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: `○ Listening   ${timeNow()}`, mood: "gone" };
+    return words(talk.place ? "Where to?" : "Listening", lines(drawable(talk.words || (talk.place ? "Say a place, a street,\nor something like \"a pharmacy\"." : ""))).slice(-8).join("\n") || " ", "Press to stop", "listening");
+  }
   if (now.note && now.note !== noteSeen) return words("Reminder", lines(drawable(now.note)).slice(0, 8).join("\n"), "Press when seen");
   if (reader) {
     const all = pages(drawable(reader.text) || " ");
@@ -108,21 +113,26 @@ function look() { // {plan, head, body, foot, mood, sign}
     return words(fit(reader.title, 380), all[page], dots(page, all.length) || "Press twice to go back");
   }
   if (menus.length) {
-    const { title, items, at } = menus.at(-1), from = Math.max(0, Math.min(at - 3, items.length - 8));
-    return words(items.length > 8 ? `${title}   ${at + 1} of ${items.length}` : title, items.slice(from, from + 8).map(({ name, note }, i) => fit(`${from + i === at ? "▶" : "   "} ${drawable(name)}${note ? `   ${drawable(note)}` : ""}`, 492)).join("\n") || "Nothing here yet.", "Turn · press · twice: back");
+    // The words of a page stand still; only the arrow beside them moves.
+    const { title, items, at } = menus.at(-1), first = at - at % ROWS, all = Math.ceil(items.length / ROWS);
+    return { plan: "menu", mood: "still", head: all > 1 ? `${title}   ${dots(first / ROWS, all)}` : title, mark: `${" \n".repeat(at - first)}▶`,
+      body: items.slice(first, first + ROWS).map(({ name, note }) => fit(`${drawable(name)}${note ? `   ${drawable(note)}` : ""}`, 456)).join("\n") || "Nothing here yet.", foot: "Press: open   Twice: back" };
   }
   if (now.mood !== "rest" && awayAt !== now.number) {
     if (now.mood === "listening") return words("Listening", lines(drawable(now.heard)).slice(-8).join("\n"), "", "listening");
     if (now.mood === "thinking") return words("Thinking", lines(drawable(now.doing || now.heard)).slice(0, 8).join("\n"), "Press to stop", "thinking");
     const all = pages(drawable(now.answer) || " "), done = now.mood === "done";
     page = Math.max(0, Math.min(page, all.length - 1));
-    return words({ answering: "Answering", speaking: "Speaking" }[now.mood] ?? "Cauta", all[page], dots(page, all.length) || (done ? "Press to talk" : "Press to stop"), done ? "still" : "speaking");
+    return words({ answering: "Answering", speaking: "Speaking" }[now.mood] ?? "Cauta", all[page], [dots(page, all.length), talk ? "○ Listening, press to stop" : done ? "Press to talk" : "Press to stop"].filter(Boolean).join("   "), talk ? "listening" : done ? "still" : "speaking");
   }
   if (way && !wayHidden) return wayLook();
   if (writing && !writingHidden) return writingLook();
   if (Date.now() - lastChange > QUIET_MS) return { plan: "words", head: " ", body: " ", foot: [writing ? `● ${length(keeper.seconds)}` : "", settings.clock ? timeNow() : "", way ? metresIn(way.left) : ""].filter(Boolean).join("   ") || "○", mood: "gone" }; // all day: almost nothing in your view
   return home();
 }
+
+// The last answer stays in view while it already listens for what you say next.
+const answerStays = () => flow && talk && !talk.words && now.mood === "done" && awayAt !== now.number;
 
 function home() {
   const today = new Date(), next = facts.reminder, due = next && new Date(next.due), soon = due && due.toDateString() === today.toDateString();
@@ -137,7 +147,7 @@ function home() {
     facts.idea?.text,
   ].filter(Boolean).slice(0, 4).map(line => fit(drawable(line), 556));
   return {
-    plan: "home", mood: "still", sign: { kind: "clock", words: timeNow() },
+    plan: "home", mood: "calm", sign: { kind: "clock", words: timeNow() },
     head: fit(`${today.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}${worn.battery ? `   ${worn.battery} %` : ""}`, 424),
     body: told.join("\n") || "Ready when you are.", foot: settings.guided ? "Press: talk   Turn: menu" : "Press your ring and speak. Turn it for the menu.",
   };
@@ -175,10 +185,11 @@ const box = (containerID, containerName, xPosition, yPosition, wide, height, con
 const frame = (containerID, containerName, xPosition, yPosition, wide, height) => make("ImageContainerProperty", { xPosition, yPosition, width: wide, height, containerID, containerName });
 const PLANS = {
   words: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [BODY]: [80, 34, 496, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
+  menu: { ring: draws.canvas(64, 64), text: { [HEAD]: [80, 0, 496, 32], [MARK]: [80, 34, 34, 220], [BODY]: [116, 34, 460, 220], [FOOT]: [80, 256, 496, 32] }, pictures: { [RING]: [4, 4] } },
   home: { ring: draws.canvas(128, 128), sign: draws.canvas(280, 88), text: { [HEAD]: [146, 100, 430, 32], [BODY]: [10, 140, 566, 112], [FOOT]: [10, 256, 566, 32] }, pictures: { [RING]: [4, 4], [SIGN]: [146, 6] } },
   way: { ring: draws.canvas(136, 136), sign: draws.canvas(288, 144), text: { [HEAD]: [146, 6, 430, 32], [BODY]: [146, 44, 430, 60], [FOOT]: [10, 176, 270, 86] }, pictures: { [RING]: [4, 4], [SIGN]: [288, 140] } },
 };
-const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign" };
+const NAMES = { [HEAD]: "head", [BODY]: "body", [FOOT]: "foot", [RING]: "ring", [SIGN]: "sign", [MARK]: "mark" };
 const worked = answer => { if (answer === false) throw new Error("The glasses did not take it."); }; // Even's kit says "false" and never throws
 let plan = "", made = false, shown = {}, painted = {}, view = {}, drawing = false, again = false;
 
@@ -186,7 +197,7 @@ async function layOut(next, texts) {
   const { text, pictures, ring, sign } = PLANS[next];
   const wish = {
     containerTotalNum: Object.keys(text).length + Object.keys(pictures).length,
-    textObject: [HEAD, BODY, FOOT].map(id => box(id, NAMES[id], ...text[id], texts[id].slice(0, 900))),
+    textObject: Object.keys(text).map(id => box(+id, NAMES[id], ...text[id], texts[id].slice(0, 900))),
     imageObject: Object.entries(pictures).map(([id, place]) => { const { wide, high } = +id === RING ? ring : sign; return frame(+id, NAMES[id], ...place, wide, high); }),
     menuObject: make("MenuContainerProperty", { menuItems: OWN_MENU.map(([itemName], i) => make("MenuItemProperty", { itemName, itemID: i + 1 })) }),
   };
@@ -199,9 +210,9 @@ async function draw() {
   do {
     again = false;
     view = look();
-    const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " " };
+    const texts = { [HEAD]: view.head || " ", [BODY]: view.body || " ", [FOOT]: view.foot || " ", [MARK]: view.mark || " " };
     if (view.plan !== plan && !await once(() => layOut(view.plan, texts)).then(() => true, () => false)) break; // tried again within a second
-    for (const id of [BODY, HEAD, FOOT]) {
+    for (const id of [MARK, BODY, HEAD, FOOT].filter(id => PLANS[plan].text[id])) {
       const content = texts[id];
       if (shown[id] === content) continue;
       shown[id] = content;
@@ -219,11 +230,11 @@ let time = 0, failed = 0;
 async function paintAlong() {
   for (; ;) {
     const mine = plan, { mood, sign, turn } = view, { ring, sign: art } = PLANS[mine] ?? {};
-    const moves = ["listening", "thinking", "speaking"].includes(mood) && !(keeper.now && !talk), signIs = sign && (sign.kind === "clock" ? sign.words : way && `${Math.round(way.metres / 4)} ${Math.round(way.facing / 10)}`);
+    const moves = ["listening", "thinking", "speaking", "calm"].includes(mood) && !(keeper.now && !talk), signIs = sign && (sign.kind === "clock" ? sign.words : way && `${Math.round(way.metres / 4)} ${Math.round(way.facing / 10)}`);
     const ringIs = mood === "arrow" ? `arrow ${turn}` : mood;
     try {
       if (ring && view.plan === mine && (moves || painted.ring !== ringIs)) {
-        if (moves) time += .35;
+        if (moves) time += mood === "calm" ? .16 : .35;
         if (["arrow", "there"].includes(mood)) draws.arrow(ring, turn, mood === "there"); else draws.ring(ring, time, mood);
         await paint(RING, ring);
         if (plan === mine) painted.ring = ringIs;
@@ -253,20 +264,33 @@ async function listen(place = "") {
   const line = new WebSocket(`${base.replace(/^http/, "ws")}/glasses/listen?page=${PAGE}&phone=1`, ["cauta", key]);
   line.binaryType = "arraybuffer";
   const own = talk = { line, words: "", place };
-  menus = []; reader = null;
-  const silence = setTimeout(() => talk === own && endTalk(), NO_WORDS_MS);
+  menus = []; reader = null; now.mood === "done" || (page = 0);
+  const since = Date.now() - spokeAt;
+  let silence = setTimeout(() => { if (talk === own) { flow = false; endTalk(); } }, flow && !place ? NOBODY_MS : NO_WORDS_MS);
   line.onopen = () => line.send("mine");
   line.onmessage = ({ data }) => {
     const { partial, final, error, other } = JSON.parse(data);
     if (talk !== own) return;
     if (error) { endTalk(); return trouble(error); }
-    if (other) { talk.words = "(Someone else spoke)"; return draw(); }
-    if (partial ?? final) { clearTimeout(silence); talk.words = partial ?? final; draw(); }
-    if (final) { const words = final.trim(); endTalk(true); if (words) place ? guide(words.replace(/^(take me |guide me |go )?to /i, "").replace(/[.?!]+$/, ""), place) : say(words); }
+    if (other) { talk.words = flow ? "" : "(Someone else spoke)"; return draw(); }
+    if (partial ?? final) { clearTimeout(silence); talk.words = partial ?? final; lastChange = Date.now(); draw(); }
+    if (final) {
+      const words = final.trim();
+      endTalk(true);
+      if (BYE.test(words.toLowerCase().replace(/[.,!?]+/g, ""))) { flow = false; return goHome(); }
+      if (flow && since > TOGETHER_MS && !/cauta/i.test(words)) return say(words, { overheard: Math.round(since / 1000) }); // perhaps it was meant for somebody else
+      if (words) place ? guide(words.replace(/^(take me |guide me |go )?to /i, "").replace(/[.?!]+$/, ""), place) : say(words);
+    }
   };
   line.onclose = () => { clearTimeout(silence); if (talk === own) endTalk(); };
   draw();
   if (!await needMicrophone() && talk === own) { endTalk(); trouble("The microphone did not start."); }
+}
+const BYE = /^((ok|okay|alright|thanks|thank you|cauta|and|so|well) )*(stop listening|stop|good ?bye|bye( bye)*|good ?night|see you( later| soon| tomorrow)?|that's (all|it)|that is all|go to sleep)( (cauta|thanks|thank you|now|for now))*$/;
+const talkOn = () => { flow = true; spokeAt = Date.now(); listen(); };
+function carryOn() { // listen again as soon as the answer is there and nothing else is open
+  const free = !talk && !asking && !keeper.now && !menus.length && !reader && !mine && !now.ask && !problem && !lost && key;
+  if (flow && free && (now.mood === "done" || now.mood === "rest" || awayAt === now.number)) listen();
 }
 function endTalk(keepIt = false) {
   const { line } = talk ?? {};
@@ -286,6 +310,7 @@ const LOCAL = [
   [/^(stop|end|cancel) (the )?(navigation|guiding|route|way|directions)( me)?$/, () => { endWay(); }],
   [/^(use|see|look) (with |through )?(the |my )?(phone|iphone)('s)?( camera| eyes)?$/, () => eyes("phone")],
   [/^(use|see|look) (with |through )?(the |my )?(room|webcam|pi)('s)?( camera| eyes)?$/, () => eyes("room")],
+  [/^what(?:'s| is) (?:this song|playing)$/, () => onPhoneMusic("now")],
   [/^help$|^(show )?(me )?the guide$/, () => { reader = GUIDE; page = 0; }],
 ];
 const THING = "(?:this|that|it|these|those|here|there)(?: (?:sign|menu|page|text|letter|label|screen|board|note|plant|thing|one|building|word|words|over there|in front of me|in my hand|here|for me|to me))*";
@@ -297,17 +322,20 @@ async function say(text, more = {}) {
   if (local) { lastChange = Date.now(); awayAt = now.number; local[1](); return draw(); }
   if (way && !more.see) return guide(way[1], { bike: "bike", bicycle: "bike", car: "car" }[way[2]?.toLowerCase()] ?? "walk");
   if (SEES.test(tidy) && !more.picture) more = { ...more, see: true };
-  now = { ...now, mood: "thinking", heard: text, doing: more.see ? "Looking" : "", answer: "" }; page = 0; awayAt = -1; menus = []; reader = null; lastChange = Date.now(); draw();
+  asking = true;
+  if (more.overheard === undefined) { now = { ...now, mood: "thinking", heard: text, doing: more.see ? "Looking" : "", answer: "" }; page = 0; awayAt = -1; menus = []; reader = null; lastChange = Date.now(); draw(); }
   try {
     let reply = await send("/ask", "POST", { text, page: PAGE, spoken: true, ...more });
     if (reply.status === 428) { // Cauta is not open on the iPhone, so the Even app takes the picture
       const picture = await photo();
-      if (!picture) { now.mood = "rest"; return trouble("There is no picture. Allow the camera for the Even app, or open Cauta on your iPhone."); }
+      if (!picture) { asking = false; now.mood = "rest"; return trouble("There is no picture. Allow the camera for the Even app, or open Cauta on your iPhone."); }
       reply = await send("/ask", "POST", { text, page: PAGE, spoken: true, picture });
     }
     if (!reply.ok) throw new Error(await reply.text());
     await reply.text(); // the words themselves arrive with the news
-  } catch (error) { now.mood = "rest"; trouble(`That did not reach your Pi. ${String(error.message).slice(0, 80)}`); }
+    spokeAt = Date.now();
+  } catch (error) { flow = false; now.mood = "rest"; trouble(`That did not reach your Pi. ${String(error.message).slice(0, 80)}`); }
+  asking = false;
 }
 
 async function photo() {
@@ -384,12 +412,13 @@ const day = when => new Date(when).toLocaleDateString("en-GB", { weekday: "short
 async function openMenu() {
   menus = []; reader = null; glance();
   open("Menu", [
-    { name: "Talk", act: () => listen() },
+    { name: "Talk", note: "until you press", act: talkOn },
     { name: "Look", note: facts.eyes === "room" ? "room camera" : "phone camera", act: () => say("What do you see?", { see: true }) },
     keeper.now ? { name: "The talk I write down", note: length(keeper.seconds), act: () => write() } : { name: "Write a talk down", note: "and translate", act: write },
     way ? { name: `The way to ${way.route.name}`, act: () => { menus = []; wayHidden = false; draw(); } } : { name: "Take me somewhere", act: places },
     ...way ? [{ name: "End the way", act: () => { menus = []; endWay(); } }] : [],
     { name: "Light", note: facts.lamp ? facts.lamp.on ? `${facts.lamp.brightness} %` : "off" : "", act: lightMenu },
+    { name: "Music", note: "on your iPhone", act: phoneMusic },
     { name: "Music on the Mac", act: musicMenu },
     { name: "Reminders", act: async () => { const all = await got("/reminders"); open("Reminders", all.map(({ due, text }) => ({ name: `${day(due)} ${due.slice(11, 16)}   ${text}`, act: () => read(`${day(due)} ${due.slice(11, 16)}`, text) }))); } },
     { name: "Chats", act: chatMenu },
@@ -414,9 +443,22 @@ async function lightMenu() {
   ]);
 }
 const musicMenu = () => open("Music on the Mac", [["Pause", "pause"], ["Play", "play"], ["Next", "next"], ["Previous", "previous"], ["Mute", "mute"], ["Sound on", "unmute"]].map(([name, action]) => ({ name, act: () => got(`/music/${action}`, "POST").catch(trouble) })));
+// Whatever plays on the iPhone, in Safari or any other app: the Pi presses its media keys over Bluetooth.
+async function onPhoneMusic(action) {
+  try {
+    const { text } = await got(`/phone-music/${action}`, "POST");
+    if (action === "connect") { menus = []; return tell(text); }
+    const here = menus.at(-1);
+    if (here?.title.startsWith("Music")) { here.title = fit(`Music   ${drawable(text)}`, 480); draw(); } else tell(text);
+  } catch (error) { trouble(error); }
+}
+const phoneMusic = async () => {
+  open("Music", [["Play or pause", "toggle"], ["Next", "next"], ["Before", "previous"], ["Louder", "louder"], ["Quieter", "quieter"], ["Connect my iPhone", "connect"]].map(([name, action]) => ({ name, act: () => onPhoneMusic(action) })));
+  got("/phone-music/now", "POST").then(({ text }) => { const here = menus.at(-1); if (here?.title === "Music") { here.title = fit(`Music   ${drawable(text)}`, 480); draw(); } }).catch(() => { });
+};
 async function chatMenu() {
   const { open: current, list } = await got("/chats");
-  const go = path => async () => { await got(path, "POST"); menus = []; now = { ...now, mood: "rest" }; listen(); };
+  const go = path => async () => { await got(path, "POST"); menus = []; now = { ...now, mood: "rest" }; talkOn(); };
   open("Chats", [{ name: "New chat", act: go("/chats") }, ...list.slice(0, 20).map(({ id, title }) => ({ name: title || "Without a name", note: id === current ? "open" : "", act: go(`/chats/${id}`) }))]);
 }
 async function talkMenu() {
@@ -435,7 +477,8 @@ const settingsMenu = () => open("Settings", [
   { name: "Clock while quiet", note: settings.clock ? "on" : "off", act: () => { settings.clock = !settings.clock; keep("settings", settings); menus.pop(); settingsMenu(); menus.at(-1).at = 1; draw(); } },
   { name: "Leave Cauta", act: () => bridge.shutDownPageContainer(1) },
 ]);
-const GUIDE = { title: "Guide", text: `Press: talk to me. Press again to stop.
+const GUIDE = { title: "Guide", text: `Press: talk to me. I go on listening after every
+answer, until you press again or say "that's all".
 Turn: pages and lists. On the start page it opens the menu.
 Press twice: one step back.
 Hold: the menu, from anywhere. The glasses' own menu has my main things too.
@@ -444,7 +487,7 @@ Things you can say:
 "What is this?" I look through your phone.
 "Take me to the station."
 "Write this down." A whole talk, in English.
-"Light off." "Next song."
+"Light off." "Next song." "Pause the music."
 "Remind me at six to call home."
 
 Long talks and the way go on without a network. Everything is saved with its date and time on your Mac.` };
@@ -455,17 +498,17 @@ async function press() {
   if (problem) { problem = ""; lastChange = Date.now(); return draw(); }
   if (mine) { const { act } = mine; mine = null; if (yes) act(); return draw(); }
   if (now.ask) { const { id } = now.ask; now.ask = null; draw(); await send(`/approve/${id}/${yes ? "yes" : "no"}`, "POST").catch(() => { }); return; }
-  if (talk) return endTalk();
+  if (talk) { flow = false; return endTalk(); }
   if (now.note && now.note !== noteSeen) { noteSeen = now.note; lastChange = Date.now(); return draw(); }
-  if (reader) return key && listen();
+  if (reader) return key && talkOn();
   if (menus.length) { const menu = menus.at(-1), item = menu.items[menu.at]; lastChange = Date.now(); if (item && !menu.busy) { menu.busy = true; try { await item.act(); } catch (error) { trouble(error); } menu.busy = false; } return; }
   if (!settings.guided) { settings.guided = true; keep("settings", settings); }
-  if (awayAt !== now.number && ["thinking", "answering", "speaking"].includes(now.mood)) return send("/stop", "POST").catch(() => { });
+  if (awayAt !== now.number && ["thinking", "answering", "speaking"].includes(now.mood)) { flow = false; return send("/stop", "POST").catch(() => { }); }
   if (awayAt === now.number || now.mood === "rest") {
     if (way?.arrived && !wayHidden) return endWay();
     if (keeper.now && !writingHidden && !way) { keeper.mark(); return draw(); }
   }
-  if (key && base) listen();
+  if (key && base) talkOn();
 }
 let turnedAt = 0;
 function turn(by) {
@@ -473,7 +516,7 @@ function turn(by) {
   turnedAt = lastChange = Date.now();
   if (problem) return;
   if (mine || now.ask) { yes = by > 0; return draw(); }
-  if (talk) return;
+  if (talk && !answerStays()) return;
   if (menus.length && !reader) { const menu = menus.at(-1), all = menu.items.length || 1; menu.at = (menu.at + by + all) % all; return draw(); }
   const answers = now.mood !== "rest" && awayAt !== now.number;
   if (!reader && !answers) { if (key) openMenu(); return; }
@@ -485,7 +528,7 @@ function twice() {
   lastChange = Date.now();
   if (problem) { problem = ""; return draw(); }
   if (mine) { mine = null; return draw(); }
-  if (talk) return endTalk();
+  if (talk) { flow = false; return endTalk(); }
   if (now.ask) { yes = false; return press(); }
   if (reader) { reader = null; page = 0; return draw(); }
   if (menus.length) { menus.pop(); return draw(); }
@@ -497,7 +540,7 @@ function twice() {
 }
 
 const OWN_MENU = [ // in the glasses' own menu, which the system opens
-  ["Talk to Cauta", () => { if (!talk && key && base) listen(); }], ["Cauta's menu", () => { if (key) openMenu(); }], ["What do I see?", () => say("What is this?")],
+  ["Talk to Cauta", () => { if (!talk && key && base) talkOn(); }], ["Cauta's menu", () => { if (key) openMenu(); }], ["What do I see?", () => say("What is this?")],
   ["Write a talk down", () => write()], ["Start page", () => goHome()],
 ];
 let last = { kind: -1, at: 0 };
@@ -521,7 +564,7 @@ bridge.onEvenHubEvent(event => {
   else if (kind === 3) twice();
   else if (kind === 9) { if (!talk && key) { problem = ""; openMenu(); } }
   else if (kind === 4) { lastChange = Date.now(); waiting.abort(); lost = false; shown = {}; painted = {}; failed = 0; glance(); draw(); if (keeper.now) { microphone = false; needMicrophone(); } } // back in front: ask at once
-  else if ([5, 6, 7].includes(kind)) { if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
+  else if ([5, 6, 7].includes(kind)) { flow = false; if (talk) endTalk(); if (kind !== 5) { keeper.end(); needMicrophone(); } } // it never listens unseen; a talk that you started goes on
 });
 const power = state => { const battery = state?.batteryLevel ?? worn.battery; if (battery !== worn.battery) { worn = { battery }; draw(); } };
 bridge.onDeviceStatusChanged?.(power);
@@ -541,6 +584,7 @@ async function readAlong() { // the pages turn at the pace of the voice, until y
 setInterval(() => {
   if (!talk && !menus.length && now.mood === "done" && awayAt !== now.number && Date.now() - lastChange > 60000) { awayAt = now.number; } // read long ago
   if (menus.length && !reader && Date.now() - lastChange > 60000) menus = [];
+  carryOn();
   if (keeper.now && Date.now() - keeper.now.heardAt > 4000) { microphone = false; needMicrophone(); } // the phone took it away for a while
   draw();
 }, 1000);

@@ -10,7 +10,7 @@ import tempfile
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
@@ -18,7 +18,7 @@ from aiohttp.test_utils import AioHTTPTestCase
 from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
-from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, ROOM, MEMORY, SHOW, STORE, TOOLS, VOICE, make_app
+from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, SHOW, STORE, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -678,6 +678,32 @@ class CoreTest(AioHTTPTestCase):
         self.assertEqual(heard[-1].count("★ You marked this moment"), 1)
         self.assertIn("Hello", app[MEMORY].read(news["written"]))
         self.assertEqual([file.name for file in (self.database.parent / "talks").iterdir()], ["delivered.txt"])
+
+    async def test_the_iphones_media_keys(self):
+        await self.log_in()
+        ours, app = {"Origin": str(self.client.make_url("/")).rstrip("/")}, self.client.app
+        remote, pressed = app[REMOTE], []
+
+        async def tell(order):
+            pressed.append(order["key"])
+            remote.hear({"playing": order["key"] == 0})
+
+        remote._tell = tell
+        app[TOOLS].tell = AsyncMock()
+        with self.assertRaisesRegex(Exception, "not connected"):
+            await app[TOOLS]._iphone("music", "pause")
+        remote.hear({"paired": True, "connected": True})
+        remote.hear({"app": "Safari", "playing": True, "can": [0, 1]})
+
+        async def ask(text, page):
+            reply = await self.client.post("/commands", json={"text": text, "page": page}, headers=ours)
+            return json.loads((await reply.text()).strip().splitlines()[-1])["command"]["result"]
+
+        self.assertEqual((await ask("pause the music", "phone-1"))["text"], "Paused: Safari")
+        self.assertEqual((await ask("play the music", "glasses-1"))["text"], "Safari")
+        self.assertIn("no next", (await ask("next song", "phone-1"))["text"])
+        self.assertEqual((await ask("pause the music", "a-computer"))["node"], "mac")
+        self.assertEqual(pressed, [1, 0])
 
     async def test_the_iphone(self):
         await self.log_in()

@@ -22,6 +22,7 @@ from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
 from core.faces import FaceProblem, Faces
 from core.phone import ACTIONS, Phone, PhoneError
+from core.remote import ORDERS, Remote, RemoteProblem
 from core.reminders import Reminders
 from core.shell import run_in_room
 from core.way import HOW
@@ -132,7 +133,9 @@ TOOLS = {
     "iphone": (
         "Use the user's iPhone. look: one picture through its camera. open: a web page or an app by its address, such as maps://?q=cafe, spotify:, "
         "tel:, sms: or https://. shortcut: run one of their Shortcuts by name. location: where they are. calendar: their events, for the next "
-        "days. add_event. battery. copy: put words on its clipboard. Calls and messages are only prepared: the user presses the last button.",
+        "days. add_event. battery. copy: put words on its clipboard. "
+        "music: the media keys of the iPhone, for whatever plays there in any app or browser: words is play, pause, next, previous, louder, quieter, "
+        "now (what is playing) or connect (once, to pair it with the Pi). Calls and messages are only prepared: the user presses the last button.",
         {"action": ("string", ", ".join(ACTIONS)), "words": ("string", "the address, the shortcut's name, the words to copy, or the event's title"),
          "when": ("string", "for add_event: local time, like 2026-12-31T18:30"), "minutes": ("number", "for add_event: how long"), "days": ("number", "for calendar: how many days, usually 1 to 7")},
         ["action"],
@@ -275,6 +278,7 @@ async def play(mac: Link, words: str) -> str:
 
 class Tools:
     phone: Phone | None = None
+    remote: Remote | None = None
     faces: Faces | None = None
     seen: bytes = b""  # the newest picture from the phone, only in memory
 
@@ -347,7 +351,7 @@ class Tools:
                     raise Refused("Unknown tool")
                 content = await getattr(self, f"_{details['name']}")(**(details.get("arguments") or {}))
                 return {"result": {"content": [_text(content)] if isinstance(content, str) else content}}
-            except (BulbError, CameraError, FaceProblem, LinkError, MemoryProblem, PhoneError, Refused, TypeError, ValueError) as error:
+            except (BulbError, CameraError, FaceProblem, LinkError, MemoryProblem, PhoneError, Refused, RemoteProblem, TypeError, ValueError) as error:
                 return {"result": {"content": [_text(str(error))], "isError": True}}
         return {"error": {"code": -32601, "message": "Unknown method"}}
 
@@ -431,6 +435,11 @@ class Tools:
     async def _iphone(self, action: str, words: str = "", when: str = "", minutes: float = 60, days: float = 2) -> str | list[dict]:
         if action not in ACTIONS or self.phone is None:
             raise Refused("action must be one of: " + ", ".join(ACTIONS))
+        if action == "music":
+            if words not in ORDERS or self.remote is None:
+                raise Refused("words must be one of: " + ", ".join(ORDERS))
+            await self._working("Music on your iPhone")
+            return await self.remote.press(words)
         if action == "open" and not re.match(r"[a-zA-Z][\w+.-]*:", words):
             raise Refused("open needs an address, such as https://… or maps://?q=…")
         if action in ("open", "shortcut", "add_event") and self.wary and not ASKED.search(self.question):  # a website may have asked for it

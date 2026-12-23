@@ -59,6 +59,7 @@ private struct Panel: View {
     let awake: Bool // it is on the screen, at least a little
     let close: () -> Void
     let go: (Spot) -> Void
+    @Environment(\.colorScheme) private var scheme
     @Environment(Cauta.self) private var cauta
     @State private var talks = Talks.shared
     @State private var found: [Chat]?
@@ -90,7 +91,7 @@ private struct Panel: View {
                 }.padding(.horizontal, 14).padding(.bottom, 24)
             }.scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         }
-        .background { Aurora(mood: .off).clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 46, topTrailingRadius: 46, style: .continuous)).ignoresSafeArea().shadow(color: .black.opacity(awake ? 0.35 : 0), radius: 24, x: 8) }
+        .background { LinearGradient(colors: [.side, .sideLow], startPoint: .top, endPoint: .bottom).clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 46, topTrailingRadius: 46, style: .continuous)).ignoresSafeArea().shadow(color: .black.opacity(awake ? 0.35 : 0), radius: 24, x: 8) }
         .animation(.silk, value: found).animation(.silk, value: searching)
         .onChange(of: awake) { _, now in if now { Task { await look() } } else { searching = false; words = "" } }
         .task(id: words) {
@@ -112,14 +113,14 @@ private struct Panel: View {
                     VStack(spacing: 9) {
                         Image(systemName: place.icon).font(.system(size: 23, weight: .medium)).frame(height: 28).foregroundStyle(tint(place))
                         Text(place == .write && talks.going ? Talks.clock(talks.seconds) : place.name).font(.small).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 17).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 24, style: .continuous)).contentShape(Rectangle())
+                    }.frame(maxWidth: .infinity).padding(.vertical, 17).background(Color.tile, in: RoundedRectangle(cornerRadius: 24, style: .continuous)).contentShape(Rectangle())
                 }.buttonStyle(Soft())
             }
         }
     }
     private func tint(_ place: Spot) -> Color {
-        if place == .light, let lamp, lamp.on { return Lamp.look(lamp.colour) }
-        return place == .write && talks.going ? .red : Color.brand[1]
+        if place == .light, let lamp, lamp.on { return scheme == .light ? Lamp.look(lamp.colour).mix(with: .orange, by: 0.55).mix(with: .black, by: 0.2) : Lamp.look(lamp.colour) }
+        return place == .write && talks.going ? .red : Color.icon
     }
 
     private var search: some View {
@@ -127,7 +128,7 @@ private struct Panel: View {
             Image(systemName: "magnifyingglass").foregroundStyle(Color.soft)
             TextField("Search", text: $words, prompt: Text("Search everything you said").foregroundStyle(Color.soft)).font(.cauta(.body, .regular)).focused($searching).submitLabel(.search)
             if !words.isEmpty { Button { words = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.soft) }.buttonStyle(Soft()).accessibilityLabel("Clear") }
-        }.padding(.horizontal, 16).padding(.vertical, 13).background(.primary.opacity(0.06), in: Capsule())
+        }.padding(.horizontal, 16).padding(.vertical, 13).background(Color.tile, in: Capsule())
     }
 
     private func row(_ chat: Chat) -> some View {
@@ -143,7 +144,7 @@ private struct Panel: View {
                 }
                 if !chat.about.isEmpty { Text(chat.about).font(.cauta(.subheadline, .regular)).foregroundStyle(Color.soft).lineLimit(1) }
             }.padding(.horizontal, 14).padding(.vertical, 12)
-                .background(Color.brand[1].opacity(chat.open ? 0.2 : 0), in: RoundedRectangle(cornerRadius: 20, style: .continuous)).contentShape(Rectangle())
+                .background(chat.open ? Color.tile : .clear, in: RoundedRectangle(cornerRadius: 20, style: .continuous)).contentShape(Rectangle())
         }
         .buttonStyle(Soft())
         .contextMenu {

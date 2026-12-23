@@ -222,9 +222,11 @@ function writeWords(element, words) {
   }
 }
 
-function addTurn(asked, hidden = false) {
+const clock = at => new Date(at || Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function addTurn(asked, hidden = false, at = "") {
   const turn = make("div", "turn");
   turn.append(make("div", "asked", asked), make("div", "answer"), make("details", "trip"));
+  turn.children[0].after(make("small", "at", clock(at)));
   turn.hidden = hidden;
   byId("log").append(turn);
   if (!hidden) reveal(turn);
@@ -236,7 +238,7 @@ function reveal(turn) {
 }
 
 function finishTurn(turn, command, trip) {
-  const [, answer, times] = turn.children;
+  const [, , answer, times] = turn.children;
   turn.classList.toggle("cloud", ["claude", "gemini"].includes(command.result?.node));
   const picture = answer.querySelector("img");
   const { words: answerWords, sources, next } = split(command.result?.text ?? "Saved before Cauta could act on commands.");
@@ -254,7 +256,7 @@ function finishTurn(turn, command, trip) {
   if (next.length) {
     const more = make("div", "next");
     for (const words of next) { const button = make("button", "", words); button.type = "button"; button.addEventListener("click", () => busy || sendNext(words)); more.append(button); }
-    answer.append(more);
+    answer.after(more);
   }
 
   const took = Object.fromEntries(command.steps.map(step => [step.name, step.ms]));
@@ -283,8 +285,7 @@ function finishTurn(turn, command, trip) {
   const facts = [who, time(total)];
   if (command.usage?.tokens_out) {
     const { tokens_in: read, tokens_out: written } = command.usage, whole = took["whole answer"];
-    facts.push(`${written.toLocaleString()} tokens`);
-    if (whole) facts.push(`${Math.round(written / whole * 1000)} tokens/s`);
+    if (whole) more.push(`${Math.round(written / whole * 1000)} tokens/s`);
     more.push(`${read.toLocaleString()} tokens read, ${written.toLocaleString()} written`);
   }
   times.replaceChildren(make("summary", "", [...facts, when].join(" · ")), bar, more.join(" · "));
@@ -370,7 +371,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   const start = performance.now();
   const turn = addTurn(text, overheard !== null);
   turn.classList.add("fresh");
-  const answer = turn.children[1];
+  const answer = turn.querySelector(".answer");
   const waiting = make("div", "waiting");
   waiting.append(make("i"), make("i"));
   answer.append(waiting);
@@ -473,6 +474,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
   showSend();
   if (sticks) toBottom();
   showStatus();
+  if (!ignored && document.body.classList.contains("wide")) listChats().catch(() => {});
   showReminders().catch(() => {});
 }
 
@@ -480,7 +482,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
 function showSpeed(turn, text, since) {
   const tokens = Math.round(text.length / 4), seconds = (performance.now() - since) / 1000;
   const speed = seconds > 0.3 ? ` · about ${Math.round(tokens / seconds)} tokens/s` : "";
-  turn.children[2].replaceChildren(make("summary", "", `Writing · about ${tokens} tokens${speed}`));
+  turn.querySelector(".trip").replaceChildren(make("summary", "", `Writing · about ${tokens} tokens${speed}`));
 }
 
 // A Yes/No card, beside the answer and in the voice window. Nothing happens until Yes is pressed, or said by
@@ -575,7 +577,6 @@ if (localStorage.getItem("voice") === "natural-turbo") localStorage.setItem("voi
 if (/^natural-turbo-[234]$/.test(localStorage.getItem("voice"))) localStorage.setItem("voice", NATURAL);
 
 // How loud and how fast you want it. Both work at once, also in the middle of an answer.
-const CALM = 1.02; // times as fast as the voices speak
 const loudness = () => Number(localStorage.getItem("loud") ?? 1), pace = () => Number(localStorage.getItem("pace") ?? 1);
 for (const [name, show] of [["loud", n => `${Math.round(n * 100)}%`], ["pace", n => n === 1 ? "normal" : `${n.toFixed(2)}×`]]) {
   const slider = byId(name), write = () => (byId(`${name}-now`).textContent = show(Number(slider.value)));
@@ -614,7 +615,7 @@ function stretcher(rate) {
       out.push(slice);
       next = from + 2 * half;
       end = wave.slice(from + half, next);
-      at += half * pace() * CALM;
+      at += half * pace();
     }
     if (last) out.push(...(end ? [end] : []), wave.slice(next));
     else { const cut = Math.max(0, Math.min(Math.round(at) - reach, next)); wave = wave.slice(cut); at -= cut; next -= cut; }
@@ -734,8 +735,8 @@ async function playSpeech(speech, signal) {
     if (signal.aborted || i > speech.pieces.length || !speech.pieces.length) break;
     const piece = speech.pieces[i]; // after the last one, the stretcher still holds a little
     if (piece) rate = piece.sampleRate;
-    stretch ??= stretcher(rate);
-    const wave = stretch(piece?.getChannelData(0), !piece);
+    if (!stretch && pace() !== 1) stretch = stretcher(rate); // at the normal pace the voice stays untouched
+    const wave = stretch ? stretch(piece?.getChannelData(0), !piece) : piece?.getChannelData(0) ?? [];
     if (!wave.length) continue;
     const source = audio.createBufferSource();
     source.buffer = audio.createBuffer(1, wave.length, rate);
@@ -1634,6 +1635,12 @@ async function showPeople(note = "") {
   }));
 }
 byId("people-add").addEventListener("click", () => byId("people-file").click());
+for (const [button, order] of [["keys-pair", "connect"], ["keys-now", "now"]]) {
+  byId(button).addEventListener("click", async () => {
+    const reply = await fetch(`/phone-music/${order}`, { method: "POST" }).catch(() => null);
+    byId("keys-note").textContent = !reply ? "No line to your Pi just now." : reply.ok ? (await reply.json()).text : await reply.text();
+  });
+}
 byId("people-file").addEventListener("change", async event => {
   const file = event.target.files[0];
   event.target.value = "";
@@ -1902,7 +1909,13 @@ function showTurns(commands) {
   hush();
   byId("log").replaceChildren();
   showWelcome(!commands.length);
-  for (const command of commands) finishTurn(addTurn(command.text), command);
+  let day = "";
+  for (const command of commands) {
+    const name = command.received_at ? dayName(command.received_at, true) : "";
+    if (name && name !== day) byId("log").append(make("p", "day", day = name));
+    finishTurn(addTurn(command.text, false, command.received_at), command);
+  }
+  if (document.body.classList.contains("wide")) listChats().catch(() => {});
   document.querySelector("main").scrollTop = 1e9;
 }
 async function openChat(number) { // without a number: a new one
@@ -1921,10 +1934,22 @@ async function openChat(number) { // without a number: a new one
 }
 byId("new").addEventListener("click", () => openChat());
 
-function dayName(date) {
+function dayName(date, exact = false) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 864e5);
-  return days < 1 ? "Today" : days < 2 ? "Yesterday" : days < 7 ? "This week" : new Date(date).toLocaleDateString([], { month: "long", year: "numeric" });
+  if (days < 2) return days < 1 ? "Today" : "Yesterday";
+  if (exact) return new Date(date).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  return days < 7 ? "This week" : new Date(date).toLocaleDateString([], { month: "long", year: "numeric" });
 }
+// With enough room the chats stand in the side panel, otherwise in a window of their own. It can also be folded.
+const beside = matchMedia("(min-width: 62.01rem)");
+function placeChats() {
+  const folded = localStorage.getItem("side") === "folded";
+  document.body.classList.toggle("wide", beside.matches && !folded);
+  (beside.matches && !folded ? byId("side-chats") : byId("chats")).append(byId("chat-place"));
+  if (beside.matches && !folded) { byId("chats").close(); listChats().catch(() => {}); }
+}
+beside.addEventListener("change", placeChats);
+byId("fold").addEventListener("click", () => { localStorage.setItem("side", localStorage.getItem("side") === "folded" ? "open" : "folded"); placeChats(); });
 async function listChats() {
   const words = byId("chat-words").value.trim();
   const { open, list } = await (await ask(`/conversations?words=${encodeURIComponent(words)}`)).json();
@@ -1964,6 +1989,7 @@ async function listChats() {
 }
 byId("open-chats").addEventListener("click", () => { byId("chat-words").value = ""; byId("chats").showModal(); listChats(); });
 byId("chat-words").addEventListener("input", listChats);
+placeChats();
 
 byId("open-settings").addEventListener("click", () => showPeople().catch(() => {}));
 byId("open-settings").addEventListener("click", () => { byId("settings").showModal(); showStatus(); showScreen(); });

@@ -21,6 +21,14 @@ extension Color {
     static let card = Color(UIColor { UIColor(white: 1, alpha: $0.userInterfaceStyle == .dark ? 0.08 : 0.72) })
 }
 
+extension Color {
+    /// The side panel: a step darker green than the page, the same as in the web page. Its tiles and icons.
+    static let side = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.027, green: 0.157, blue: 0.11, alpha: 1) : UIColor(red: 0.827, green: 0.918, blue: 0.867, alpha: 1) })
+    static let sideLow = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.016, green: 0.102, blue: 0.071, alpha: 1) : UIColor(red: 0.765, green: 0.886, blue: 0.82, alpha: 1) })
+    static let tile = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.059, green: 0.267, blue: 0.188, alpha: 0.65) : UIColor(red: 1, green: 1, blue: 1, alpha: 0.61) })
+    static let icon = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.36, green: 0.94, blue: 0.65, alpha: 1) : UIColor(red: 0.02, green: 0.42, blue: 0.25, alpha: 1) })
+}
+
 extension Animation {
     /// Slow to stop and without a bounce, like silk.
     static let silk = Animation.spring(duration: 0.6, bounce: 0)

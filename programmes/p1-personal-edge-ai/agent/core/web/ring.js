@@ -4,7 +4,7 @@
 
 const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
 {
-  const canvas = document.getElementById("ring"), pen = canvas.getContext("2d");
+  const canvas = document.getElementById("ring"), pen = canvas.getContext("2d"), marks = document.querySelectorAll("canvas.mark");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const WAVES = [
     { phase: 0, width: .085, colours: ["#c7ffe6", "#33f29e", "#058f8f"] },
@@ -67,6 +67,11 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
       pen.stroke();
     });
     pen.globalAlpha = 1;
+    for (const mark of marks) { // the same living ring beside the name
+      const to = mark.getContext("2d");
+      to.clearRect(0, 0, mark.width, mark.height);
+      to.drawImage(canvas, 0, 0, mark.width, mark.height);
+    }
   }
   ring.restart();
 }

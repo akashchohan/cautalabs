@@ -149,7 +149,7 @@ final class Cauta {
         Task { do { try await pi.tell("page", "PUT", [name: value]) } catch { failed(error) } }
     }
     private func useChoices() {
-        sound.speed(Float(choices["pace"].flatMap(Double.init) ?? 1) * 1.02)
+        sound.speed(Float(choices["pace"].flatMap(Double.init) ?? 1))
         turnTo(1)
     }
 
