@@ -17,12 +17,11 @@ Goal: Cauta speaks with the owner's voice, knows their habits and way of decidin
 
 Test before believing it: hide 20 real decisions or replies, let the model guess them, and compare with a model that knows only the memory page. Keep the trained one only if it wins.
 
-## Faces of friends
+## Faces of friends (built on 2026-12-23, see `NOTES.md`, "The iPhone app")
 
 1. The owner takes a picture and says who it is. Kept: the name and a face print (numbers), on their own devices.
 2. When the live camera is open, a small model at home compares faces and gives the *name* to Cauta. Cloud models get the name, never the face print.
 3. Only people who were added, and who agreed, are recognised. Everybody else is "someone". "Forget Mina" removes picture and print.
-4. Needs a download (a face model of about 40 MB, licence to be checked) and the author's yes.
 
 ## The owner's face
 

@@ -130,7 +130,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 3. "Your town" in Settings for the weather.
 4. ReSpeaker with XIAO: plug it into the Pi, make it the one microphone (`core/room.py`), teach the voice again through it.
 5. Mail for the diary: which account (sign-in by the author, reading only).
-6. Faces of friends: a yes for the download of a face model (`CLONE.md`).
+6. Try the friends' faces with a real person: live camera, "Who's this?".
 7. Push to GitHub after a check of every outgoing commit.
 8. Only for the web page's microphone on the iPhone: https with `sudo tailscale serve --bg http://<the Pi's Tailscale address>:8420`. The Pi's name then appears in public certificate lists.
 
