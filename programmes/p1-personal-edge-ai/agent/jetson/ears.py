@@ -62,6 +62,7 @@ PERHAPS = 0.24  # this may be the owner: Cauta turns its voice down, which makes
 # After its last word Cauta can still be heard in the room. Its ears open after this long and a short silence, or at the latest.
 OVER = 9  # tenths of a second out of the last 15 that somebody must speak over Cauta to interrupt it
 NOTICED_SECONDS = 2.0  # how long it looks for a "stop" after it noticed somebody
+TAIL_SECONDS = 0.2  # with its own sound taken out: how long the room rings on after its last word
 ECHO_SECONDS, SILENT_SECONDS, LATEST_SECONDS = 0.4, 0.3, 1.6
 SURELY = 0.45  # this alike, a sentence also teaches how the owner sounds through today's microphone
 STOP = re.compile(r"\b(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)\b", re.IGNORECASE)
@@ -303,6 +304,11 @@ class Listener:
 
     def _open_again(self, speaking: bool) -> None:
         """After a short silence, so the last words from the room are over. The time they need is not always the same."""
+        if not self.speaking and self.echo.over >= RATE * TAIL_SECONDS:
+            # It knows when its last sound was heard, so it need not wait for silence: you may be answering already.
+            keep = len(self.latest) if any(self.over[-6:]) else self.echo.over
+            self.closed, self.stream, self.before = 0, None, self.latest[-keep - WINDOW : -WINDOW]
+            return self._drop_reading()
         late = self.heard - self.closed
         self.silent = 0 if speaking else self.silent + WINDOW
         if late >= 0 and (self.silent > RATE * SILENT_SECONDS or late > RATE * LATEST_SECONDS):

@@ -59,6 +59,7 @@ class NameTest(unittest.TestCase):
         listener = ears.Listener.__new__(ears.Listener)
         listener.owner, listener.learning, listener.windows, listener.heard, listener.closed, listener.silent = 1, False, 7, 0, 0, 0
         listener.mine, listener.speaking, listener.reading, listener.noticed, listener.search = False, False, None, 0, None
+        listener.echo = ears.Echo()
         listener.speaks(True, True)
         self.assertIsNone(listener._breaks_in(True))
 
@@ -96,6 +97,32 @@ class NameTest(unittest.TestCase):
                 self.assertGreater(echo.gain, 10)  # dB
         self.assertAlmostEqual(echo.late, 4000, delta=2)
         self.assertTrue(noticed and min(noticed) >= 80000 and max(noticed) <= 89600)
+
+    def test_a_changed_room_is_not_somebody(self):
+        chance = np.random.default_rng(1)
+        played = np.cumsum(chance.normal(0, 0.05, 160000)).astype(np.float32)
+        played = np.diff(played * 0.98, prepend=0).astype(np.float32) * (np.sin(np.arange(160000) / 3000) > -0.5)
+        rooms = [np.zeros(2000), np.zeros(2000)]
+        rooms[0][[0, 300]], rooms[1][[60, 500]] = (0.5, 0.2), (0.4, -0.2)
+        mic = np.concatenate([np.convolve(played, room)[: len(played)][part] for room, part in zip(rooms, (slice(0, 80000), slice(80000, None)))]).astype(np.float32)
+        echo, most = ears.Echo(), 0
+        echo.play(32000, played)
+        for i in range(0, len(mic), 1600):
+            echo.take_out(mic[i : i + 1600], 32000 + i + 1600)
+            most = max(most, echo.other)
+        self.assertLess(most, 6)  # tenths of a second: too short to interrupt
+        for i in range(5):  # nothing is played any more
+            echo.take_out(np.zeros(1600, dtype=np.float32), 32000 + len(mic) + 4000 + (i + 1) * 1600)
+        self.assertGreater(echo.over, 3200)
+
+    def test_a_quick_answer_is_kept(self):
+        listener = ears.Listener.__new__(ears.Listener)
+        listener.echo, listener.speaking, listener.mine, listener.reading = ears.Echo(), False, False, None
+        listener.heard, listener.closed, listener.silent, listener.over = 100000, 99000, 0, [False] * 15
+        listener.latest = np.arange(16000, dtype=np.float32)
+        listener.echo.over = 3200
+        listener._open_again(True)
+        self.assertEqual((listener.closed, len(listener.before)), (0, 3200))  # what you said since its last word
 
     def test_another_voice_keeps_the_ears_open(self):
         listener = ears.Listener.__new__(ears.Listener)

@@ -30,6 +30,7 @@ class Echo:
         self.gain = 0.0  # how many dB of its voice are removed at the moment
         self.leaks: list[float] = []  # what usually stays of its voice, as a share
         self.fading = 0.0  # how loud its voice was just now
+        self.over = 0  # samples since its last sound reached the microphone. 0: it can still be heard, or nobody knows
         self.other = 0  # how many tenths of a second in a row held more than that: somebody else is speaking
 
     def play(self, at: int, sound: np.ndarray) -> None:
@@ -72,10 +73,11 @@ class Echo:
         if self.late is None and len(self.past) >= 15:
             self._find(end)
         if self.late is None:
-            self.other = 0
+            self.other = self.over = 0
             return sound
         end += EARLY - self.late
         played = self._was_played(end, FRAME)
+        self.over = self.over + len(sound) if np.abs(played[-len(sound) - EARLY :]).max() < 1e-3 else 0
         if np.sqrt(np.mean(played[-len(sound) - 1600 :] ** 2)) < 1e-4:
             self.other = 0
             return sound
