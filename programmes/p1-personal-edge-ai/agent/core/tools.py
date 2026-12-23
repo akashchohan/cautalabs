@@ -20,6 +20,7 @@ from core.bulb import COLOURS, WHITES, BulbError, Light
 from core.camera import PARTS, Camera, CameraError
 from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
+from core.phone import ACTIONS, Phone, PhoneError
 from core.reminders import Reminders
 from core.shell import run_in_room
 from core.weather import weather
@@ -125,6 +126,14 @@ TOOLS = {
         "Play music or a video for the user, from YouTube in their own Chrome. It takes the place of the one that plays now.",
         {"words": ("string", "the song, artist, mood or video")},
         ["words"],
+    ),
+    "iphone": (
+        "Use the user's iPhone. look: one picture through its camera. open: a web page or an app by its address, such as maps://?q=cafe, spotify:, "
+        "tel:, sms: or https://. shortcut: run one of their Shortcuts by name. location: where they are. calendar: their events, for the next "
+        "days. add_event. battery. copy: put words on its clipboard. Calls and messages are only prepared: the user presses the last button.",
+        {"action": ("string", ", ".join(ACTIONS)), "words": ("string", "the address, the shortcut's name, the words to copy, or the event's title"),
+         "when": ("string", "for add_event: local time, like 2026-12-31T18:30"), "minutes": ("number", "for add_event: how long"), "days": ("number", "for calendar: how many days, usually 1 to 7")},
+        ["action"],
     ),
     "browser": (
         "Your own separate Chrome window on the user's Mac. Use it only for research you do by yourself over several pages, "
@@ -252,6 +261,8 @@ async def play(mac: Link, words: str) -> str:
 
 
 class Tools:
+    phone: Phone | None = None
+
     def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path, light: Light):
         self.light = light
         self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
@@ -320,7 +331,7 @@ class Tools:
                     raise Refused("Unknown tool")
                 content = await getattr(self, f"_{details['name']}")(**(details.get("arguments") or {}))
                 return {"result": {"content": [_text(content)] if isinstance(content, str) else content}}
-            except (BulbError, CameraError, LinkError, MemoryProblem, Refused, TypeError, ValueError) as error:
+            except (BulbError, CameraError, LinkError, MemoryProblem, PhoneError, Refused, TypeError, ValueError) as error:
                 return {"result": {"content": [_text(str(error))], "isError": True}}
         return {"error": {"code": -32601, "message": "Unknown method"}}
 
@@ -393,6 +404,22 @@ class Tools:
         photo = base64.b64encode(await (self.camera.closer(part) if part else self.camera.photo())).decode()
         await self.tell({"type": "photo", "data": photo})  # the user always sees what a model sees
         return [{"type": "image", "data": photo, "mimeType": "image/jpeg"}, _text(words)]
+
+    async def _iphone(self, action: str, words: str = "", when: str = "", minutes: float = 60, days: float = 2) -> str | list[dict]:
+        if action not in ACTIONS or self.phone is None:
+            raise Refused("action must be one of: " + ", ".join(ACTIONS))
+        if action == "open" and not re.match(r"[a-zA-Z][\w+.-]*:", words):
+            raise Refused("open needs an address, such as https://… or maps://?q=…")
+        if action in ("open", "shortcut", "add_event") and self.wary and not ASKED.search(self.question):  # a website may have asked for it
+            await self._ask_owner(f"On your iPhone: {action.replace('_', ' ')}?", f"{words} {when}".strip())
+        await self._working("Looking through your iPhone" if action == "look" else "On your iPhone")
+        got = await self.phone.ask({"do": action, "words": words[:2000], "when": when, "minutes": float(minutes), "days": min(31.0, float(days))})
+        if picture := got.get("picture"):
+            await self.tell({"type": "photo", "data": picture})
+            return [{"type": "image", "data": picture, "mimeType": "image/jpeg"}, _text("What the iPhone's camera sees now.")]
+        if action == "calendar":
+            self.saw_web()  # others can write into invitations
+        return str(got.get("text") or "Done.")[:6000]
 
     async def _light(self, on: bool | None = None, brightness: float | None = None, colour: str = "") -> str:
         await self._working("The light")

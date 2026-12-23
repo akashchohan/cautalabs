@@ -540,6 +540,52 @@ class CoreTest(AioHTTPTestCase):
             await mac.close()
             await phone.close()
 
+    async def test_the_iphone(self):
+        await self.log_in()
+        ours, tools = {"Origin": str(self.client.make_url("/")).rstrip("/")}, self.client.app[TOOLS]
+        told = []
+
+        async def tell(line):
+            told.append(line["type"])
+
+        tools.tell = tell
+        with self.assertRaisesRegex(Exception, "not open"):
+            await tools._iphone("battery")
+        line = await self.client.get("/news?page=phone-1")
+        [await line.content.readline() for _ in range(3)]
+
+        async def phone(result):
+            job = json.loads((await line.content.readline())[6:])["phone"]
+            await line.content.readline()
+            self.assertEqual((await self.client.post(f"/phone/{job['id']}", json=result, headers=ours)).status, 200)
+            return job["do"]
+
+        self.assertEqual(await asyncio.gather(tools._iphone("battery"), phone({"text": "80%"})), ["80%", "battery"])
+        (picture, _), _ = await asyncio.gather(tools._iphone("look"), phone({"picture": "/9j/"}))
+        self.assertEqual((picture["type"], told[-1]), ("image", "photo"))
+        with self.assertRaisesRegex(Exception, "No such"):
+            await asyncio.gather(tools._iphone("shortcut", "x"), phone({"error": "No such shortcut"}))
+        with self.assertRaises(Exception):
+            await tools._iphone("open", "cafe")
+        self.assertEqual((await self.client.post("/phone/99", json={}, headers=ours)).status, 410)
+        self.assertEqual((await self.client.post("/phone/1", json={}, headers={"Origin": "https://evil.example"})).status, 403)
+        line.close()
+        seen = []
+        real = self.client.app[CLAUDE].ask
+
+        async def ask(text, *rest, photo=None):
+            seen.append((text, photo))
+            return await real(text, *rest)
+
+        with patch.object(self.client.app[CLAUDE], "ask", ask):
+            reply = await self.client.post("/commands", json={"text": "What is this?", "page": "phone-1", "picture": "/9j/"})
+            self.assertIn('"done"', await reply.text())
+            await (await self.client.post("/commands", json={"text": "open spotify", "page": "phone-1"})).text()
+        self.assertEqual(seen[0][1], b"\xff\xd8\xff")
+        self.assertIn("iPhone's camera", seen[0][0])
+        self.assertIn("open spotify", seen[1][0])
+        self.assertEqual((await self.client.post("/commands", json={"text": "x", "picture": "abc"})).status, 400)
+
     async def test_every_page_shows_the_same(self):
         await self.log_in()
         news = await self.client.get("/news?page=web")

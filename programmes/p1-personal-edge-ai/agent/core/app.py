@@ -31,6 +31,7 @@ from core.keeper import Keeper
 from core.link import Link, LinkError
 from core.memory import Memory, MemoryProblem, names_in
 from core.password import SHORTEST, Guard, is_right_password, save_password
+from core.phone import Phone
 from core.recordings import ENOUGH, Microphone, Recordings
 from core.reminders import Reminders, quick
 from core.router import Route, route
@@ -61,6 +62,7 @@ MEMORY = web.AppKey("memory", Memory)
 KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
 DIARY = web.AppKey("diary", Diary)
+PHONE = web.AppKey("phone", Phone)
 BACKUP = web.AppKey("backup", Backup)
 FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the microphones of the others are deaf
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
@@ -76,6 +78,9 @@ LONG_CONVERSATION, LONG_FOR_GEMINI = 40_000, 120_000
 LONGEST_PIECE = 600  # characters of speech in one piece; the page sends a long answer in several
 FLOOR_SECONDS = 20  # after its last word, only the device you talked with hears you
 ANSWER_SECONDS = 90  # the longest an answer may take until it is heard
+MAC_MEANT = re.compile(r"\b(mac|computer|laptop|tabs?|windows?|displays?|desktop|chrome|finder)\b", re.I)
+PHONE_NOTE = "(They talk through their iPhone. “Open” and “here” mean the iPhone, unless they name the Mac.) "
+PHONE_SEES = "(The picture is what their iPhone's camera sees now. Say the one thing that helps, in a sentence or two.) "
 TWICE_SECONDS = 4  # two devices that heard the same sentence ask within this time
 SOUND_CHUNK = 64 * 1024  # the longest piece of microphone sound accepted at once
 GUARD = web.AppKey("guard", Guard)
@@ -246,6 +251,12 @@ async def add_command(request: web.Request) -> web.Response:
         page = str(wish.get("page") or "")  # which open page asks; the others show the answer too
     except (ValueError, KeyError, TypeError, AttributeError):
         raise web.HTTPBadRequest(text='Send {"text": "your command"}')
+    try:  # what the phone's camera sees, sent along with the question
+        picture = base64.b64decode(str(wish.get("picture") or ""), validate=True)
+    except ValueError:
+        raise web.HTTPBadRequest(text="The picture is not whole")
+    if picture and not picture.startswith(b"\xff\xd8"):
+        raise web.HTTPBadRequest(text="The picture must be a JPEG")
     if not 1 <= len(text) <= MAX_LENGTH:
         raise web.HTTPBadRequest(text=f"A command needs 1 to {MAX_LENGTH} characters")
 
@@ -260,6 +271,8 @@ async def add_command(request: web.Request) -> web.Response:
     start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
     command_id = store.add_command(text)
     decision = Route("model", "", "You asked for another answer") if again else route(text)
+    if picture or (is_phone(page) and decision.node == "mac" and re.match(r"(open|play) ", decision.action) and not MAC_MEANT.search(text)):
+        decision = Route("model", "", "What your phone sees" if picture else "You are on your phone")
     if decision.node == "recordings":
         request.app[LAST_SAID].clear()  # the request to delete is not kept either
     said = dict(request.app[LAST_SAID])
@@ -279,7 +292,7 @@ async def add_command(request: web.Request) -> web.Response:
             pass  # the page was closed; finish anyway, so the answer is still saved
 
     await send({"type": "started", "id": command_id, "node": decision.node})
-    who, result = await carry_out(request.app, command_id, AGAIN_PLEASE + text if again else text, decision, send, cut, overheard)
+    who, result = await carry_out(request.app, command_id, AGAIN_PLEASE + text if again else text, decision, send, cut, overheard, page, picture)
     if again and store.get(command_id)["steps"][-1]["name"] == "whole answer":
         store.forget(again)  # the new answer takes the place of the old one
     if who == "ignored":  # it was not meant for Cauta, so nothing of it is kept
@@ -300,8 +313,9 @@ async def add_command(request: web.Request) -> web.Response:
 
 
 async def carry_out(
-    app: web.Application, command_id: int, text: str, decision: Route, send: Send, cut: str = "", overheard: int | None = None
-) -> tuple[str, str]:
+    app: web.Application, command_id: int, text: str, decision: Route, send: Send, cut: str = "", overheard: int | None = None,
+    page: str = "", picture: bytes = b"",
+) -> tuple[str, str]:  # fmt: skip
     """Do what the router decided. Returns who did it and what to show."""
     if decision.node == "pi":
         start = time.perf_counter()
@@ -322,7 +336,7 @@ async def carry_out(
             result = await use_mac(app[MAC], decision.action)
         except LinkError as error:
             if decision.action.startswith("open ") and app[MAC].connected:  # not an app: let a model try
-                return await ask_model(app, command_id, text, False, send, cut, overheard)
+                return await ask_model(app, command_id, text, False, send, cut, overheard, page)
             return "mac", str(error)
         app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
         return "mac", result
@@ -340,7 +354,7 @@ async def carry_out(
         except CameraError as error:
             return "camera", str(error)
     if decision.node == "model":
-        return await ask_model(app, command_id, text, decision.action == "see", send, cut, overheard)
+        return await ask_model(app, command_id, text, decision.action == "see", send, cut, overheard, page, picture)
     return "none", decision.reason
 
 
@@ -430,14 +444,17 @@ async def send_photo(photo: bytes, send: Send) -> None:
 
 
 async def ask_model(
-    app: web.Application, command_id: int, text: str, with_photo: bool, send: Send, cut: str = "", overheard: int | None = None
-) -> tuple[str, str]:
+    app: web.Application, command_id: int, text: str, with_photo: bool, send: Send, cut: str = "", overheard: int | None = None,
+    page: str = "", picture: bytes = b"",
+) -> tuple[str, str]:  # fmt: skip
     store = app[STORE]
     choice = choose(
         text,
         store.setting("model", "auto"),
         store.setting(f"effort_{store.setting('model', 'auto')}", "auto"),
     )
+    if picture and choice.backend != "claude":
+        choice = Choice("sonnet", usual("sonnet", "auto"), "it sees through your phone")
     who, tools = choice.backend, app[TOOLS]
     held = ""  # its first words, until they are clearly not "[ignore]"
 
@@ -459,7 +476,7 @@ async def ask_model(
         await send({"type": "choice", "backend": who, "model": model, "reason": why})
 
     try:
-        extra = {}
+        extra = {"photo": picture} if picture else {}
         if with_photo and who == "claude":  # quicker than letting it use its tool; Gemini uses the tool
             start = time.perf_counter()
             extra["photo"] = await app[CAMERA].photo()
@@ -470,7 +487,10 @@ async def ask_model(
         version, conversation = memory.version(), store.conversation()
         known = store.fact(f"{who}_memory")  # which version of the memory it has seen in this conversation
         heard = f"(I interrupted your last answer while you were saying “{cut}”. I heard nothing after that.) " if cut else ""
-        tabs = "" if overheard is not None else await open_tabs(app)
+        phone = is_phone(page)
+        tabs = "" if overheard is not None or (phone and not MAC_MEANT.search(text)) else await open_tabs(app)
+        if phone:  # few words, because they go along with every question
+            tabs += PHONE_SEES if picture else PHONE_NOTE
         question = catch_up(store, who) + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{text}"
         if known != version:
             days = "" if known else app[DIARY].recent()
@@ -1033,6 +1053,24 @@ async def news(request: web.Request) -> web.StreamResponse:
     return reply
 
 
+def tell_phone(app: web.Application, job: dict) -> bool:
+    phones = [mine for mine, request in app[PAGES].items() if is_phone(request.query.get("page", "")) and request.transport and not request.transport.is_closing()]
+    for line in phones[-1:]:  # the newest, if an old line is not closed yet
+        line.put_nowait(job)
+    return bool(phones)
+
+
+async def phone_answers(request: web.Request) -> web.Response:
+    must_be_our_page(request)
+    if not request.app[PHONE].answered(int(request.match_info["number"]), dict(await request.json())):
+        raise web.HTTPGone(text="Nobody waits for that any more")
+    return web.json_response({})
+
+
+def is_phone(page: str) -> bool:
+    return page.startswith("phone-")
+
+
 def tell_pages(app: web.Application, item: dict, but: str = "") -> None:
     """The Mac app and every browser tab show the same Cauta. but: the page that did it itself."""
     for mine, request in app[PAGES].items():
@@ -1269,7 +1307,7 @@ def keep_session(store: Store, who: str, session: str) -> None:
 
 
 def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Application:
-    app = web.Application(middlewares=[require_token], client_max_size=1024 * 1024)
+    app = web.Application(middlewares=[require_token], client_max_size=3 * 1024 * 1024)
     app[TOKEN] = token
     app[STORE] = Store(database)
     app[CAMERA] = Camera()
@@ -1296,6 +1334,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[PAGES] = {}
     app.on_shutdown.append(say_goodbye)
     app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
+    app[PHONE] = app[TOOLS].phone = Phone(lambda job: tell_phone(app, job))
     app[BACKUP] = Backup(app[STORE], app[MEMORY], app[MAC], home / "backup")
     app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
     app[GUARD] = Guard()
@@ -1340,6 +1379,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/listen", listen)
     app.router.add_delete("/voice-print", forget_voice)
     app.router.add_post(r"/approve/{number:\d+}/{answer:yes|no}", approve)
+    app.router.add_post(r"/phone/{number:\d+}", phone_answers)
     app.router.add_get("/memory", memory_files)
     app.router.add_route("GET", "/memory/file", memory_file)
     app.router.add_route("PUT", "/memory/file", memory_file)
