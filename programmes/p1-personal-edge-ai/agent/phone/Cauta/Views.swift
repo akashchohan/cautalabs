@@ -53,6 +53,7 @@ struct SignIn: View {
     @State private var password = ""
     @State private var trouble = ""
     @State private var busy = false
+    @State private var line: (good: Bool, words: String)?
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -67,6 +68,8 @@ struct SignIn: View {
                         TextField("Address of your Pi", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).field()
                         SecureField("Cauta's password", text: $password).textContentType(.password).focused($typing).submitLabel(.go).onSubmit(go).field()
                     }.padding(.top, 10)
+                    Label(line?.words ?? "Looking for your Pi", systemImage: line == nil ? "ellipsis" : line!.good ? "checkmark.circle.fill" : "exclamationmark.circle").font(.small)
+                        .foregroundStyle(line?.good == true ? Color.brand[1] : line == nil ? Color.soft : .orange).multilineTextAlignment(.center).contentTransition(.opacity).animation(.smooth, value: line?.words)
                     if !trouble.isEmpty { Text(trouble).foregroundStyle(.red).font(.small).multilineTextAlignment(.center) }
                     Button(action: go) { Text(busy ? "Signing in" : "Sign in").font(.grand(20)).frame(maxWidth: .infinity).padding(.vertical, 17) }
                         .foregroundStyle(Color(red: 0.01, green: 0.12, blue: 0.09)).background(LinearGradient(colors: [Color.brand[3], Color.brand[0], Color.brand[1]], startPoint: .leading, endPoint: .trailing), in: Capsule())
@@ -74,6 +77,17 @@ struct SignIn: View {
                     Text("Your password goes only to your Pi and is not kept on this phone.").font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft).multilineTextAlignment(.center)
                 }.padding(26)
             }.scrollDismissesKeyboard(.interactively)
+        }
+        .task(id: address) { // looks again when you change the address, and every few seconds until your Pi answers
+            try? await Task.sleep(for: .milliseconds(line == nil ? 0 : 600))
+            while !Task.isCancelled {
+                async let known = address == Pi.usual ? "" : cauta.pi.trouble(at: Pi.usual)
+                let wrong = await cauta.pi.trouble(at: address)
+                if Task.isCancelled { return }
+                if wrong != nil, await known == nil, !Task.isCancelled { address = Pi.usual; return } // a wrong digit: the number this app was built with answers
+                line = (wrong == nil, wrong ?? "Your Pi answers")
+                try? await Task.sleep(for: .seconds(wrong == nil ? 30 : 3))
+            }
         }
     }
 

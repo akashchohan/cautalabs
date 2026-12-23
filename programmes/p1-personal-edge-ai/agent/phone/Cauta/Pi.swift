@@ -7,7 +7,11 @@ struct Problem: LocalizedError {
 }
 
 final class Pi: @unchecked Sendable {
-    static let usual = "http://rasp5:8420"
+    /// Your Pi's number from Local.xcconfig, because a phone may not find its name although Tailscale is on.
+    static let usual: String = {
+        let own = Bundle.main.object(forInfoDictionaryKey: "CautaPi") as? String ?? ""
+        return own.isEmpty ? "http://rasp5:8420" : "http://\(own)"
+    }()
     private(set) var base: URL
     /// Tells the Pi which device this is, so phone and Mac never answer together.
     let page: String
@@ -15,7 +19,8 @@ final class Pi: @unchecked Sendable {
 
     init() {
         let kept = UserDefaults.standard
-        base = URL(string: kept.string(forKey: "address") ?? Pi.usual) ?? URL(string: Pi.usual)!
+        let last = kept.string(forKey: "address").flatMap { $0 == "http://rasp5:8420" ? nil : $0 } // the name was only ever a guess
+        base = URL(string: last ?? Pi.usual) ?? URL(string: Pi.usual)!
         page = kept.string(forKey: "page") ?? "phone-\(UUID().uuidString.prefix(8))"
         kept.set(page, forKey: "page")
         let how = URLSessionConfiguration.default
@@ -28,14 +33,34 @@ final class Pi: @unchecked Sendable {
     var cookies: [HTTPCookie] { HTTPCookieStorage.shared.cookies(for: base) ?? [] }
     var isSignedIn: Bool { cookies.contains { $0.name == "cauta_token" } }
 
-    /// The password goes to your Pi once and is not kept on this phone. The Pi answers with a key that lasts 30 days.
-    func signIn(address: String, password: String) async throws {
+    private static func url(_ address: String) throws -> URL {
         var words = address.trimmingCharacters(in: .whitespaces)
         if !words.contains("://") { words = "http://\(words)" }
         guard var parts = URLComponents(string: words), parts.host?.isEmpty == false else { throw Problem(words: "That address doesn't look right.") }
         if parts.port == nil && parts.scheme == "http" { parts.port = 8420 }
         parts.path = ""
         guard let url = parts.url else { throw Problem(words: "That address doesn't look right.") }
+        return url
+    }
+
+    /// Is a Cauta there? Needs no password. Nothing when it answers, otherwise what is wrong, in plain words.
+    func trouble(at address: String) async -> String? {
+        do {
+            let ask = URLRequest(url: try Pi.url(address).appending(path: "login"), timeoutInterval: 6)
+            return (try await web.data(for: ask).1 as? HTTPURLResponse)?.statusCode == 200 ? nil : "Something else answers there, not Cauta."
+        } catch let problem as Problem { return problem.words } catch {
+            switch (error as? URLError)?.code {
+            case .cannotFindHost, .dnsLookupFailed: return "Your phone can't find that name. Use your Pi's number."
+            case .appTransportSecurityRequiresSecureConnection: return "iOS allows only your Pi's Tailscale number or its ts.net name here."
+            case .notConnectedToInternet: return "Your phone has no network."
+            default: return "Your Pi doesn't answer. Is Tailscale switched on?"
+            }
+        }
+    }
+
+    /// The password goes to your Pi once and is not kept on this phone. The Pi answers with a key that lasts 30 days.
+    func signIn(address: String, password: String) async throws {
+        let url = try Pi.url(address)
         base = url
         UserDefaults.standard.set(url.absoluteString, forKey: "address")
         var allowed = CharacterSet.alphanumerics
