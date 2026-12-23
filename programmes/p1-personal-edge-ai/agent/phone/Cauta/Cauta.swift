@@ -12,7 +12,8 @@ struct Turn: Identifiable, Equatable {
     var photo: Data?
     var time = Date.now
     var writing = false
-    static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.answer == b.answer && a.writing == b.writing && a.photo == b.photo }
+    var lost: Bool? // it never reached the Pi
+    static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.lost == b.lost && a.answer == b.answer && a.writing == b.writing && a.photo == b.photo }
 }
 
 struct Question: Identifiable, Equatable {
@@ -122,14 +123,14 @@ final class Cauta {
 
     func refresh() async throws {
         guard !busy, playing == 0, let list = try await pi.ask("commands") as? [[String: Any]] else { return }
-        let old = Dictionary(turns.filter { $0.number > 0 }.map { ($0.number, $0) }, uniquingKeysWith: { a, _ in a })
+        let unsent = turns.filter { $0.lost == true && $0.photo == nil }, old = Dictionary(turns.filter { $0.number > 0 }.map { ($0.number, $0) }, uniquingKeysWith: { a, _ in a })
         turns = list.reversed().compactMap { item in
             guard let number = item["id"] as? Int, let text = item["text"] as? String else { return nil }
             var turn = old[number] ?? Turn(number: number, question: text)
             turn.answer = (item["result"] as? [String: Any])?["text"] as? String ?? ""
             if let at = item["received_at"] as? String, let time = Reminders.time(at, world: true) { turn.time = time }
             return turn
-        }
+        } + unsent
         Kept.write(turns)
     }
 
@@ -153,8 +154,11 @@ final class Cauta {
     private func follow() {
         guard newsLine == nil else { return }
         newsLine = Task { [weak self] in
+            var first = true
             while !Task.isCancelled {
                 if let news = try? await self?.pi.news() {
+                    if !first || self?.trouble.isEmpty == false { await self?.open() } // the Pi is back: what did I miss?
+                    first = false
                     do {
                         for try await row in news.lines where row.hasPrefix("data: {") {
                             guard let item = try? JSONSerialization.jsonObject(with: Data(row.dropFirst(6).utf8)) as? [String: Any] else { continue }
@@ -476,6 +480,12 @@ final class Cauta {
         }
     }
 
+    func again(_ turn: Turn) {
+        trouble = ""
+        turns.removeAll { $0.id == turn.id }
+        ask(turn.question)
+    }
+
     func stopAnswer() async { await stopAnswer(waitFor: answering) }
     private func stopAnswer(waitFor old: Task<Void, Never>?) async {
         hush()
@@ -508,6 +518,7 @@ final class Cauta {
                 switch kind {
                 case "ignored": ignored = true; over = true
                 case "started":
+                    trouble = ""
                     turn.number = item["id"] as? Int ?? 0
                     if item["node"] as? String == "model" { cloud = true; if overheard == nil { setNote("Thinking") } }
                 case "choice": cloud = true; if shown { setNote("\((item["model"] as? String ?? "Cauta").capitalized) is thinking") }
@@ -537,6 +548,7 @@ final class Cauta {
             if !over { throw Problem(words: "The connection closed early. The answer is saved on your Pi.") }
         } catch {
             if (error as? Problem)?.words == "Please sign in again." { failed(error) }
+            turn.lost = turn.number == 0 && turn.answer.isEmpty
             turn.answer += turn.answer.isEmpty ? "I couldn't reach your Pi. Is Tailscale switched on?" : "\n\nThe connection broke off here."
         }
         turn.writing = false

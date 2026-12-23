@@ -127,6 +127,9 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 - **Reminders from talks** (`core/keeper.py`, setting `nudge`): "I must send the form before Friday" becomes a reminder by itself, two at most for each talk.
 - **iPhone app** with talking while locked, live camera, lock screen and reminders; the Pi can use the phone through the tool `iphone` (`core/phone.py`).
 
+- **A restart of the service** takes 4 instead of 14 seconds: lines that never end are closed first (`lasting` in `core/app.py`).
+- **Not tried yet:** everything on a real iPhone, real glasses and in a real room; talks longer than 2 minutes; charts and research in the author's own conversation.
+
 **Needs the author, in this order:**
 1. iPhone app: Xcode > Settings > Accounts (Apple ID), the team number into `phone/Local.xcconfig` (not in git), iPhone by cable, Developer Mode on, `phone/install.sh`. Free: 7 days for each installation. Developer Program: 99 dollars a year. No https needed.
    Glasses: a yes for Even's SDK (`glasses/get-sdk.sh`) and its command line program, then `evenhub login` by the author. Steps in `glasses/README.md`.

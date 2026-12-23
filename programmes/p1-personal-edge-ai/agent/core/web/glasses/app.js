@@ -419,7 +419,7 @@ async function talkMenu() {
     ...keeper.waiting.map(({ name, size }) => ({ name: called(name), note: "on your phone, waits", act: () => tell(`${length(size / 32000)} long. It goes to your Mac when there is a network.`) })),
     ...names.map(name => ({ name: called(name), act: () => open(called(name), [
       { name: "Read it", act: async () => read(called(name), (await got(`/talks/${encodeURIComponent(name)}`)).text) },
-      { name: "Sum it up", act: () => say(`Read my file "files/Talk ${name}.md" and tell me in short what was decided and what I have to do.`) },
+      { name: "Sum it up", act: () => say(`Sum up my "Talk ${name}": what was decided, and what do I have to do?`) },
     ]) })),
   ]);
 }

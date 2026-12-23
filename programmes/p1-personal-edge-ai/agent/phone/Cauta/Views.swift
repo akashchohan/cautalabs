@@ -218,6 +218,9 @@ struct TurnView: View, Equatable {
             if let data = turn.photo, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)).frame(maxWidth: .infinity, alignment: .trailing) }
             if turn.answer.isEmpty, turn.writing { Dots() }
             ForEach(Array(paragraphs(Rules.readable(parts.words)).enumerated()), id: \.offset) { _, words in Paragraph(words: words, writing: turn.writing) }
+            if turn.lost == true, newest, turn.photo == nil {
+                Button { cauta.again(turn) } label: { Label("Try again", systemImage: "arrow.clockwise").font(.read).padding(.horizontal, 18).padding(.vertical, 12).glass(Capsule()) }.buttonStyle(Soft())
+            }
             if !parts.sources.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 10) {

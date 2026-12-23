@@ -26,8 +26,8 @@ struct WebCorner: View {
         ZStack {
             Aurora(mood: .off)
             Page(pi: cauta.pi, corner: corner, ready: { ready = true }, close: { dismiss() }).ignoresSafeArea().opacity(ready ? 1 : 0)
-            if !ready { // the page has its own X once it is there
-                Ring(mood: .home, loud: 0).frame(width: 120, height: 120).transition(.opacity)
+            if !ready { Ring(mood: .home, loud: 0).frame(width: 120, height: 120).transition(.opacity) }
+            if !ready || corner == .light { // the other pages have their own X once they are there
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.headline).frame(width: 46, height: 46).glass(Circle()) }
                     .buttonStyle(Soft()).accessibilityLabel("Close").padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
@@ -78,6 +78,9 @@ private struct Page: UIViewRepresentable {
               new MutationObserver(look).observe(root, { attributes: true, attributeFilter: ["data-theme"] }); look();
               const style = document.createElement("style");
               style.textContent = `:not(pre, code, pre *) { font-family: ui-rounded, system-ui !important; font-feature-settings: "ss07" !important } html, body { background: transparent !important } body > :not(dialog, [popover], script) { visibility: hidden !important } ::backdrop { background: none !important; backdrop-filter: none !important }`;
+              style.textContent += `#light-menu { box-sizing: border-box; inset: 0 !important; width: 100vw; max-width: 30rem; height: 100%; max-height: none; margin: auto; border: 0; border-radius: 0; box-shadow: none; background: none; backdrop-filter: none; padding: 11.5rem 1.7rem 3rem; animation: none; translate: none; }
+                #light-menu .switch { font-size: 1.9rem; margin-bottom: 2.4rem !important; } #light-menu label { font-size: 1.1rem; } #light-menu input[type="range"] { margin: 1.1rem 0 2.6rem; }
+                #light-colours { grid-template-columns: repeat(4, 1fr); gap: 1.3rem; } #light-note { font-size: 1rem; text-align: center; margin-top: 2rem; }`;
               document.head.append(style);
               const tell = words => webkit.messageHandlers.phone.postMessage(words);
               const place = "\(corner.rawValue)", area = document.getElementById(place === "light" ? "light-menu" : place);
