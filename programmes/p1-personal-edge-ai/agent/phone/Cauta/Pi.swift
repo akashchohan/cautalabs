@@ -83,6 +83,17 @@ final class Pi: @unchecked Sendable {
         return bytes
     }
 
+    /// The faces in a picture, told apart at home. With a name: remember this one.
+    func faces(_ picture: Data, name: String? = nil) async throws -> Any {
+        var ask = request(name == nil ? "faces/who" : "faces", "POST")
+        ask.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        ask.httpBody = try JSONSerialization.data(withJSONObject: ["picture": picture.base64EncodedString(), "name": name ?? ""])
+        let (data, answer) = try await web.data(for: ask)
+        if (answer as? HTTPURLResponse)?.statusCode == 400 { throw Problem(words: String(decoding: data, as: UTF8.self)) }
+        try Pi.check(answer)
+        return (try? JSONSerialization.jsonObject(with: data)) ?? []
+    }
+
     /// What the phone did for Cauta.
     func answer(_ number: Int, _ result: [String: Any]) async {
         var ask = request("phone/\(number)", "POST")

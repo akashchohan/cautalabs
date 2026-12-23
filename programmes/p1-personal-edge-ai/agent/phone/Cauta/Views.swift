@@ -8,17 +8,27 @@ extension View {
     }
 }
 
-/// Soft light behind everything. It stands still, so it costs no battery.
+/// Soft light behind everything. It changes only with the mood, so it costs no battery.
 struct Aurora: View {
+    var mood = Cauta.Mood.off
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        let dark = scheme == .dark
+        let dark = scheme == .dark, (one, two, three) = lights
         ZStack {
-            dark ? Color.black : Color(red: 0.96, green: 0.965, blue: 0.973)
-            RadialGradient(colors: [Color(red: 0.2, green: 0.5, blue: 0.85).opacity(dark ? 0.32 : 0.2), .clear], center: .topLeading, startRadius: 0, endRadius: 460)
-            RadialGradient(colors: [Color(red: 0.45, green: 0.36, blue: 0.95).opacity(dark ? 0.26 : 0.16), .clear], center: UnitPoint(x: 1.1, y: 0.45), startRadius: 0, endRadius: 420)
-            RadialGradient(colors: [Color(red: 0.1, green: 0.75, blue: 0.62).opacity(dark ? 0.18 : 0.14), .clear], center: .bottomLeading, startRadius: 0, endRadius: 380)
-        }.ignoresSafeArea()
+            dark ? Color(red: 0.012, green: 0.016, blue: 0.035) : Color(red: 0.96, green: 0.965, blue: 0.98)
+            RadialGradient(colors: [one.opacity(dark ? 0.3 : 0.2), .clear], center: UnitPoint(x: 0, y: 0), startRadius: 0, endRadius: 480)
+            RadialGradient(colors: [two.opacity(dark ? 0.26 : 0.17), .clear], center: UnitPoint(x: 1.1, y: 0.42), startRadius: 0, endRadius: 440)
+            RadialGradient(colors: [three.opacity(dark ? 0.2 : 0.15), .clear], center: UnitPoint(x: 0.1, y: 1.05), startRadius: 0, endRadius: 420)
+        }.ignoresSafeArea().animation(.smooth(duration: 1.2), value: mood)
+    }
+    private var lights: (Color, Color, Color) {
+        let blue = Color(red: 0.2, green: 0.5, blue: 0.9), violet = Color(red: 0.45, green: 0.36, blue: 0.95), green = Color(red: 0.1, green: 0.75, blue: 0.62), rose = Color(red: 1, green: 0.44, blue: 0.6)
+        return switch mood {
+        case .cloud: (violet, blue, blue)
+        case .speaking: (violet, rose, blue)
+        case .listening, .home: (green, blue, violet)
+        default: (blue, violet, green)
+        }
     }
 }
 
@@ -77,18 +87,22 @@ struct Home: View {
     @State private var text = ""
     @State private var corner: Corner?
     @FocusState private var typing: Bool
+    @Namespace private var space
 
     var body: some View {
         @Bindable var cauta = cauta
         ZStack {
-            Aurora()
-            VStack(spacing: 0) {
-                top
-                if cauta.turns.isEmpty { welcome } else { talk }
-                bottom
+            Aurora(mood: cauta.mood)
+            if cauta.talking { TalkView(space: space).transition(.opacity) } else {
+                VStack(spacing: 0) {
+                    top
+                    if fresh { welcome } else { talk }
+                    bottom
+                }.transition(.opacity)
             }
         }
-        .fullScreenCover(isPresented: $cauta.talking) { TalkView().environment(cauta) }
+        .animation(.spring(duration: 0.5, bounce: 0.16), value: cauta.talking) // the ring glides from one place to the other
+        .animation(.smooth(duration: 0.35), value: fresh)
         .fullScreenCover(isPresented: $cauta.looking) { LiveView().environment(cauta) }
         .fullScreenCover(item: $corner) { WebCorner(corner: $0).environment(cauta) }
     }
@@ -101,8 +115,7 @@ struct Home: View {
             }
             .contentTransition(.opacity).animation(.smooth, value: cauta.note)
             Spacer(minLength: 0)
-            Button { cauta.looking = true } label: { Image(systemName: "camera.viewfinder").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("Live camera")
-            Button { Task { await cauta.newChat() } } label: { Image(systemName: "square.and.pencil").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("New chat")
+            if !fresh { Button { Task { await cauta.newChat() } } label: { Image(systemName: "square.and.pencil").font(.title3).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("New chat") }
             Menu {
                 ForEach(Corner.allCases) { place in Button(place.name, systemImage: place.icon) { corner = place } }
                 Divider()
@@ -116,12 +129,13 @@ struct Home: View {
     private var welcome: some View {
         VStack(spacing: 20) {
             Spacer()
-            Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(maxWidth: 270) }.buttonStyle(.plain).accessibilityLabel("Talk to Cauta")
-            Text(greeting).font(.system(size: 34, weight: .semibold, design: .rounded))
-            Text("Tap the ring and talk.").font(.title3).foregroundStyle(.secondary)
+            Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 330) }.buttonStyle(.plain).accessibilityLabel("Talk to Cauta")
+            Text(greeting).font(.system(size: 36, weight: .semibold, design: .rounded))
+            Text(cauta.glance.isEmpty ? "Tap the ring and talk." : cauta.glance).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).contentTransition(.opacity).animation(.smooth, value: cauta.glance)
             Spacer()
         }.padding(.horizontal, 30)
     }
+    private var fresh: Bool { cauta.turns.isEmpty }
     private var greeting: String {
         switch Calendar.current.component(.hour, from: .now) { case 5..<12: "Good morning"; case 12..<18: "Good afternoon"; default: "Good evening" }
     }
@@ -138,10 +152,13 @@ struct Home: View {
         VStack(spacing: 12) {
             if let question = cauta.question { Ask(question: question) }
             HStack(alignment: .bottom, spacing: 10) {
-                Button { typing = false; Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 60, height: 60) }
-                    .buttonStyle(.plain).accessibilityLabel("Talk to Cauta")
-                HStack(alignment: .bottom, spacing: 6) {
-                    TextField("Ask Cauta", text: $text, axis: .vertical).font(.title3).lineLimit(1...6).focused($typing).padding(.vertical, 15).padding(.leading, 20)
+                if !fresh {
+                    Button { typing = false; Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(width: 64, height: 64) }
+                        .buttonStyle(.plain).accessibilityLabel("Talk to Cauta")
+                }
+                HStack(alignment: .bottom, spacing: 2) {
+                    Button { typing = false; cauta.looking = true } label: { Image(systemName: "camera.fill").font(.title3).frame(width: 44, height: 44) }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.vertical, 7).padding(.leading, 7).accessibilityLabel("Live camera")
+                    TextField("Ask Cauta", text: $text, axis: .vertical).font(.title3).lineLimit(1...6).focused($typing).padding(.vertical, 15)
                     Button(action: send) {
                         Image(systemName: cauta.busy && text.isEmpty ? "stop.fill" : "arrow.up").font(.title3.weight(.bold)).frame(width: 44, height: 44)
                             .foregroundStyle(canSend ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.tertiary)).background(canSend ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary), in: Circle())
@@ -186,6 +203,7 @@ struct TurnView: View, Equatable {
                 }.scrollIndicators(.hidden).scrollClipDisabled()
             }
         }
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
         .contextMenu {
             Button("Copy answer", systemImage: "doc.on.doc") { UIPasteboard.general.string = Rules.readable(turn.answer) }
             ShareLink(item: Rules.readable(turn.answer))
@@ -254,24 +272,23 @@ struct Ask: View {
 // MARK: Talking
 
 struct TalkView: View {
+    let space: Namespace.ID
     @Environment(Cauta.self) private var cauta
 
     var body: some View {
-        ZStack {
-            Aurora()
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
                 top
                 Spacer(minLength: 0)
-                Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(maxWidth: 330) }.buttonStyle(.plain).accessibilityLabel("Interrupt")
+                Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 380) }.buttonStyle(.plain).accessibilityLabel("Interrupt")
                 state
                 words
                 Spacer(minLength: 0)
                 if let question = cauta.question { Ask(question: question).padding(.horizontal, 18).padding(.bottom, 14) }
-                HStack(spacing: 46) {
+                HStack(spacing: 30) {
                     big(cauta.muted ? "mic.slash.fill" : "mic.fill", cauta.muted ? "Unmute" : "Mute", cauta.muted ? .orange : .primary) { cauta.toggleMute() }
+                    big("camera.fill", "Look", .primary) { cauta.talking = false; cauta.looking = true }
                     big("xmark", "End", .red) { cauta.endTalk() }
                 }.padding(.bottom, 22)
-            }
         }
         .sensoryFeedback(trigger: cauta.mood) { old, new in feel(old, new) }
     }

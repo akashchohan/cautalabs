@@ -40,6 +40,7 @@ final class Cauta {
     var talking = false // the voice window is open
     var looking = false // the camera is open
     var trouble = ""
+    private(set) var glance = "" // the weather and what comes next, in one line
     private(set) var listens = false
     private(set) var waiting = false // only for its name
     private(set) var playing = 0 // sentences still to be heard
@@ -84,6 +85,7 @@ final class Cauta {
         signedIn = pi.isSignedIn
         UIDevice.current.isBatteryMonitoringEnabled = true
         stays = UserDefaults.standard.object(forKey: "stays") as? Bool ?? true
+        if signedIn { turns = Kept.read() } // the last talk is there at once, before the Pi answers
         sound.onPiece = { [gate, weak self] piece, loud in
             switch gate.send(piece, loud) {
             case .talk: Task { @MainActor in self?.heardSound(loud) }
@@ -99,6 +101,7 @@ final class Cauta {
     func open() async {
         guard signedIn else { return }
         follow()
+        Task { await lookAhead() }
         do {
             let chosen = try await pi.ask("page") as? [String: String]
             choices = chosen ?? [:]
@@ -120,11 +123,22 @@ final class Cauta {
             if let at = item["received_at"] as? String, let time = try? Date(at, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .colon)) { turn.time = time }
             return turn
         }
+        Kept.write(turns)
+    }
+
+    private func lookAhead() async {
+        guard let day = try? await pi.ask("glance") as? [String: Any] else { return }
+        var parts: [String] = []
+        if let weather = day["weather"] as? [String: Any], let now = weather["now"] as? Double { parts.append("\(Int(now.rounded()))°, \(weather["sky"] as? String ?? "")") }
+        if let next = day["reminder"] as? [String: Any], let text = next["text"] as? String, let due = (next["due"] as? String).flatMap(Reminders.time) {
+            parts.append("\(text), \(due.formatted(Calendar.current.isDateInToday(due) ? .dateTime.hour().minute() : .dateTime.weekday().hour().minute()))")
+        }
+        glance = parts.joined(separator: "\n")
     }
 
     private func failed(_ error: Error) {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-        if !pi.isSignedIn || (error as? Problem)?.words == "Please sign in again." { pi.signOut(); signedIn = false; endTalk() }
+        if !pi.isSignedIn || (error as? Problem)?.words == "Please sign in again." { pi.signOut(); signedIn = false; turns = []; Kept.write([]); endTalk() }
         trouble = error is Problem ? error.localizedDescription : "Your Pi doesn't answer. Is Tailscale switched on?"
     }
 
@@ -536,7 +550,7 @@ final class Cauta {
 
     func newChat() async {
         await stopAnswer()
-        do { try await pi.ask("conversations", "POST"); turns = [] } catch { failed(error) }
+        do { try await pi.ask("conversations", "POST"); turns = []; Kept.write([]) } catch { failed(error) }
     }
 
     // MARK: Speaking
@@ -548,6 +562,9 @@ final class Cauta {
     }
 
     private func wakeVoice() { gate.text("awake \(voice.kind.isEmpty ? "turbo" : voice.kind)") }
+
+    /// A friend came into the picture.
+    func greet(_ name: String) { if listens, !waiting, !busy, playing == 0 { sound.save(false); say(["Hey \(name)!", "\(name), good to see you.", "Oh, hi \(name)!"].randomElement()!) } }
 
     private func say(_ words: String) {
         guard listens, !Rules.readable(words).isEmpty else { return }
@@ -610,6 +627,19 @@ final class Cauta {
     private func tellMood() {
         let speaks = playing > 0 ? (voice == ("vox", "me") ? "speaking mine" : "speaking") : "quiet"
         if speaks != tookSpeaking, listens { tookSpeaking = speaks; gate.text(speaks) }
+    }
+}
+
+/// The last talk, on this phone only and locked with it, so the app opens without waiting.
+private enum Kept {
+    private static let file = URL.cachesDirectory.appending(path: "talk.json")
+    static func read() -> [Turn] {
+        guard let data = try? Data(contentsOf: file), let rows = try? JSONDecoder().decode([[String]].self, from: data) else { return [] }
+        return rows.compactMap { $0.count == 3 ? Turn(number: Int($0[0]) ?? 0, question: $0[1], answer: $0[2]) : nil }
+    }
+    static func write(_ turns: [Turn]) {
+        let data = try? JSONEncoder().encode(turns.suffix(12).map { ["\($0.number)", $0.question, $0.answer] })
+        try? data?.write(to: file, options: [.atomic, .completeFileProtection])
     }
 }
 

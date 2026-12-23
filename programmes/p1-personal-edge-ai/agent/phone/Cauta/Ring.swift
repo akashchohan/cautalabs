@@ -1,74 +1,150 @@
-// Cauta's living mark, the same ring as in the page (core/web/ring.js): it opens up to your voice, turns while a model
-// thinks, and ripples while Cauta speaks.
+// Cauta's living mark, the same three threads as in the page (core/web/ring.js), drawn as light by the graphics chip: it
+// opens up to your voice, turns while a model thinks, and sends out waves while Cauta speaks.
+import MetalKit
 import SwiftUI
 
 struct Ring: View {
     let mood: Cauta.Mood
     var loud: Float = 0
-    @State private var motion = Motion()
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: mood == .off || mood == .waiting ? 1 / 30 : 1 / 60)) { time in
-            Canvas { pen, size in
-                motion.move(to: mood, loud: Double(loud), at: time.date.timeIntervalSinceReferenceDate, still: still)
-                draw(&pen, min(size.width, size.height))
-            }
+        Light(mood: mood, loud: loud, still: still, dark: scheme == .dark).aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
+    }
+}
+
+private struct Light: UIViewRepresentable {
+    let mood: Cauta.Mood
+    let loud: Float
+    let still: Bool
+    let dark: Bool
+
+    func makeCoordinator() -> RingPainter { RingPainter() }
+    func makeUIView(context: Context) -> MTKView {
+        let view = MTKView(frame: .zero, device: RingPainter.device)
+        view.delegate = context.coordinator
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ view: MTKView, context: Context) {
+        context.coordinator.wish(mood.rawValue, loud: Double(loud), still: still, dark: dark)
+        view.preferredFramesPerSecond = mood == .off || mood == .waiting ? 30 : 60 // half the work while nothing happens
+    }
+}
+
+/// What the ring does now, moving softly towards what it should do.
+struct RingMotion {
+    var depth = 0.09, speed = 0.5, turn = 0.05, time = 0.0, angle = 0.0, loud = 0.0, wave = 0.0
+    private var before = 0.0
+
+    mutating func move(to mood: String, loud wish: Double, at now: Double, still: Bool) {
+        let step = max(0, min(0.1, now - before)), ease = 1 - exp(-step * 5)
+        before = now
+        let goal: (Double, Double, Double) = switch mood {
+        case "listening": (0.1, 0.9, 0.1)
+        case "home": (0.15, 2.2, 0.5)
+        case "cloud": (0.16, 2.6, 0.8)
+        case "speaking": (0.1, 1.6, 0.12)
+        default: (0.09, 0.5, 0.05)
         }
-        .aspectRatio(1, contentMode: .fit)
-        .accessibilityHidden(true)
+        depth += (goal.0 - depth) * ease; speed += (goal.1 - speed) * ease; turn += (goal.2 - turn) * ease
+        wave += ((mood == "speaking" ? 1 : 0) - wave) * ease
+        let voice = mood == "speaking" ? 0.35 + 0.25 * sin(now * 9) * sin(now * 5.3) : wish
+        loud += (voice - loud) * (1 - exp(-step * 16))
+        if !still { time += step * speed; angle += step * turn }
+    }
+}
+
+final class RingPainter: NSObject, MTKViewDelegate {
+    static let device = MTLCreateSystemDefaultDevice()
+    private static let queue = device?.makeCommandQueue()
+    private static let paint: MTLRenderPipelineState? = {
+        guard let device, let library = try? device.makeLibrary(source: shader, options: nil) else { return nil }
+        let plan = MTLRenderPipelineDescriptor()
+        plan.vertexFunction = library.makeFunction(name: "corner")
+        plan.fragmentFunction = library.makeFunction(name: "ring")
+        plan.colorAttachments[0].pixelFormat = .bgra8Unorm
+        return try? device.makeRenderPipelineState(descriptor: plan)
+    }()
+    private var motion = RingMotion()
+    private var mood = "off", loud = 0.0, still = false, dark = true
+
+    func wish(_ mood: String, loud: Double, still: Bool, dark: Bool) { (self.mood, self.loud, self.still, self.dark) = (mood, loud, still, dark) }
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        guard let pass = view.currentRenderPassDescriptor, let screen = view.currentDrawable, let work = RingPainter.queue?.makeCommandBuffer() else { return }
+        motion.move(to: mood, loud: loud, at: CACurrentMediaTime(), still: still)
+        RingPainter.encode(motion, dark: dark, pixels: view.drawableSize.width, pass: pass, into: work)
+        work.present(screen)
+        work.commit()
     }
 
-    private func draw(_ pen: inout GraphicsContext, _ size: CGFloat) {
-        let middle = CGPoint(x: size / 2, y: size / 2), loud = motion.loud, radius = size * (0.28 + loud * 0.03)
-        let glow = Color(red: 0.31, green: 0.75, blue: 1)
-        pen.fill(Path(ellipseIn: CGRect(x: 0, y: 0, width: size, height: size)), with: .radialGradient(
-            Gradient(stops: [.init(color: glow.opacity(0), location: 0), .init(color: glow.opacity(0.24 + loud * 0.4), location: 0.42), .init(color: glow.opacity(0), location: 1)]),
-            center: middle, startRadius: radius * 0.45, endRadius: size / 2))
-        pen.fill(Path(ellipseIn: CGRect(x: middle.x - radius, y: middle.y - radius, width: radius * 2, height: radius * 2)), with: .radialGradient(
-            Gradient(colors: [Color(red: 0.55, green: 0.75, blue: 1).opacity(0.1 + loud * 0.5), Color(red: 0.47, green: 0.43, blue: 1).opacity(0.05 + loud * 0.25), .clear]),
-            center: CGPoint(x: middle.x, y: middle.y - radius * 0.3), startRadius: 0, endRadius: radius))
-        for (number, wave) in Ring.waves.enumerated() {
-            let deep = radius * (motion.depth * 1.6 + loud * 0.3)
-            var path = Path()
-            for i in 0...160 {
-                let at = Double(i) / 160 * 2 * .pi, way = number % 2 == 1 ? -1.0 : 1.0
-                let far = radius + deep * sin(3 * at + wave.phase + motion.time * way) * (0.6 + 0.4 * cos(at - wave.phase + motion.time * 0.6))
-                let point = CGPoint(x: middle.x + far * cos(at + motion.angle), y: middle.y + far * sin(at + motion.angle))
-                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-            }
-            path.closeSubpath()
-            let colours = scheme == .light && number == 2 ? [Color(red: 0.11, green: 0.25, blue: 0.56), Color(red: 0.15, green: 0.32, blue: 0.62)] : wave.colours
-            pen.stroke(path, with: .linearGradient(Gradient(colors: colours), startPoint: CGPoint(x: size * 0.2, y: size * 0.2), endPoint: CGPoint(x: size * 0.8, y: size * 0.8)),
-                       style: StrokeStyle(lineWidth: radius * wave.width * 2.2, lineJoin: .round))
-        }
+    static func encode(_ motion: RingMotion, dark: Bool, pixels: Double, pass: MTLRenderPassDescriptor, into work: MTLCommandBuffer) {
+        guard let paint, let pen = work.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var numbers = [motion.time, motion.angle, motion.depth, motion.loud, motion.wave, dark ? 1 : 0, pixels, 0].map(Float.init)
+        pen.setRenderPipelineState(paint)
+        pen.setFragmentBytes(&numbers, length: numbers.count * 4, index: 0)
+        pen.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        pen.endEncoding()
     }
 
-    private static let waves: [(phase: Double, width: Double, colours: [Color])] = [
-        (0, 0.085, [Color(red: 0.56, green: 0.97, blue: 0.88), Color(red: 0.27, green: 0.72, blue: 1), Color(red: 0.35, green: 0.42, blue: 1)]),
-        (1.9, 0.068, [Color(red: 1, green: 0.75, blue: 0.6), Color(red: 1, green: 0.44, blue: 0.57), Color(red: 0.54, green: 0.42, blue: 1)]),
-        (3.9, 0.036, [.white, Color(red: 0.87, green: 0.95, blue: 1), .white]),
-    ]
-
-    private final class Motion {
-        var depth = 0.09, speed = 0.5, turn = 0.05, time = 0.0, angle = 0.0, loud = 0.0
-        private var before = 0.0
-
-        func move(to mood: Cauta.Mood, loud wish: Double, at now: Double, still: Bool) {
-            let step = max(0, min(0.1, now - before)), ease = 1 - exp(-step * 5)
-            before = now
-            let goal: (Double, Double, Double) = switch mood {
-            case .off, .waiting: (0.09, 0.5, 0.05)
-            case .listening: (0.1, 0.9, 0.1)
-            case .home: (0.15, 2.2, 0.5)
-            case .cloud: (0.16, 2.6, 0.8)
-            case .speaking: (0.1, 1.6, 0.12)
-            }
-            depth += (goal.0 - depth) * ease; speed += (goal.1 - speed) * ease; turn += (goal.2 - turn) * ease
-            let voice = mood == .speaking ? 0.35 + 0.25 * sin(now * 9) * sin(now * 5.3) : wish
-            loud += (voice - loud) * (1 - exp(-step * 16))
-            if !still { time += step * speed; angle += step * turn }
-        }
+    // Compiled on the phone in a moment, so the project needs no extra tools.
+    private static let shader = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Spot { float4 at [[position]]; float2 p; };
+    struct Now { float time, angle, depth, loud, wave, dark, pixels, spare; };
+    vertex Spot corner(uint i [[vertex_id]]) {
+        float2 p = float2(i & 1 ? 1 : -1, i & 2 ? 1 : -1);
+        return { float4(p, 0, 1), float2(p.x, -p.y) };
     }
+    // Three colours along a line across the ring, drifting slowly.
+    static float3 mix3(float3 a, float3 b, float3 c, float t) { return t < .5 ? mix(a, b, smoothstep(0., 1., t * 2)) : mix(b, c, smoothstep(0., 1., t * 2 - 1)); }
+    fragment float4 ring(Spot in [[stage_in]], constant Now &now [[buffer(0)]]) {
+        float2 p = in.p;
+        float far = length(p), at = atan2(p.y, p.x) - now.angle, edge = 2.5 / now.pixels;
+        float radius = .56 + now.loud * .05;
+        float3 light = 0; float cover = 0;
+        // The lens inside: almost clear, brighter at the upper rim, like a drop of glass.
+        float inside = 1 - smoothstep(radius - .06, radius, far);
+        float lens = inside * (.05 + .16 * pow(saturate(far / radius), 3) + now.loud * .3 * (1 - far / radius));
+        lens += inside * .13 * smoothstep(.55, .0, length(p - float2(-.16, -.3)));
+        light += mix(float3(.42, .5, 1), float3(.45, .85, 1), saturate(.5 - p.y)) * lens;
+        cover = lens * .8;
+        // Light around the ring, which grows with the voice; while Cauta speaks, waves run outwards.
+        float away = far - radius, halo = exp(-abs(away) * (9 - now.loud * 3.5)) * (.26 + now.loud * .5);
+        halo += now.wave * .16 * pow(saturate(.5 + .5 * sin(away * 34 - now.time * 5)), 6) * smoothstep(.0, .08, away) * exp(-away * 6);
+        halo *= smoothstep(1., .82, far);
+        float3 aura = mix3(float3(.27, .72, 1), float3(.45, .42, 1), float3(1, .44, .62), .5 + .5 * sin(at + now.time * .3));
+        light += aura * halo; cover += halo * mix(.75, .9, now.dark);
+        for (int n = 0; n < 3; n++) {
+            float phase = n == 0 ? 0. : n == 1 ? 1.9 : 3.9, way = n == 1 ? -1. : 1.;
+            float wide = (n == 0 ? .046 : n == 1 ? .037 : .015) * (1 + now.loud * .25);
+            float deep = radius * (now.depth * 1.6 + now.loud * .3);
+            float turn = 3 * at + phase + now.time * way, sway = .6 + .4 * cos(at - phase + now.time * .6);
+            float here = radius + deep * sin(turn) * sway;
+            float slope = deep * (3 * cos(turn) * sway - .4 * sin(at - phase + now.time * .6) * sin(turn)) / max(far, .2);
+            float off = (far - here) / sqrt(1 + slope * slope), near = abs(off);
+            float line = .5 + .5 * dot(p, float2(.62, .62)) + .12 * sin(at * 2 + now.time * .5);
+            float3 tint = n == 0 ? mix3(float3(.56, .97, .88), float3(.27, .72, 1), float3(.35, .42, 1), line)
+                        : n == 1 ? mix3(float3(1, .75, .6), float3(1, .44, .57), float3(.54, .42, 1), line)
+                        : mix(float3(.16, .3, .66), float3(1), now.dark);
+            float body = 1 - smoothstep(wide - edge, wide + edge, near), round = saturate(off / wide * .5 + .5);
+            // A glass thread: darker at its lower side, one sharp streak of light on the upper.
+            float shade = .72 + .38 * sqrt(saturate(1 - pow(off / wide, 2))), streak = exp(-pow((round - .7) * 7, 2)) * (n == 2 ? 0. : .55);
+            float glow = exp(-near / wide * .75) * (n == 2 ? .1 : .3) * (1 + now.loud) * smoothstep(1., .85, far) * smoothstep(.02, .42, far);
+            light += tint * glow * (1 - body); cover += glow * (1 - body) * mix(.8, .6, now.dark);
+            float solid = body * (n == 2 ? .95 : .9);
+            light = mix(light, tint * shade + streak, solid); cover = mix(min(cover, 1.), 1., solid);
+        }
+        cover = saturate(cover);
+        light = min(light, 1.);
+        return float4(min(light, max(cover, now.dark * light)), max(cover, now.dark * max(light.r, max(light.g, light.b)) * .55));
+    }
+    """
 }

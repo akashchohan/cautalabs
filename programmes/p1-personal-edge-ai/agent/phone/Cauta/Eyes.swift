@@ -12,6 +12,9 @@ final class Eyes {
     var words = "" // text it can read
     var thing = "" // what it is, in the phone's own opinion
     var code: URL?
+    var people: [String] = [] // friends it recognised
+    var stranger = false // one face, near, that it does not know
+    var note = ""
     var watches = false { didSet { watchedSince = .now; lastSent = .now } }
     @ObservationIgnored let lens = Lens()
     @ObservationIgnored private var looking: Task<Void, Never>?
@@ -19,6 +22,9 @@ final class Eyes {
     @ObservationIgnored private var lastSent = Date.now
     @ObservationIgnored private var sentLook: [Float] = []
     @ObservationIgnored private var lastLook: [Float] = []
+    @ObservationIgnored private var askedWho = Date.distantPast
+    @ObservationIgnored private var facesBefore = 0
+    @ObservationIgnored private var greeted: [String: Date] = [:]
 
     func start() async {
         allowed = await AVCaptureDevice.requestAccess(for: .video)
@@ -38,7 +44,34 @@ final class Eyes {
         watches = false
         looking?.cancel()
         lens.stop()
-        words = ""; thing = ""; code = nil
+        words = ""; thing = ""; code = nil; people = []; stranger = false; note = ""
+    }
+
+    /// The phone finds a face by itself; only then one picture goes to your Pi, which knows your friends. Never to a cloud.
+    private func recognise(_ faces: Int) async {
+        guard faces > 0 else { people = []; stranger = false; facesBefore = 0; return }
+        guard faces != facesBefore || Date.now.timeIntervalSince(askedWho) > (people.isEmpty ? 3 : 12), let picture = picture() else { return }
+        facesBefore = faces
+        askedWho = .now
+        guard let found = try? await Cauta.shared.pi.faces(picture) as? [[String: Any]] else { return }
+        people = found.compactMap { $0["name"] as? String }.filter { !$0.isEmpty }
+        stranger = people.isEmpty && found.count == 1 && (found[0]["w"] as? Double ?? 0) > 0.15
+        for name in people where Date.now.timeIntervalSince(greeted[name] ?? .distantPast) > 3 * 3600 {
+            greeted[name] = .now
+            Cauta.shared.greet(name)
+        }
+    }
+
+    func remember(_ name: String) async {
+        guard let picture = picture() else { return }
+        do {
+            _ = try await Cauta.shared.pi.faces(picture, name: name)
+            note = "Nice to meet you, \(name)"
+            greeted[name] = .now
+            askedWho = .distantPast
+        } catch { note = error.localizedDescription }
+        try? await Task.sleep(for: .seconds(4))
+        note = ""
     }
 
     /// One small picture for a model: about 600 tokens.
@@ -58,6 +91,7 @@ final class Eyes {
     private func look() async {
         guard open, let seen = await lens.read() else { return }
         words = seen.words; thing = seen.thing; code = seen.code
+        await recognise(seen.faces)
         guard watches else { return }
         if Date.now.timeIntervalSince(watchedSince) > 300 { watches = false; return } // five minutes, so it is never forgotten
         let moves = Eyes.distance(seen.look, lastLook)
@@ -79,6 +113,7 @@ final class Eyes {
 final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "lens")
+    private let reading = DispatchQueue(label: "reading") // its own, so slow reading never holds up a picture
     private let lock = NSLock()
     private var newest: CVPixelBuffer?
     private let paint = CIContext()
@@ -131,21 +166,22 @@ final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unche
         return paint.jpegRepresentation(of: image.transformed(by: .init(scaleX: scale, y: scale)), colorSpace: CGColorSpaceCreateDeviceRGB(), options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.65])
     }
 
-    struct Seen: Sendable { var words = ""; var thing = ""; var code: URL?; var look: [Float] = [] }
+    struct Seen: Sendable { var words = ""; var thing = ""; var code: URL?; var faces = 0; var look: [Float] = [] }
 
     /// What the phone can tell by itself, in some milliseconds and without the internet.
     func read() async -> Seen? {
         await withCheckedContinuation { done in
-            queue.async { [self] in
+            reading.async { [self] in
                 guard let picture = lock.withLock({ newest }) else { return done.resume(returning: nil) }
-                let text = VNRecognizeTextRequest(), codes = VNDetectBarcodesRequest(), things = VNClassifyImageRequest()
-                text.recognitionLevel = .fast
-                text.minimumTextHeight = 0.03
-                try? VNImageRequestHandler(cvPixelBuffer: picture).perform([text, codes, things])
+                let text = VNRecognizeTextRequest(), codes = VNDetectBarcodesRequest(), things = VNClassifyImageRequest(), faces = VNDetectFaceRectanglesRequest()
+                text.recognitionLevel = .accurate // about 0.2 s, and far fewer wrong letters than .fast
+                text.minimumTextHeight = 0.015
+                try? VNImageRequestHandler(cvPixelBuffer: picture).perform([text, codes, things, faces])
                 var seen = Seen()
                 seen.words = (text.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence > 0.4 }.prefix(12).map(\.string).joined(separator: "\n")
                 seen.thing = (things.results ?? []).filter { $0.hasMinimumPrecision(0.6, forRecall: 0.3) }.prefix(2).map { $0.identifier.replacingOccurrences(of: "_", with: " ") }.joined(separator: ", ")
                 seen.code = codes.results?.lazy.compactMap(\.payloadStringValue).compactMap { URL(string: $0) }.first { $0.scheme == "https" }
+                seen.faces = (faces.results ?? []).filter { $0.boundingBox.width > 0.08 }.count
                 seen.look = small(picture)
                 done.resume(returning: seen)
             }
@@ -179,6 +215,8 @@ struct Preview: UIViewRepresentable {
 struct LiveView: View {
     @Environment(Cauta.self) private var cauta
     @State private var eyes = Eyes.shared
+    @State private var asksName = false
+    @State private var name = ""
 
     var body: some View {
         ZStack {
@@ -202,6 +240,11 @@ struct LiveView: View {
             }.padding(.horizontal, 16).padding(.bottom, 14)
         }
         .environment(\.colorScheme, .dark)
+        .alert("Who is this?", isPresented: $asksName) {
+            TextField("Name", text: $name)
+            Button("Remember") { let new = name; name = ""; if !new.isEmpty { Task { await eyes.remember(new) } } }
+            Button("Cancel", role: .cancel) { name = "" }
+        } message: { Text("Ask them first. The face stays on your Pi.") }
         .task { await eyes.start(); if !cauta.listens || cauta.waiting { await cauta.beginTalk(); cauta.talking = false } }
         .onDisappear { eyes.stop() }
     }
@@ -214,11 +257,14 @@ struct LiveView: View {
     /// Read by the phone itself: tap to copy or open.
     private var found: some View {
         HStack(spacing: 10) {
+            ForEach(eyes.people, id: \.self) { chip("person.fill", $0) }
+            if eyes.stranger { Button { asksName = true } label: { chip("person.crop.circle.badge.plus", "Who's this?") } }
+            if !eyes.note.isEmpty { chip("sparkles", eyes.note) }
             if let code = eyes.code { Link(destination: code) { chip("link", code.host() ?? "Open") } }
             if !eyes.words.isEmpty { Button { UIPasteboard.general.string = eyes.words } label: { chip("text.viewfinder", eyes.words.replacingOccurrences(of: "\n", with: " ")) } }
             if !eyes.thing.isEmpty, eyes.words.isEmpty { chip("tag", eyes.thing) }
             Spacer(minLength: 0)
-        }.buttonStyle(.plain).foregroundStyle(.white)
+        }.buttonStyle(.plain).foregroundStyle(.white).animation(.smooth(duration: 0.3), value: eyes.people)
     }
     private func chip(_ icon: String, _ words: String) -> some View { Label(words, systemImage: icon).font(.headline).lineLimit(1).padding(.horizontal, 16).padding(.vertical, 11).glass(Capsule()) }
     private func round(_ icon: String, _ name: String, _ act: @escaping () -> Void) -> some View {

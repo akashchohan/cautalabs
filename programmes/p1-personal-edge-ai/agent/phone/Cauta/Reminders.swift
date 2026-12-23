@@ -10,12 +10,9 @@ enum Reminders {
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().authorizationStatus != .denied else { return }
         if !list.isEmpty { _ = await allowed() }
-        let plan = DateFormatter()
-        plan.locale = Locale(identifier: "en_US_POSIX")
-        plan.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
         var wanted: Set<String> = []
         for item in list {
-            guard let number = item["id"] as? Int, let text = item["text"] as? String, let due = (item["due"] as? String).flatMap(plan.date) else { continue }
+            guard let number = item["id"] as? Int, let text = item["text"] as? String, let due = (item["due"] as? String).flatMap(time) else { continue }
             let name = "cauta-\(number)-\(item["due"] ?? "")"
             wanted.insert(name)
             guard due > .now else { continue }
@@ -24,6 +21,13 @@ enum Reminders {
         }
         let old = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("cauta-") && !wanted.contains($0) }
         center.removePendingNotificationRequests(withIdentifiers: old)
+    }
+
+    static func time(_ words: String) -> Date? {
+        let plan = DateFormatter()
+        plan.locale = Locale(identifier: "en_US_POSIX")
+        plan.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return plan.date(from: words)
     }
 
     static func tell(_ text: String) async {
