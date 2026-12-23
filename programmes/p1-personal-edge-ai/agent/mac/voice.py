@@ -41,6 +41,7 @@ PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", 
       os.environ.get("CAUTA_PI", "cauta@rasp5"), "exec cauta/.venv/bin/python cauta/core/bridge.py "
       + os.environ.get("CAUTA_VOICE_SOCKET", ".local/share/cauta/voice.sock")]  # fmt: skip
 SPEAKERS = Path(os.environ.get("CAUTA_SPEAKERS") or Path.home() / "Library/Application Support/Cauta/voices")
+OWNER = "me"  # the owner's own voice, from their recordings. It stays on this Mac, and only the owner may put it there
 USUAL = "relaxed, warm, talking to a friend"
 REST = 0.26  # seconds of quiet between two sentences
 LEAVES = 5 * 60  # seconds without use, then the voice leaves the memory. The next talk loads it again
@@ -157,7 +158,9 @@ class Vox:
         """Its own short recording of each speaker, made once, so the voice stays the same person. No real person."""
         usual, name = SPEAKERS / f"vox-{speaker}.wav", f"{speaker}-{mood}" if mood else speaker
         file, words = SPEAKERS / f"vox-{name}.wav", self.CLIP if speaker in "12" else self.STORY
-        how, like = self.WHO[speaker], {}
+        how, like = self.WHO.get(speaker, ""), {}
+        if speaker == OWNER:  # a real recording, with the words that were said in it
+            words = usual.with_suffix(".txt").read_text().strip()
         if mood:
             how, words = self.MOODS[mood]
             like = {"ref_audio": str(usual)}
@@ -171,7 +174,8 @@ class Vox:
 
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
         mood = said[1].lower() if (said := re.match(r"\s*\[(\w+)\]", text)) else ""
-        recording, words = self.clip(speaker if speaker in self.WHO else "1", mood if mood in self.MOODS and speaker in "34" else "")
+        speaker = speaker if speaker in self.WHO or speaker == OWNER and has_owner() else "3"
+        recording, words = self.clip(speaker, mood if mood in self.MOODS and speaker in ("3", "4") else "")  # the owner's copy has no tones: they made it less like them
         for number, sentence in enumerate(sentences(tidy(text), 100, cut=False)):
             if number:
                 yield self.model.sample_rate, np.zeros(int(self.model.sample_rate * REST / 2), dtype=np.float32)
@@ -307,7 +311,7 @@ class Drama:
 
 
 KINDS = {"turbo": Turbo, "vox": Vox, "orpheus": Orpheus, "drama": Drama}
-LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
+LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "vox-me": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
 
 
 class Voices:
@@ -339,6 +343,10 @@ class Voices:
     def stay_awake(self) -> None:
         if self.voice:
             next(self.voice.pieces("Mm.", "1"), None)
+
+
+def has_owner() -> bool:
+    return all((SPEAKERS / f"vox-{OWNER}.{kind}").exists() for kind in ("wav", "txt"))
 
 
 def is_here(name: str) -> bool:
@@ -399,7 +407,7 @@ def serve(voices: Voices, usual: str) -> None:
                 continue
             number, name = job["id"], job.get("voice") or usual
             if job.get("which"):  # the voices that can be chosen
-                send(number, voices=[kind for kind in KINDS if is_here(kind)], end=True)
+                send(number, voices=[kind for kind in KINDS if is_here(kind)] + ["owner"] * (has_owner() and is_here("vox")), end=True)
                 continue
             if name not in KINDS or not is_here(name):
                 send(number, error="That voice is not on this Mac")
@@ -425,7 +433,7 @@ def serve(voices: Voices, usual: str) -> None:
                 logging.exception("Could not say a sentence")
                 send(number, error="The voice could not say that")
             logging.info("%s: %d characters, first sound after %.2f s, %.1f s of speech in %.1f s",
-                         name, len(job["text"]), first, seconds, time.perf_counter() - start)  # fmt: skip
+                         f"{name}-{speaker}", len(job["text"]), first, seconds, time.perf_counter() - start)  # fmt: skip
         line.kill()
         line.wait()
         time.sleep(3)

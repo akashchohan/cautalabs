@@ -58,6 +58,7 @@ CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a str
 # it reaches 0.3 to 0.55 within half a second. One clear look stops Cauta, or two weaker ones in a row.
 CLEARLY, BREAKS_IN, LAST_SECONDS, EVERY = 0.42, 0.3, 0.7, 4  # EVERY is in windows of 32 ms
 PERHAPS = 0.24  # this may be the owner: Cauta turns its voice down, which makes the next look much clearer
+ECHO_SECONDS = 0.8  # how long after its last word Cauta can still be heard in the room
 SURELY = 0.45  # this alike, a sentence also teaches how the owner sounds through today's microphone
 STOP = re.compile(r"\b(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)\b", re.IGNORECASE)
 SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough|cancel|yes|yeah|no|cauta)( it| that| please)?\W*", re.IGNORECASE)
@@ -267,6 +268,8 @@ class Listener:
         self.checks = 0  # how often this sentence was compared with the owner's voice
         self.other = False  # it does not sound like the owner
         self.speaking = False  # Cauta itself is speaking just now
+        self.mine = False  # and with a copy of the owner's voice, so a voice that fits proves nothing
+        self.echo = 0  # until here a sentence may still be the end of that
         self.latest = np.zeros(0, dtype=np.float32)  # the last second and a bit, whoever it was
         self.windows = 0
         self.hints = 0  # how many looks in a row sounded like the owner
@@ -276,6 +279,14 @@ class Listener:
     def _alike(self, voice: np.ndarray) -> float:
         """How much this voice is the owner's. Another microphone changes a voice, so both prints count."""
         return max(float(voice @ known) for known in (self.owner, self.used, self.near) if known is not None)
+
+    def speaks(self, on: bool, mine: bool) -> None:
+        if self.mine and not on:
+            self.echo = self.heard + int(RATE * ECHO_SECONDS)
+        self.speaking, self.mine = on, mine
+
+    def _may_be_a_copy(self) -> bool:
+        return self.mine or self.began < self.echo
 
     def _learn_microphone(self, voice: np.ndarray) -> None:
         """Only from sentences that fit the owner's own print, so nobody else can slip in step by step."""
@@ -346,7 +357,7 @@ class Listener:
     def _breaks_in(self, speaking: bool) -> float | None:
         """How much it sounds like the owner talking over Cauta. Looked at every 0.13 s, and once more after a short word."""
         before, self.windows = self.windows, self.windows + 1 if speaking else 0
-        if self.owner is None or self.learning or (self.windows % EVERY if speaking else not before):
+        if self.owner is None or self.learning or self.mine or (self.windows % EVERY if speaking else not before):
             return None  # not looked this time
         return self._alike(self.models.voices.print_of(self.latest[-int(RATE * LAST_SECONDS) :]))
 
@@ -440,7 +451,7 @@ class Listener:
         elif self.owner is not None:
             voice = self.models.voices.print_of(sound)
             facts["alike"] = round(self._alike(voice), 2)
-            if self._speech() > SURE_SECONDS:
+            if self._speech() > SURE_SECONDS and not self._may_be_a_copy():
                 self._learn_microphone(voice)
                 if float(voice @ self.owner) >= SURELY:
                     facts["print"] = [round(float(n), 5) for n in voice]  # the Pi learns from it too
@@ -449,6 +460,8 @@ class Listener:
                 logging.info("Someone else spoke, alike %.2f, loudness %.4f", facts["alike"], np.sqrt(np.mean(sound**2)))
                 self._drop_reading()
                 return [{"other": True, "alike": facts["alike"]}]
+            if self._may_be_a_copy():
+                facts["alike"] = 0.0  # it may be Cauta: no approval by voice, and nothing is learned or kept from it
         if self.models.reader and not self.learning:
             if not self.reading:
                 self.reading = self.models.reader.start(sound, self.names)
@@ -489,7 +502,7 @@ def serve(models: Models) -> None:
                 if "names" in message:
                     listeners[number].names = message["names"]
                 if "speaking" in message:
-                    listeners[number].speaking = message["speaking"]
+                    listeners[number].speaks(message["speaking"], message.get("mine", False))
                 if "learning" in message:
                     listeners[number].learning = message["learning"]
                 if "audio" not in message:

@@ -127,7 +127,9 @@ The voice copies the *manner* of its clip, not only its sound. The first clips w
 
 **What is said** goes through `as_spoken` in `mac/acting.py`: "do not" as "don't", no "hmm", "sooo" as "so". The old recordings by Drama are in `voices/before/sounds`, the others in git before 2026-12-23.
 
-**The owner's own voice** can be copied: VoxCPM2 needs a recording and its words. A first try from 17 s of the clips on the Pi scored 0.71 to 0.76 in the voice check (the owner's own clips among each other 0.67 to 0.87). 30 to 60 s read calmly close to a microphone would be better. It is not installed; it needs the owner's yes, stays on their devices, and never goes into git.
+**The owner's own voice** can be copied: VoxCPM2 needs a recording and its words. A first try from 17 s of the clips on the Pi scored 0.71 to 0.76 in the voice check (the owner's own clips among each other 0.67 to 0.87). 30 to 60 s read calmly close to a microphone would be better. Installed on 2026-12-23 at the owner's wish as "My voice" (`natural-vox-me`): `vox-me.wav` and `.txt` in `~/Library/Application Support/Cauta/voices`, readable by them only, never in git. It has no tones, because they made it less alike (0.53 to 0.68 against 0.73).
+
+**A copy of the owner's voice would fool the voice check**, so while Cauta speaks with it (`speaking mine`), and 0.8 s after, a voice that fits proves nothing: it cannot interrupt, say yes to a question, or teach the prints (`_may_be_a_copy` in `jetson/ears.py`), and the page needs three words that are not Cauta's own, or "stop". Measured with 10 s of the copy: 31 self-interruptions without this, none with it. The price: talking over it takes a few words more, and a very quick "yes" must be said again.
 
 **The latest, always** (`LATEST` in `core/backends`): everything that can have changed is searched first. Weather comes live from open-meteo.com (`core/weather.py`; free for personal use, no account, data CC BY 4.0; it gets only the name of the town), because web search found only old weather pages.
 

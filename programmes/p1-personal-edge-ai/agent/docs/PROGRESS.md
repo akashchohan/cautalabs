@@ -15,7 +15,7 @@ Last updated: 2026-12-23
 | Camera steering by hand: joystick, arrow keys, click in the picture, hold to zoom | Working on the real camera through the page. 30 pictures a second while it turns |
 | Claude and Gemini turn the camera and see through it | Tested on the Pi with a test picture |
 | Camera follows a person ("track me") | Rule installed; switches on (0.8 s) and off (0.5 s) on the real camera. Following a person not seen yet |
-| Natural voice | Working from the Pi to the Mac and back. The usual one is "Deep, studio" (VoxCPM2), chosen by the author on 2026-12-23, with gentle tones and no acted sounds. Others can be chosen in the sound menu, with loudness and pace. See `NOTES.md` |
+| Natural voice | Working from the Pi to the Mac and back. The usual one is a copy of the author's own voice ("My voice", VoxCPM2, on this Mac only) since 2026-12-23; before it "Deep, studio", with gentle tones. No acted sounds. Others can be chosen in the sound menu, with loudness and pace. See `NOTES.md` |
 | Under every answer: Speak, Copy, Again (newest only), tokens and tokens a second | Working |
 | Pi desktop: icons for Cauta and Switch user, top bar check at login | Installed. The check has not been through a real login yet |
 | Memory: facts, current work, files, daily conversations, search | Working. Tested with real models: Claude learned a fact, Gemini knew it in a new conversation |
@@ -111,7 +111,7 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
-**2026-12-23, 01:55:** deep voice, buddy personality, live weather (`core/weather.py`), "okay" and "bye" (all in `NOTES.md`, Voice). Installed. A sample of the owner's own voice was made and sent; ask whether to install it, or record 30 to 60 s first.
+**2026-12-23, 01:55:** deep voice, buddy personality, live weather (`core/weather.py`), "okay" and "bye" (all in `NOTES.md`, Voice). Installed. Then, at the author's wish, the copy of their own voice became the usual voice ("My voice"), with protection against taking itself for the owner. To try in a real talk: interrupting it, and a spoken yes.
 
 **2026-12-23, 01:25:** wake word, side menu and ⌘Q.
 - Wake word (installed): the voice check knew only the practice sentences and refused 46% of the owner's own 1-second clips. Now `voice-print-used.json` on the Pi, made from 104 recordings and growing by itself, brings that to 5%. The name also counts at the end and in the middle of a sentence, in more spellings (`KIN`, `CALLS`, `AFTER_PAUSE` in `jetson/ears.py`). Computer voices: at the end 14 of 16 (was 1), in the middle 15 of 24 (was 2), at the start 50 of 64 (was 45). The author confirmed it by speaking.

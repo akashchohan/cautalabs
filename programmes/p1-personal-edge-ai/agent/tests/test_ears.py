@@ -43,7 +43,7 @@ class NameTest(unittest.TestCase):
             listener.models = SimpleNamespace(voices=voices, reader=reader, english=None)
             listener.owner, listener.used, listener.near, listener.learning = np.array([1.0, 0.0]), None, None, False
             listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(16000, dtype=np.float32)], None
-            listener.began, listener.heard, listener.quiet, listener.names = 0, 16000, 0.0, ["Cauta"]
+            listener.began, listener.heard, listener.quiet, listener.names, listener.mine, listener.echo = 0, 16000, 0.0, ["Cauta"], False, 0
             listener._read = lambda: text
             return listener._finish()[0]
 
@@ -54,6 +54,19 @@ class NameTest(unittest.TestCase):
         heard = Future()
         heard.set_result("Hey, Kota.")
         self.assertEqual(says("Hey", 0.22, SimpleNamespace(start=lambda *_: heard)).get("other"), None)
+
+    def test_a_copy_of_the_owners_voice_proves_nothing(self):
+        listener = ears.Listener.__new__(ears.Listener)
+        listener.owner, listener.learning, listener.windows, listener.began, listener.heard, listener.echo = 1, False, 7, 0, 16000, 0
+        listener.speaking = listener.mine = False
+        listener.speaks(True, True)
+        self.assertIsNone(listener._breaks_in(True))
+        self.assertTrue(listener._may_be_a_copy())
+        listener.speaks(False, False)
+        listener.began = 16000 + 8000  # half a second after its last word
+        self.assertTrue(listener._may_be_a_copy())
+        listener.began = 16000 * 3
+        self.assertFalse(listener._may_be_a_copy())
 
     def test_the_everyday_voice_counts_too(self):
         listener = ears.Listener.__new__(ears.Listener)

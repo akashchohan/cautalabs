@@ -40,9 +40,11 @@ function follow(choices) { // take over what was chosen on another page
     if (name === "wake") { byId("auto-listen").checked = value !== "no"; if (value !== "no") waitForName(); else if (waiting) stopListening(); }
   }
 }
+let chosenVoice = false; // the Pi has told which voice was chosen; before that nothing is made ready in an old one
 async function shareChoices() {
   const chosen = await (await ask("/page")).json();
   follow(chosen);
+  chosenVoice = true;
   for (const name of SHARED) if (!(name in chosen) && localStorage.getItem(name) !== null) keep(name, localStorage.getItem(name)); // the first page tells the Pi
 }
 // Another page asked something or opened another conversation: show it here too, as soon as nothing goes on.
@@ -74,13 +76,16 @@ function setState(state, words) {
 }
 
 // The ring shows what Cauta is doing. It sits in the middle at the start, and beside the text later.
+let inMyVoice = false, mineUntil = 0; // until then, what is heard may be Cauta with a copy of your voice
 function mood() {
   const state = document.body.dataset.state;
   ring.state = playing ? "speaking" : waiting ? "idle" : state === "idle" && listening ? "listening" : state;
-  const speaks = playing > 0; // the ears must know, because Cauta's own voice can reach the microphone
+  // The ears must know, because Cauta's own voice can reach the microphone, above all when it is a copy of yours.
+  const speaks = playing > 0 && (inMyVoice ? "speaking mine" : "speaking");
+  if (playing && inMyVoice) mineUntil = Infinity; else if (mineUntil === Infinity) mineUntil = performance.now() + 3000;
   if (listening && listening.speaks !== speaks && listening.line.readyState === WebSocket.OPEN) {
     listening.speaks = speaks;
-    listening.line.send(speaks ? "speaking" : "quiet");
+    listening.line.send(speaks || "quiet");
   }
 }
 function showWelcome(on) {
@@ -492,10 +497,11 @@ document.querySelectorAll(".ideas button").forEach(idea =>
 
 const canSpeak = "speechSynthesis" in window;
 const isSpeaking = () => byId("speak").checked;
-const NATURAL = "natural";
+const NATURAL = "natural", MINE = "natural-vox-me";
 const HUMAN = [ // name, choice, what to expect
   ["Deep, studio", "natural-vox-3", "A calm, deep man. Studio sound. 3 GB"],
   ["Deep, quick", "natural-turbo-5", "The same man, starts the soonest. 3 GB"],
+  ["My voice", MINE, "A copy of your own voice, from your recordings. Only on your Mac. 3 GB"],
   ["Warm, studio", "natural-vox-4", "A younger man, easygoing. Studio sound. 3 GB"],
   ["Simple", NATURAL, "Chatterbox Turbo's own voice. 3 GB"],
   ["VoxCPM2, woman", "natural-vox-1", "Studio sound, natural pauses. 3 GB"],
@@ -509,7 +515,8 @@ const HUMAN = [ // name, choice, what to expect
   ["Drama, deep", "natural-drama-3", "Many moods, but it lags behind the text. 24 GB"],
 ];
 let onMac = null; // the voices that are really on the Mac
-const offered = () => HUMAN.filter(([, choice]) => !onMac || onMac.includes(choice.split("-")[1] ?? "turbo"));
+const offered = () => HUMAN.filter(([, choice]) => choice === MINE ? onMac?.includes("owner") || localStorage.getItem("voice") === MINE
+  : !onMac || onMac.includes(choice.split("-")[1] ?? "turbo"));
 if (localStorage.getItem("voice") === "natural-turbo") localStorage.setItem("voice", NATURAL);
 // "Quick Drama" sounded like a machine, so it is gone. The simple voice has the feelings now.
 if (/^natural-turbo-[234]$/.test(localStorage.getItem("voice"))) localStorage.setItem("voice", NATURAL);
@@ -635,7 +642,7 @@ function sayNaturally(words) {
 // Speech arrives in pieces, and plays while the rest is still being made on the Mac.
 function makeSpeech(words, signal, later = "", choice = byId("voice").value) { // later: anything you wait for goes first
   const slow = /orpheus|drama/.test(choice); // barely quicker than speech, so it needs more in reserve
-  const speech = { slow, pieces: [], over: false, error: null, wake() {}, asked: performance.now(), first: 0, took: 0, seconds: 0 };
+  const speech = { slow, choice, pieces: [], over: false, error: null, wake() {}, asked: performance.now(), first: 0, took: 0, seconds: 0 };
   const [voice, speaker = ""] = choice.split("-").slice(1);
   (async () => {
     const reply = await fetch(`/voice?voice=${voice ?? ""}&speaker=${speaker}${later}`, { method: "POST", body: words, signal });
@@ -662,6 +669,8 @@ function makeSpeech(words, signal, later = "", choice = byId("voice").value) { /
   return speech;
 }
 async function playSpeech(speech, signal) {
+  inMyVoice = speech.choice === MINE;
+  mood();
   const { audio, volume } = speakers(), sources = [], stop = watchLoudness();
   signal.addEventListener("abort", () => { sources.forEach(source => source.stop()); speech.wake(); });
   await audio.resume();
@@ -760,7 +769,7 @@ const STARTS = { // what it says at once when it begins to do something, before 
 };
 const kindOf = words => /^finding/i.test(words) ? "play" : /camera/i.test(words) ? "camera" : /^mac: looking|screen/i.test(words) ? "look" : "other";
 function preparePhrases() {
-  if (!naturalReady || [...phrases.values()].some(speech => speech.pieces.length || !speech.over)) return;
+  if (!chosenVoice || !naturalReady || [...phrases.values()].some(speech => speech.pieces.length || !speech.over)) return;
   for (const words of [...HUMS, ...Object.values(STARTS).flatMap(list => list())]) phrases.set(words, makeSpeech(words, new AbortController().signal, "&later=1"));
 }
 let turns = 0;
@@ -1065,10 +1074,15 @@ function heard(partial, final, sure = true) {
   }
   clearTimeout(almost);
   const talkingNow = playing > 0, halt = HALT.test(text);
+  if (performance.now() < mineUntil && !halt) { // the voice says nothing now, so the words must be clearly not its own
+    const own = new Set(spokenLately), fresh = words.filter(word => !own.has(word)).length;
+    if (isEcho(words) || (talkingNow && fresh < 3)) return;
+  }
   if (talkingNow && (halt ? spokenLately.slice(-40).includes(words.at(-1)) : isEcho(words))) return;
   if (question) { // it waits for your yes. A yes counts only from a voice it knows
     if (final && NO.test(text)) question.answer("no");
     else if (final && YES.test(text) && sure) knowsVoice ? question.answer("yes") : setState("cloud", "Press Yes. By voice it works once I know your voice");
+    else if (final && YES.test(text)) setState("cloud", "Say yes once more, or press it");
     if (final || YES.test(text) || NO.test(text)) return;
   }
   const meant = meantForCauta(text);

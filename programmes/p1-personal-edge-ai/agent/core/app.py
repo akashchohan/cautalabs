@@ -883,8 +883,9 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
     try:
         async for message in line:
             if message.type == web.WSMsgType.TEXT:
-                if message.data in ("speaking", "quiet"):  # Cauta's own voice, which the microphone may hear too
-                    ears.send(number, {"speaking": message.data == "speaking"})
+                # Cauta's own voice, which the microphone may hear too. "mine": it speaks with a copy of the owner's voice
+                if message.data in ("speaking", "speaking mine", "quiet"):
+                    ears.send(number, {"speaking": message.data != "quiet", "mine": message.data == "speaking mine"})
                     if message.data == "quiet":  # its answer may hold the names you say next
                         ears.send(number, {"names": expected_words(request.app)})
                     continue
