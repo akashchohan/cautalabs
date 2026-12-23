@@ -85,6 +85,30 @@ TAB = re.compile(r"(?:please )?(?:(?P<new>(?:open )?(?:a )?new tab)|(?:go to |sw
                  r"(?P<close>close) (?:this|the|that|my) (?:(?P<shut>[\w .&-]{2,40}?) )?tab|(?:go to|switch to|show me|show|open) (?:the |my )?(?P<go>(?!new\b)[\w .&-]{2,40}?) tab)(?: please)?")
 
 
+# The light: "turn on the light", "light off", "dim the light to 30%", "make the light blue", "set the lights to warm white".
+LAMP = r"(?:the |my |that |this )?(?:room |desk |bedroom )?(?:lights?|lamp|bulb|light ?bulb)"
+HUE = r"(?P<hue>red|orange|yellow|green|turquoise|cyan|blue|purple|pink|(?:warm |cold |cool )?white)"
+LIGHT = re.compile(
+    rf"(?:please )?(?:(?:turn|switch|put) (?P<a>on|off) {LAMP}|(?:turn |switch |put )?{LAMP} (?P<b>on|off)"
+    rf"|(?:set |dim |turn |make |put )?{LAMP}(?: brightness)?(?: (?:up|down))?(?: to| at)? (?P<level>\d{{1,3}}|half|full)(?: ?%| ?percent)?(?: brightness)?"
+    rf"|(?P<dim>dim) {LAMP}|(?:make |turn )?{LAMP} (?P<way>brighter|darker|dimmer|up|down)|turn (?P<way2>up|down) {LAMP}"
+    rf"|(?:make |turn |set |change |put )?{LAMP}(?: colou?r)?(?: to)? {HUE})(?: in (?:the|my) room)?(?:,? please)?"
+)
+
+
+def lamp(tidy: str) -> str:
+    """What to do with the light, such as "on", "level 30", "by -25" or "colour blue"; or nothing."""
+    if not (said := LIGHT.fullmatch(digits(tidy))):
+        return ""
+    if switch := said["a"] or said["b"]:
+        return switch
+    if level := said["level"]:
+        return f"level {({'half': 50, 'full': 100}).get(level) or min(100, int(level))}"
+    if said["hue"]:
+        return f"colour {said['hue'].replace('cool', 'cold')}"
+    return "by 25" if (said["way"] or said["way2"]) in ("brighter", "up") else "by -25"
+
+
 APPS = re.compile(r"\b(finder|safari|chrome|notes|mail|messages|calendar|music|spotify|preview|photos|maps|word|excel|powerpoint|pages|numbers|keynote|slack|teams|zoom|whatsapp|code|xcode|figma)\b")
 
 
@@ -129,7 +153,7 @@ def digits(text: str) -> str:
 
 @dataclass(frozen=True)
 class Route:
-    node: str  # "pi", "mac", "camera", "reminder", "recordings", "model", or "none" if there is nothing to do
+    node: str  # "pi", "mac", "camera", "light", "reminder", "recordings", "model", or "none" if there is nothing to do
     action: str  # the action's name on that machine, or "" if there is none
     reason: str  # one short sentence for the log: why this decision?
 
@@ -154,6 +178,8 @@ def route(text: str) -> Route:
         return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")
     if screen := on_screen(tidy):
         return Route("mac", screen, "A quick window command for the Mac")
+    if light := lamp(tidy):
+        return Route("light", light, "A quick command for the light")
     if app := OPEN.fullmatch(tidy):
         return Route("mac", f"open {app[1]}", "You asked to open something on the Mac")
     if not tidy:

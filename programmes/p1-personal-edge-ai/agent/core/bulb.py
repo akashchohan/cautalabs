@@ -5,6 +5,7 @@ Its key is needed once, to talk to it directly at home. Get it by typing the two
 The two codes are used for this one question and are not kept. The bulb's key stays on the Pi, in a file only Cauta can read.
 """
 
+import asyncio
 import getpass
 import hashlib
 import hmac
@@ -18,6 +19,12 @@ from pathlib import Path
 
 CLOUDS = {"Central Europe": "https://openapi.tuyaeu.com", "Western Europe": "https://openapi-weaz.tuyaeu.com"}
 PORT = 6668  # a Tuya device listens here at home
+VERSIONS = (3.5, 3.4, 3.3, 3.1)  # how it may speak, newest first
+STEP = 25  # percent for "brighter" and "darker"
+# Colour as (hue, how strong), both 0 to 1; white as how cold it is, 0 to 100
+COLOURS = {"red": (0, 1), "orange": (0.07, 1), "yellow": (0.14, 1), "green": (0.33, 1), "turquoise": (0.47, 1), "cyan": (0.5, 1),
+           "blue": (0.65, 1), "purple": (0.76, 1), "pink": (0.91, 0.65)}  # fmt: skip
+WHITES = {"warm white": 0, "white": 50, "cold white": 100}
 HELP = {
     1004: "The Access Secret does not fit the Access ID. Copy both again.",
     1005: "Tuya does not know this Access ID in this data center.",
@@ -30,6 +37,84 @@ HELP = {
 
 class TuyaError(Exception):
     pass
+
+
+class BulbError(Exception):
+    """The light did not do it. The message is for the owner."""
+
+
+class Light:
+    """The bulb, talked to directly at home. Its key is read from the file each time it changes, so no restart is needed."""
+
+    def __init__(self, file: Path):
+        self.file, self.read_at, self.bulb, self.one_at_a_time = file, 0.0, None, asyncio.Lock()
+
+    async def change(self, on: bool | None = None, brightness: float | None = None, by: int = 0, colour: str = "") -> str:
+        """Returns what the light does now, in one sentence."""
+        async with self.one_at_a_time:
+            try:
+                return await asyncio.to_thread(self._change, on, brightness, by, colour.lower().strip())
+            except (RuntimeError, OSError) as error:  # TinyTuya's way to say that the line broke
+                self.bulb = None
+                raise BulbError(f"The light did not do it: {error}") from error
+
+    def _connect(self):
+        try:
+            changed = self.file.stat().st_mtime
+        except FileNotFoundError:
+            raise BulbError("I don't have the light's key yet. Run core.bulb on the Pi once and type your two Tuya codes.") from None
+        if self.bulb and changed == self.read_at:
+            return self.bulb
+        import tinytuya  # only here: it takes a moment to load
+
+        known = json.loads(self.file.read_text())
+        mine = next((one for one in known if one["kind"] in ("dj", "dd", "xdd", "")), known[0])
+        places = [mine["address"]] if answers(mine.get("address", "")) else at_home()  # the router may have given it another one
+        for address in places:
+            for version in sorted(VERSIONS, key=lambda v: v != mine.get("version")):
+                bulb = tinytuya.BulbDevice(mine["id"], address, mine["key"], version=version, connection_timeout=3, connection_retry_limit=1)
+                if "dps" in (bulb.status() or {}):
+                    if (mine.get("address"), mine.get("version")) != (address, version):
+                        mine.update(address=address, version=version)
+                        save(self.file, known)
+                    self.bulb, self.read_at = bulb, self.file.stat().st_mtime
+                    return bulb
+        if places:
+            raise BulbError("The light answers, but not to its key. If you added it to Smart Life again, get the new key.")
+        raise BulbError("The light does not answer. Is it switched on at the wall?")
+
+    def _change(self, on: bool | None, brightness: float | None, by: int, colour: str) -> str:
+        if colour and colour not in COLOURS and colour not in WHITES:
+            raise BulbError(f"I know these colours: {', '.join([*COLOURS, *WHITES])}.")
+        bulb = self._connect()
+        bulb.status()  # it may have been changed with the phone meanwhile
+        now = bulb.state()
+        if "Error" in now:
+            self.bulb = None  # look for it again next time
+            raise BulbError(f"The light does not answer properly: {now['Error']}")
+        if by:
+            coloured = now.get("mode") == "colour"
+            brightness = (bulb.colour_hsv(now)[2] * 100 if coloured else bulb.get_brightness_percentage(now)) + by
+        if brightness is not None:
+            brightness = min(100, max(1, round(brightness)))
+        answer = None
+        if on is False:
+            answer, done = bulb.turn_off(), "The light is off."
+        elif colour in COLOURS:
+            hue, strong = COLOURS[colour]
+            answer, done = bulb.set_hsv(hue, strong, (brightness or 100) / 100), f"The light is {colour}."
+        elif colour:
+            answer, done = bulb.set_white_percentage(brightness or 100, WHITES[colour]), f"The light is {colour}."
+        elif brightness is not None:
+            answer, done = bulb.set_brightness_percentage(brightness), f"The light is at {brightness}%."
+        elif on:
+            answer, done = bulb.turn_on(), "The light is on."
+        else:
+            done = f"The light is {'on' if now.get('is_on') else 'off'}."
+        if isinstance(answer, dict) and "Error" in answer:
+            self.bulb = None  # look for it again next time
+            raise BulbError(f"The light did not do it: {answer['Error']}")
+        return done
 
 
 def ask_tuya(cloud: str, project: str, secret: str, path: str, token: str = "") -> dict | list:
@@ -57,6 +142,8 @@ def devices(cloud: str, project: str, secret: str) -> list[dict]:
 
 
 def answers(address: str) -> bool:
+    if not address:
+        return False
     try:
         socket.create_connection((address, PORT), 1.5).close()
         return True

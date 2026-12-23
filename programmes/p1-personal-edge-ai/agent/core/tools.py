@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from core.backends import Tell
+from core.bulb import COLOURS, WHITES, BulbError, Light
 from core.camera import PARTS, Camera, CameraError
 from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
@@ -47,6 +48,12 @@ TOOLS = {
         "Make the camera follow the person in view by itself (on), or stop (off).",
         {"on": ("boolean", "")},
         ["on"],
+    ),
+    "light": (
+        "The smart bulb in the user's room: switch it on or off, set its brightness or colour. Without details it tells whether it is on. "
+        "For a mood such as cosy, focus or movie, choose a fitting colour and brightness yourself.",
+        {"on": ("boolean", ""), "brightness": ("number", "percent, 1 to 100"), "colour": ("string", "one of: " + ", ".join([*COLOURS, *WHITES]))},
+        [],
     ),
     "set_reminder": (
         "Remind the user of something at a time, once or repeatedly. Work out the exact time from the current time.",
@@ -240,7 +247,8 @@ async def play(mac: Link, words: str) -> str:
 
 
 class Tools:
-    def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path):
+    def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path, light: Light):
+        self.light = light
         self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
         self.reminders: Reminders | None = None
         self.tell: Tell | None = None  # set only while a question is being answered
@@ -307,7 +315,7 @@ class Tools:
                     raise Refused("Unknown tool")
                 content = await getattr(self, f"_{details['name']}")(**(details.get("arguments") or {}))
                 return {"result": {"content": [_text(content)] if isinstance(content, str) else content}}
-            except (CameraError, LinkError, MemoryProblem, Refused, TypeError, ValueError) as error:
+            except (BulbError, CameraError, LinkError, MemoryProblem, Refused, TypeError, ValueError) as error:
                 return {"result": {"content": [_text(str(error))], "isError": True}}
         return {"error": {"code": -32601, "message": "Unknown method"}}
 
@@ -380,6 +388,10 @@ class Tools:
         photo = base64.b64encode(await (self.camera.closer(part) if part else self.camera.photo())).decode()
         await self.tell({"type": "photo", "data": photo})  # the user always sees what a model sees
         return [{"type": "image", "data": photo, "mimeType": "image/jpeg"}, _text(words)]
+
+    async def _light(self, on: bool | None = None, brightness: float | None = None, colour: str = "") -> str:
+        await self._working("The light")
+        return await self.light.change(on, brightness, colour=colour)
 
     async def _track_person(self, on: bool) -> str:
         await self._working("Following you" if on is True else "Stopping")

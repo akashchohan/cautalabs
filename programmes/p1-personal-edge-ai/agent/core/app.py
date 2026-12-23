@@ -20,6 +20,7 @@ from core.actions import run_on_pi
 from core.backends import MANNER, BackendError
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
+from core.bulb import BulbError, Light
 from core.camera import DIRECTIONS, Camera, CameraError
 from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
 from core.gimbal import HEARING, GimbalError
@@ -44,6 +45,7 @@ STORE = web.AppKey("store", Store)
 CLAUDE = web.AppKey("claude", Claude)
 GEMINI = web.AppKey("gemini", Gemini)
 CAMERA = web.AppKey("camera", Camera)
+LIGHT = web.AppKey("light", Light)
 TOOLS = web.AppKey("tools", Tools)
 VOICE = web.AppKey("voice", Link)
 EARS = web.AppKey("ears", Link)  # on the Jetson
@@ -301,6 +303,11 @@ async def carry_out(
             return "mac", str(error)
         app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
         return "mac", result
+    if decision.node == "light":
+        try:
+            return "light", await use_light(app[LIGHT], decision.action)
+        except BulbError as error:
+            return "light", str(error)
     if decision.node == "camera":
         try:
             return "camera", await use_camera(app[CAMERA], decision.action, send)
@@ -328,6 +335,16 @@ async def use_mac(mac: Link, action: str) -> str:
         "volume": {"do": "media", "action": "volume", "percent": detail},
     }[what]
     return (await mac.ask(job, 45))["text"]
+
+
+async def use_light(light: Light, action: str) -> str:
+    """The quick commands, such as "on", "level 30" or "colour blue"."""
+    what, _, detail = action.partition(" ")
+    if what in ("on", "off"):
+        return await light.change(on=what == "on")
+    if what == "colour":
+        return await light.change(colour=detail)
+    return await (light.change(by=int(detail)) if what == "by" else light.change(brightness=float(detail)))
 
 
 async def use_camera(camera: Camera, action: str, send: Send) -> str:
@@ -1134,7 +1151,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[MEMORY] = Memory(home / "memory", app[STORE])
     app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper", lambda: shorten(app))
     app[CONTEXT] = {}
-    app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock")
+    app[LIGHT] = Light(home / "bulbs.json")
+    app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock", app[LIGHT])
     app[PAGES] = {}
     app.on_shutdown.append(say_goodbye)
     app[REMINDERS] = app[TOOLS].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
