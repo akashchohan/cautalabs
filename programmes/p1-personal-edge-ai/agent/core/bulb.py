@@ -59,6 +59,23 @@ class Light:
 
     def __init__(self, file: Path):
         self.file, self.read_at, self.bulb, self.one_at_a_time = file, 0.0, None, asyncio.Lock()
+        self.now: dict = {}  # what it said when it was last asked
+
+    @property
+    def known(self) -> bool:
+        return self.file.exists()
+
+    async def look(self) -> dict:
+        """How it shines now, for the page: on, brightness in percent, and the nearest colour with a name."""
+        await self.change()
+        now, bulb = self.now, self.bulb
+        if now.get("mode") == "colour":
+            hue, _, bright = bulb.colour_hsv(now)
+            colour = min(COLOURS, key=lambda name: min(abs(COLOURS[name][0] - hue), 1 - abs(COLOURS[name][0] - hue)))
+        else:
+            bright, cold = bulb.get_brightness_percentage(now) / 100, bulb.get_colourtemp_percentage(now)
+            colour = min(WHITES, key=lambda name: abs(WHITES[name] - cold))
+        return {"on": bool(now.get("is_on")), "brightness": max(1, round(bright * 100)), "colour": colour}
 
     async def change(self, on: bool | None = None, brightness: float | None = None, by: int = 0, colour: str = "") -> str:
         """Returns what the light does now, in one sentence."""
@@ -112,7 +129,7 @@ class Light:
         now = {}
         if by or not colour and on is None:  # it may have been changed with the phone meanwhile
             fine(bulb.status())
-            now = fine(bulb.state())
+            now = self.now = fine(bulb.state())
         if by:
             coloured = now.get("mode") == "colour"
             brightness = (bulb.colour_hsv(now)[2] * 100 if coloured else bulb.get_brightness_percentage(now)) + by

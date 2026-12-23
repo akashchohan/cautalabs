@@ -15,7 +15,7 @@ from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core.actions import PI_ACTIONS
-from core.app import CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, ROOM, MEMORY, STORE, TOOLS, VOICE, make_app
+from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, ROOM, MEMORY, STORE, TOOLS, VOICE, make_app
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -36,7 +36,7 @@ class CoreTest(AioHTTPTestCase):
         await self.client.post("/login", data={"password": GOOD})
 
     async def test_nothing_works_without_the_token(self):
-        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("GET", "/conversations"), ("POST", "/conversations"), ("POST", "/stop"), ("DELETE", "/voice-print"), ("GET", "/news"), ("GET", "/reminders"), ("DELETE", "/reminders/1"), ("GET", "/web/app.js")]:
+        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("GET", "/light"), ("PUT", "/light"), ("GET", "/conversations"), ("POST", "/conversations"), ("POST", "/stop"), ("DELETE", "/voice-print"), ("GET", "/news"), ("GET", "/reminders"), ("DELETE", "/reminders/1"), ("GET", "/web/app.js")]:
             reply = await self.client.request(method, path)
             self.assertEqual(reply.status, 401, path)
         reply = await self.client.post("/login", data={"password": "wrong"})
@@ -881,6 +881,26 @@ class CoreTest(AioHTTPTestCase):
             before = len(asked)
             await asyncio.sleep(0.2)
             self.assertEqual(len(asked), before)
+
+    async def test_the_light_button(self):
+        await self.log_in()
+        self.assertIs((await (await self.client.get("/status")).json())["light"], False)
+        self.assertEqual((await self.client.get("/light")).status, 503)  # no key yet, and it says so
+        wishes = []
+
+        class Lamp:
+            async def change(self, on=None, brightness=None, by=0, colour=""):
+                wishes.append((on, brightness, colour))
+
+            async def look(self):
+                return {"on": True, "brightness": 30, "colour": "blue"}
+
+        with patch.dict(self.client.app._state, {LIGHT: Lamp()}):
+            reply = await self.client.put("/light", json={"colour": "blue", "brightness": 30})
+            self.assertEqual((await reply.json())["colour"], "blue")
+            for wrong in ({}, {"on": "yes"}, {"brightness": True}, {"colour": 5}, []):
+                self.assertEqual((await self.client.put("/light", json=wrong)).status, 400, wrong)
+        self.assertEqual(wishes, [(None, 30, "blue")])
 
     async def test_the_picture_for_obs_asks_for_the_password_first(self):
         reply = await self.client.get("/camera/picture", allow_redirects=False)

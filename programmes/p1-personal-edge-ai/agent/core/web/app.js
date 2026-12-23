@@ -1538,6 +1538,7 @@ async function showStatus() {
     tag("voice-state", status.voice ? "on your Mac" : "not connected", status.voice ? "" : "off");
     tag("ears-state", status.ears ? `on your ${status.ears}` : "not connected", status.ears ? "" : "off");
     showVoice(status);
+    byId("open-light").hidden = !status.light;
     byId("pi-detail").textContent = status.pi_heat ? `Running Cauta at ${status.pi_heat} °C.` : "Running Cauta.";
     byId("usage").replaceChildren(...(status.used_today.length
       ? status.used_today.map(use => make("p", "", `${use.backend[0].toUpperCase() + use.backend.slice(1)}: ${use.questions} ${use.questions === 1 ? "question" : "questions"}, ${use.tokens_in.toLocaleString()} tokens read, ${use.tokens_out.toLocaleString()} written`))
@@ -1557,6 +1558,53 @@ for (const name of ["model", "sound"]) {
     event.target.style.top = `${button.bottom + 10}px`;
   });
 }
+
+// The light in the room.
+const LAMPS = { "warm white": "#ffd9a0", white: "#fff4e0", "cold white": "#e3efff", red: "#ff3b30", orange: "#ff8a1f", yellow: "#ffd60a",
+  green: "#30d158", turquoise: "#2ee6b8", cyan: "#3fd8ff", blue: "#3b5bff", purple: "#9b4dff", pink: "#ff6fb5" };
+let lampAsked = 0; // only the newest answer counts, so the slider does not jump back
+function showLamp(lamp) {
+  byId("light-on").checked = lamp.on;
+  byId("light-menu").classList.toggle("off", !lamp.on);
+  byId("open-light").classList.toggle("on", lamp.on);
+  byId("light-bright").value = lamp.brightness;
+  byId("light-now").textContent = `${lamp.brightness}%`;
+  for (const button of byId("light-colours").children) button.setAttribute("aria-checked", button.title === title(lamp.colour));
+}
+async function lamp(wish) {
+  const mine = ++lampAsked;
+  try {
+    const options = wish && { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) };
+    const now = await (await ask("/light", options)).json();
+    if (mine !== lampAsked) return;
+    showLamp(now);
+    byId("light-note").textContent = "";
+  } catch (error) {
+    if (mine === lampAsked) byId("light-note").textContent = error.message;
+  }
+}
+byId("light-colours").append(...Object.entries(LAMPS).map(([name, look]) => {
+  const button = make("button");
+  Object.assign(button, { title: title(name), onclick: () => lamp({ colour: name, brightness: Number(byId("light-bright").value) }) });
+  button.style.setProperty("--lamp", look);
+  button.setAttribute("role", "radio");
+  button.setAttribute("aria-label", title(name));
+  return button;
+}));
+byId("light-on").addEventListener("change", event => lamp({ on: event.target.checked }));
+let dimming = 0;
+byId("light-bright").addEventListener("input", event => {
+  byId("light-now").textContent = `${event.target.value}%`;
+  clearTimeout(dimming);
+  dimming = setTimeout(() => lamp({ brightness: Number(event.target.value) }), 150); // while you drag, not at every step
+});
+byId("light-menu").addEventListener("beforetoggle", event => {
+  if (event.newState !== "open") return;
+  const button = byId("open-light").getBoundingClientRect(); // beside the button; on a phone style.css puts it above the menu
+  event.target.style.left = `${button.right + 18}px`;
+  event.target.style.top = `${Math.max(48, Math.min(button.top - 20, innerHeight - 300))}px`;
+  lamp();
+});
 
 byId("open-live").addEventListener("click", () => showLive(!document.body.classList.contains("live")));
 // Light, dark, or the same as your computer.

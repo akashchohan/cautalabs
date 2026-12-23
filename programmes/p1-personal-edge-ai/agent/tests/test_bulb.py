@@ -146,6 +146,14 @@ class LightTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(bulb.BulbError, "these colours"):
             await self.light.change(colour="plaid")
 
+    async def test_how_it_shines_for_the_page(self):
+        self.know()
+        self.assertEqual(await self.light.look(), {"on": True, "brightness": 100, "colour": "warm white"})
+        await self.light.change(brightness=40, colour="pink")
+        self.assertEqual(await self.light.look(), {"on": True, "brightness": 40, "colour": "pink"})
+        await self.light.change(on=False)
+        self.assertIs((await self.light.look())["on"], False)
+
     async def test_it_does_not_claim_what_did_not_happen(self):
         self.know()
         with patch.object(PretendBulb, "set_status", lambda *_, **__: {"dps": {"20": False}}):

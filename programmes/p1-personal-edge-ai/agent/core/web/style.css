@@ -98,6 +98,15 @@ body:not([data-state="idle"]) #state::before { animation: blink 1s ease-in-out i
 #sound-menu:popover-open { display: grid; gap: .35rem; }
 #sound-menu label { font-size: .9rem; margin-top: .5rem; }
 #sound-menu p { margin: 0; }
+#light-menu { right: auto; width: min(17.5rem, calc(100vw - 1.2rem)); transform-origin: top left; }
+#light-menu label { font-size: .9rem; } #light-menu .switch { font-size: 1.05rem; font-weight: 600; margin-bottom: 1rem !important; }
+#light-menu input[type="range"] { width: 100%; margin: .5rem 0 1rem; }
+#light-menu.off input[type="range"], #light-menu.off #light-colours { opacity: .55; }
+#light-colours { display: grid; grid-template-columns: repeat(6, 1fr); gap: .55rem; }
+#light-colours button { aspect-ratio: 1; border-radius: 50%; background: var(--lamp); border: 1px solid var(--line); box-shadow: inset 0 1px 3px #ffffff80; transition: scale .2s var(--ease); }
+#light-colours button:hover { scale: 1.1; }
+#light-colours [aria-checked="true"] { outline: 2.5px solid var(--accent); outline-offset: 2.5px; }
+#open-light.on svg { color: light-dark(#d08700, #ffd34d); }
 select { appearance: none; width: 100%; background: var(--well); border: 1px solid var(--line); border-radius: .9rem; padding: .55rem .9rem; text-overflow: ellipsis; cursor: pointer; }
 option, optgroup { background: var(--solid); }
 .wide { background: var(--tone); border-radius: .9rem; padding: .55rem; margin-top: .7rem; }
@@ -373,6 +382,10 @@ body.pip #talk-pin, body.pip #talk-small { display: none; }
   #talk { position: fixed; right: 1rem; bottom: 1rem; width: min(21.5rem, calc(100vw - 1.2rem)); max-height: calc(100dvh - 2rem); }
   body.live #live { position: fixed; inset: 1rem 1rem 1rem auto; width: min(19rem, calc(100vw - 2rem)); z-index: 5; --glass: var(--sheet); }
 }
+@media (min-width: 40.01rem) and (max-height: 41rem) { /* a low window: the menu still fits */
+  .rail { padding: .6rem .5rem; gap: .1rem; } .rail img { width: 34px; height: 34px; margin-bottom: .2rem; }
+  .rail button { padding: .35rem .2rem; font-size: .72rem; } .rail button:first-of-type svg { width: 1.9rem; height: 1.9rem; padding: .35rem; }
+}
 @media (max-width: 40rem) { /* phone: the menu moves to the bottom */
   body { padding: .6rem; gap: .6rem; grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); grid-template-areas: "head" "main" "form" "rail"; }
   body.live { grid-template-columns: minmax(0, 1fr); }
@@ -381,6 +394,7 @@ body.pip #talk-pin, body.pip #talk-small { display: none; }
   body.talking, body.talking.live { grid-template-columns: minmax(0, 1fr); }
   #talk { right: .6rem; left: .6rem; bottom: .6rem; width: auto; }
   .turn > .tools + .trip:not([open]) { grid-column: 1 / -1; justify-self: start; margin-top: -.4rem; } .answer { padding: .85rem 1rem .95rem; }
+  .rail button { font-size: .7rem; } #light-menu { left: .6rem !important; right: .6rem; top: auto !important; bottom: 5.6rem; width: auto; }
   .key { display: none; } #stage { width: clamp(9rem, 28vh, 14rem); }
   .steer { flex-direction: column; } .shelf { grid-template: minmax(0, 10rem) minmax(0, 1fr) / 1fr; }
 }

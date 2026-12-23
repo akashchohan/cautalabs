@@ -51,7 +51,7 @@ CHOOSING = (
     "code, maths or research; level careful: the rest. If you are in doubt, hand over: a shallow answer costs them more than two seconds. "
 )
 TOOLS_HELP = (
-    "Your cauta tools: see through and turn the user's camera, use their Mac, its whole screen and a real browser on it, run "
+    "Your cauta tools: see through and turn the user's camera, control the light in their room, use their Mac, its whole screen and a real browser on it, run "
     "commands on the Pi, and keep their memory. Do the work with them instead of explaining how; take as many "
     "steps as needed, then say briefly what you did. "
     "Your first output is always words, never a tool call: a short reaction with what you are about to do, such as 'Ooh, good "

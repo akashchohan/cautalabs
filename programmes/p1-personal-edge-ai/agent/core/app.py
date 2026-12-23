@@ -347,6 +347,24 @@ async def use_light(light: Light, action: str) -> str:
     return await (light.change(by=int(detail)) if what == "by" else light.change(brightness=float(detail)))
 
 
+async def light_panel(request: web.Request) -> web.Response:
+    """The Light button on the page: GET tells how it shines, PUT changes it."""
+    light = request.app[LIGHT]
+    try:
+        if request.method == "PUT":
+            wish = await request.json()
+            on, brightness, colour = wish.get("on"), wish.get("brightness"), wish.get("colour", "")
+            fits = isinstance(on, bool | None) and isinstance(brightness, int | float | None) and isinstance(colour, str)
+            if not fits or isinstance(brightness, bool) or (on, brightness, colour) == (None, None, ""):
+                raise web.HTTPBadRequest(text="Send on, brightness or colour")
+            await light.change(on, brightness, colour=colour)
+        return web.json_response(await light.look())
+    except BulbError as error:
+        raise web.HTTPServiceUnavailable(text=str(error)) from None
+    except (ValueError, AttributeError):
+        raise web.HTTPBadRequest(text="Send on, brightness or colour") from None
+
+
 async def use_camera(camera: Camera, action: str, send: Send) -> str:
     if action == "photo":
         await send_photo(await camera.photo(), send)
@@ -540,6 +558,7 @@ async def show_status(request: web.Request) -> web.Response:
             "reach": store.setting("reach", "room"),
             "keep_voice": store.setting("keep_voice", "yes"),
             "lend": store.setting("lend", "no"),
+            "light": request.app[LIGHT].known,
             "recordings": request.app[RECORDINGS].count(),
             "mac": request.app[MAC].connected,
         }
@@ -1182,6 +1201,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/commands", add_command)
     app.router.add_get("/status", show_status)
     app.router.add_put("/choice/{name}/{value}", save_choice)
+    app.router.add_get("/light", light_panel)
+    app.router.add_put("/light", light_panel)
     app.router.add_post("/camera/aim", aim_camera)
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", live_view)

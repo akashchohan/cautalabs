@@ -28,6 +28,7 @@
     <symbol id="i-memory" viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6zM9 9h6M9 13h6M9 17h3"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 18V7M7 11.5L12 6.5l5 5"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M5 6.5A2.5 2.5 0 0 1 7.500 4h9A2.500 2.500 0 0 1 19 6.500v7a2.500 2.500 0 0 1-2.500 2.500H11l-4 4v-4a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-light" viewBox="0 0 24 24"><path d="M9 17.500h6M10 20.500h4M8.700 14.600a6.300 6.300 0 1 1 6.600 0c-.6.4-.8.9-.8 1.500v1.400h-5v-1.400c0-.6-.2-1.100-.8-1.500z"/></symbol>
     <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.500-7 5 14 2.500-7h4"/></symbol>
     <symbol id="i-chats" viewBox="0 0 24 24"><path d="M4 6.500h16M4 12h16M4 17.500h10"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
@@ -50,6 +51,7 @@
     <button id="open-chats"><svg><use href="#i-chats"/></svg><span>Chats</span></button>
     <button id="open-memory"><svg><use href="#i-memory"/></svg><span>Memory</span></button>
     <button id="open-camera"><svg><use href="#i-camera"/></svg><span>Camera</span></button>
+    <button id="open-light" popovertarget="light-menu"><svg><use href="#i-light"/></svg><span>Light</span></button>
     <button id="open-live" aria-pressed="false"><svg><use href="#i-pulse"/></svg><span>Live</span></button>
     <button id="open-settings"><svg><use href="#i-tune"/></svg><span>Settings</span></button>
   </nav>
@@ -61,6 +63,13 @@
     <button id="model-button" class="pill glass" popovertarget="model-menu"><span id="model-name">Auto</span><svg><use href="#i-down"/></svg></button>
     <button id="sound-button" class="pill glass" popovertarget="sound-menu" aria-label="Sound"><svg><use href="#i-sound"/></svg><svg><use href="#i-down"/></svg></button>
   </header>
+
+  <div id="light-menu" class="menu glass" popover aria-label="Light">
+    <label class="switch"><span>Light</span><input type="checkbox" id="light-on" role="switch"></label>
+    <label for="light-bright">Brightness <output id="light-now"></output></label><input type="range" id="light-bright" min="1" max="100" step="1">
+    <div id="light-colours" role="radiogroup" aria-label="Colour"></div>
+    <p id="light-note" role="status"></p>
+  </div>
 
   <div id="model-menu" class="menu glass" popover>
     <h2>Who answers</h2>
