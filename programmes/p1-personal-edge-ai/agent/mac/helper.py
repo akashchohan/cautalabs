@@ -21,17 +21,20 @@ import room
 import sound
 import talks
 import webcam
-from browser import Browser, NeedsYes
+from browser import BRAVE, MUSIC, Browser, NeedsYes
 from ear import Ear
+from music import Music
 from pendant import Cable
-from screen import Screen
+from screen import Screen, is_locked
 
 PI, PORT = os.environ.get("CAUTA_PI", "cauta@rasp5"), 8420
 BRIDGE = "exec cauta/.venv/bin/python cauta/core/bridge.py .local/share/cauta/mac.sock"
 
 
 chrome = Browser()
-screen = Screen(chrome)
+window = Browser(BRAVE, MUSIC) if os.path.exists(BRAVE) else chrome  # for what they want to watch
+music = Music(window)
+screen = Screen(chrome, music)
 
 
 def to_front(pid: int) -> None:
@@ -41,7 +44,7 @@ def to_front(pid: int) -> None:
                    capture_output=True, timeout=5)  # fmt: skip
 
 
-chrome.front = to_front
+chrome.front = window.front = to_front
 
 
 def run(*command: str, text: str | None = None, seconds: int = 50) -> str:
@@ -88,7 +91,7 @@ def in_players(level: int) -> str:
         if is_open(app):
             script(f'tell application "{app}" to set sound volume to {level}')
             done.append(app)
-    if chrome.volume(level):
+    if any([one.volume(level) for one in {chrome, music}]):
         done.append("Cauta's browser")
     if not done:
         raise ValueError("The Mac cannot change the volume of this speaker, and no player is open. Use the speaker's own buttons")
@@ -112,21 +115,29 @@ def media(action: str, percent: float | None = None, words: str = "") -> str:
         return f"The Mac now uses {sound.use(action, words)} as its {action}." if words else f"It uses {sound.current(action)}. There are: {', '.join(sound.devices(action))}."
     words = {"play_pause": "playpause", "play": "play", "pause": "pause", "next": "next track", "previous": "previous track"}[action]
     playing = [app for app in ("Spotify", "Music") if is_open(app) and script(f'tell application "{app}" to player state as string') == "playing"]
-    if not playing and (done := screen.media(action)):
-        return done
+    if not playing:
+        locked = is_locked()
+        if (music.latest or locked) and (done := music.media(action)):
+            return done
+        if locked and action in ("pause", "play_pause") and screen.stop_unseen():
+            return "Stopped it in their Chrome."
+        if not locked and (done := screen.media(action)):
+            return done
     for app in playing or ("Spotify", "Music"):
         if is_open(app):
             script(f'tell application "{app}" to {words}')
             return f"Done in {app}."
-    if action in ("play_pause", "pause") and chrome.pause(only=action == "pause"):
+    if action in ("play_pause", "pause") and any([one.pause(only=action == "pause") for one in {chrome, music}]):
         return "Done in Cauta's browser."
     if action in ("next", "previous"):
         return f"What is open has no {action} one. Play something else instead."
+    if is_locked():
+        return "Cauta plays nothing now. Something the user opened in their own Chrome can only be paused with the screen unlocked, but its volume can be changed."
     return "Nothing is open that plays music or a video."
 
 
 def status() -> str:
-    locked = "CGSSessionScreenIsLocked" in run("ioreg", "-n", "Root", "-d1", "-a")
+    locked = is_locked()
     front = run("sh", "-c", 'lsappinfo info -only name "$(lsappinfo front)"').partition("=")[2].strip().strip('"') or "unknown"
     apps = re.findall(r'^\s*\d+\) "([^"]+)"', run("lsappinfo", "list"), re.MULTILINE)
     battery = re.search(r"\d+%; [\w ]+", run("pmset", "-g", "batt"))
@@ -164,7 +175,7 @@ lender, ear, cable = webcam.Lender(), Ear(), Cable()
 ACTIONS = {
     "open": lambda job: open_it(job["target"]),
     "media": lambda job: media(job["action"], job.get("percent"), str(job.get("words") or "")),
-    "play": lambda job: screen.play(job["words"]),
+    "play": lambda job: screen.play(job["words"], bool(job.get("watch"))),
     "status": lambda job: status(),
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",
@@ -179,7 +190,7 @@ ACTIONS = {
     "browser": chrome.do,  # gives text, and sometimes a picture
     "screen": screen.do,  # the same, for every other app
     "may": lambda job: {"text": json.dumps(screen.may(bool(job.get("ask"))))},
-    "now": lambda job: "\n".join(part for part in (screen.now(), chrome.now()) if part),  # what “that page” means
+    "now": lambda job: "\n".join(part for part in (screen.now(), chrome.now(), music.now()) if part),  # what “that page” means
 }
 
 

@@ -159,7 +159,6 @@ class Worker(ToolServer):
         self.task: asyncio.Task | None = None
         self.question: asyncio.Future | None = None
         self.used = time.monotonic()
-        self.on = True  # perhaps still on from before this program started again; resting switches it off then too
         self.seen = False  # this job did something on the screen
         self.leaving: asyncio.Task | None = None
 
@@ -236,7 +235,6 @@ class Worker(ToolServer):
             await asyncio.sleep(5)
         else:
             raise LinkError("Cauta's own computer is not ready")
-        self.on = True
         if (today := f"day-{datetime.now():%Y-%m-%d}") not in about.get("copies", []):
             await self.room("keep", 120, name=today)
 
@@ -258,10 +256,10 @@ class Worker(ToolServer):
                     await self.news(self.get(row["id"]), None)
                 self.job, self.used = None, time.monotonic()
                 continue
-            if self.on and self.leaving.done() and time.monotonic() - self.used > REST_SECONDS and self.mac.connected:
-                self.on = False
+            if self.leaving.done() and time.monotonic() - self.used > REST_SECONDS and self.mac.connected:
+                self.used = time.monotonic()  # it asks again after the next rest: music may have switched the computer on
                 try:
-                    await self.room("stop", 60)
+                    await self.room("stop", 60, rest=True)  # rest: not while it plays music
                 except LinkError:
                     pass
             try:
@@ -315,8 +313,7 @@ class Worker(ToolServer):
         while True:
             try:
                 if self.mac.connected:
-                    if "left" in (await self.room("open", 120))["text"]:
-                        self.on = False
+                    await self.room("open", 120)
                     return
             except LinkError:
                 pass

@@ -1,5 +1,6 @@
 """Windows and displays, with a pretend screen. Run with: uv run python -m unittest tests.test_screen"""
 
+import io
 import sys
 import time
 import unittest
@@ -219,7 +220,7 @@ class ScreenTest(unittest.TestCase):
     def test_videos_play_in_the_owners_profile(self):
         screen, done, whose = Pretend(), [], {"a": "Work", "b": "Mina"}
         screen.profile = "Mina"
-        screen.browser = type("Own", (), {"pause": lambda self, only: False})()
+        screen.browser = screen.music = type("Own", (), {"pause": lambda self, only: False})()
         screen._their_browser = lambda job: ("Google Chrome", 1)
         screen._profile_of = lambda pid, tab: screen.profiles.setdefault(tab["id"], whose[tab["id"]])
         screen._button = lambda pid, which: (7, "Pause keyboard shortcut k")
@@ -228,7 +229,7 @@ class ScreenTest(unittest.TestCase):
             done.extend([(way, tab["number"], address)] if way else [])
             return TABS
 
-        with patch("screen.tabs.ask", ask), patch("screen.player.find", lambda words: ("https://www.youtube.com/watch?v=2", "New song")):
+        with patch("screen.is_locked", lambda: False), patch("screen.tabs.ask", ask), patch("screen.player.find", lambda words: ("https://www.youtube.com/watch?v=2", "New song")):
             self.assertIn("display 2", screen.play("new song"))
             self.assertEqual(done, [("go", 4, "https://www.youtube.com/watch?v=2")])  # in the old video's tab, in their own profile
             done.clear()
@@ -246,6 +247,35 @@ class ScreenTest(unittest.TestCase):
             done.clear()
             screen._tab({"way": "new", "words": "bbc.com"})
             self.assertEqual(done, [("new", 4, "https://bbc.com")])
+
+    def test_music_plays_behind_a_locked_screen(self):
+        """No cursor and no look at the screen, or macOS refuses. A song Cauta started in the owner's Chrome falls silent."""
+        played, left = [], []
+        own = type("Own", (), {"process": None, "do": lambda self, job: played.append(job) or {"text": "Playing New song on YouTube."}})()
+        screen = Screen(own)
+        screen._hands = lambda *a, **k: self.fail("the screen is locked")
+        screen.player = TABS[3]["address"].partition("&")[0]
+        told = 'pid 77(Google Chrome): [0x1] 00:01:00 NoIdleSleepAssertion named: "Playing audio"'
+
+        def ask(browser, pid=0, way="", tab=None, address=""):
+            left.extend([(pid, tab["number"], address)] if way else [])
+            return TABS
+
+        with patch("screen.is_locked", lambda: True), patch("screen.tabs.ask", ask), patch("screen.subprocess.run", lambda *a, **k: type("Done", (), {"stdout": told})()):
+            self.assertIn("New song", screen.play("new song"))
+            self.assertEqual(played, [{"action": "play", "words": "new song", "watch": False}])
+            self.assertEqual(left, [(77, TABS[3]["number"], "https://www.youtube.com/")])
+            screen.play("new song", watch=True)
+            self.assertFalse(played.pop()["watch"])  # nobody can watch a locked screen
+            screen.player = "https://www.youtube.com/watch?v=other"
+            self.assertFalse(screen.stop_unseen())  # what the owner opened stays
+
+    def test_a_locked_screen_says_what_still_works(self):
+        screen = Screen(None)
+        said = io.BytesIO(b'{"error": "The Mac\'s screen is locked. The user has to unlock it"}\n')
+        screen.process = type("Hands", (), {"poll": lambda self: None, "stdin": io.BytesIO(), "stdout": said})()
+        with self.assertRaisesRegex(ValueError, "mac_play"):
+            screen._hands("see")
 
     def test_an_opened_app_gets_a_moment(self):
         screen, tries = Screen(None), []

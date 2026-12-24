@@ -15,6 +15,7 @@ echo "Installing the desktop and the browser"
 apt-get install -qy --no-install-recommends xvfb x11-utils dbus-x11 xfce4 xfce4-terminal thunar mousepad scrot xdotool wmctrl xclip chromium chromium-driver python3-selenium fonts-noto-core fonts-noto-color-emoji fonts-liberation adwaita-icon-theme
 echo "Installing work programs"
 apt-get install -qy --no-install-recommends git curl wget jq ripgrep unzip zip build-essential python3-venv python3-pip pipx nodejs npm libreoffice-writer libreoffice-calc libreoffice-impress python3-openpyxl python3-docx python3-pandas python3-matplotlib python3-bs4 python3-requests poppler-utils pandoc ffmpeg imagemagick sqlite3 geany ristretto
+sh /opt/cauta/brave.sh || echo "Brave is not there; music then plays on the Mac"
 systemctl enable --now cauta-desktop
 install -d -o cauta -g cauta /home/cauta/outbox /home/cauta/work
 apt-get clean

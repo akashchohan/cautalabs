@@ -47,6 +47,16 @@ MISSING = (
 )
 
 
+LOCKED = (
+    "The Mac's screen is locked, so nobody can look at it or click there. Everything else works without unlocking: mac_play, mac_media, "
+    "your browser window, files, the lamps and your own computer. Use those, and do not try the screen again."
+)
+
+
+def is_locked() -> bool:
+    return b"CGSSessionScreenIsLocked" in subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, timeout=5).stdout
+
+
 class Point(ctypes.Structure):
     _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
 
@@ -64,8 +74,9 @@ def cursor() -> tuple:
 
 
 class Screen:
-    def __init__(self, browser):
+    def __init__(self, browser, music=None):
         self.browser = browser  # Cauta's own Chrome window
+        self.music = music or browser  # where songs and videos play: its Brave window, if the Mac has Brave
         self.lock = threading.RLock()
         self.process, self.count = None, 0
         self.last = {}  # where the last picture was taken, to turn its pixels into places
@@ -502,13 +513,26 @@ class Screen:
 
     # ---- Music and videos in the owner's browser ----
 
-    def play(self, words: str) -> str:
-        """The first YouTube result, in the owner's own Chrome profile. One thing plays at a time: a new video takes the
-        tab of the old one."""
+    def play(self, words: str, watch: bool = False) -> str:
+        """The first YouTube result. One thing plays at a time. mac/music.py plays it, which needs no screen, so also while
+        the Mac is locked. watch: in a window on the screen. Without mac/music.py in the owner's own Chrome profile: there
+        a new video takes the tab of the old one."""
+        locked = is_locked()
+        if locked or self.music is not self.browser:
+            with self.lock:
+                try:
+                    self.stop_unseen() if locked else self._loud_chromes() and self.media("pause")
+                except (ValueError, OSError, subprocess.TimeoutExpired):
+                    pass  # the old song could not be reached; the new one still plays
+                done = self.music.do({"action": "play", "words": words, "watch": watch and not locked})["text"]
+                if not locked:
+                    self.music.show()
+                return done
         address, title = player.find(words)
         with self.lock:
             self._ring()
             self.browser.pause(only=True)
+            self.music.latest = False
             browser, pid = self._their_browser({"app": "chrome"})
             old = next(iter(self._playing(self._mine(pid))), None) if pid else None
             if old:
@@ -528,6 +552,22 @@ class Screen:
                 if button:
                     break
             return f"Playing {title} on YouTube{where}."
+
+    def _loud_chromes(self) -> set[int]:
+        """The owner's Chrome, if it makes a sound now. macOS lists who keeps the Mac awake by playing."""
+        found = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True, timeout=5).stdout
+        return {int(pid) for pid in re.findall(r'pid (\d+)\(Google Chrome\).*named: "Playing audio"', found)} - {self._own_pid()}
+
+    def stop_unseen(self) -> bool:
+        """Behind a locked screen no button in the owner's Chrome can be pressed. A song that Cauta itself started there is
+        stopped by leaving its page; Back brings it again. Whatever the owner opened is left alone."""
+        for pid in self._loud_chromes() if self.player else ():
+            for tab in tabs.ask("Google Chrome", pid):
+                if tab["address"].partition("&")[0] == self.player:
+                    tabs.ask("Google Chrome", pid, "go", tab, "https://www.youtube.com/")
+                    self.player = ""
+                    return True
+        return False
 
     def _playing(self, all_tabs: list[dict]) -> list[dict]:
         """Tabs that can play something, the likeliest first: what Cauta started, what is showing, then the rest."""
@@ -735,7 +775,7 @@ class Screen:
             self.close()  # macOS tells a program about a new permission only when it starts again
             raise ValueError(MISSING)
         if "error" in answer:
-            raise ValueError(answer["error"])
+            raise ValueError(LOCKED if "screen is locked" in str(answer["error"]) else answer["error"])
         return answer
 
     def close(self) -> None:

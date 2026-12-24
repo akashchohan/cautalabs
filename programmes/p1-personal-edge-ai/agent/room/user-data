@@ -12,6 +12,10 @@ disable_root: true
 write_files:
   - {path: /opt/cauta/guest.py, encoding: b64, content: "@guest.py@"}
   - {path: /opt/cauta/web.py, encoding: b64, content: "@web.py@"}
+  - {path: /opt/cauta/music.py, encoding: b64, content: "@music.py@"}
+  - {path: /opt/cauta/browser.py, encoding: b64, content: "@browser.py@"}
+  - {path: /opt/cauta/player.py, encoding: b64, content: "@player.py@"}
+  - {path: /opt/cauta/brave.sh, encoding: b64, content: "@brave.sh@"}
   - {path: /opt/cauta/setup.sh, encoding: b64, content: "@setup.sh@", permissions: "0755"}
   - path: /etc/systemd/system/cauta-guest.service
     content: |

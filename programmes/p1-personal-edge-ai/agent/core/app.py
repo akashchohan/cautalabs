@@ -1802,7 +1802,7 @@ async def own_switch(request: web.Request) -> web.Response:
     try:
         name = {"name": str((await request.json()).get("name"))} if what == "back" else {}
         answer = await own.room(what, 420, **name)
-        own.on, own.used = what != "stop", time.monotonic()
+        own.used = time.monotonic()
     except LinkError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
     return web.json_response(answer)

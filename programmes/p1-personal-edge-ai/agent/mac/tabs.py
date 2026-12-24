@@ -1,6 +1,8 @@
 """The tabs of the owner's own browsers: which are open and in which window, go to one, close one, open a new one.
 Done at once by macOS."""
 
+from __future__ import annotations
+
 import json
 import re
 import subprocess

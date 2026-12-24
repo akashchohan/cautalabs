@@ -16,8 +16,13 @@ import time
 from pathlib import Path
 from urllib.parse import quote_plus, urlsplit
 
+import player
+
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 PROFILE = Path.home() / "Library/Application Support/Cauta/Chrome"
+# Music and videos play in Brave, which leaves the adverts out. Also with a profile of its own, apart from the owner's Brave.
+BRAVE = "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+MUSIC = PROFILE.with_name("Brave")
 RISKY = re.compile(
     r"\b(send|post|publish|share|reply|comment|tweet|delete|remove|erase|discard|buy|pay|order|purchase|checkout|"
     r"check out|subscribe|unsubscribe|donate|transfer|confirm|submit|book|reserve|accept|agree|allow|authori[sz]e|"
@@ -76,6 +81,19 @@ START = r"""(() => {
   if (video.paused) { video.play().catch(() => {}); return false; }
   return video.currentTime > 0;
 })()"""
+ADVERT = "!!document.querySelector('.ad-showing')"
+# The next one, or past an advert once YouTube offers it. "Previous" begins the same one again.
+SKIP = r"""(next => {
+  const video = document.querySelector('video'), seen = b => b && b.checkVisibility();
+  if (!video) return null;
+  if (!next) { video.currentTime = 0; return { done: 'From the beginning' }; }
+  const advert = !!document.querySelector('.ad-showing');
+  const button = advert ? [...document.querySelectorAll('button')].find(b => /^skip( ads?)?$/i.test((b.innerText || '').trim()) && seen(b)) : document.querySelector('.ytp-next-button');
+  if (!button) return advert ? { done: 'YouTube does not let this advert be skipped yet. The song comes right after it' } : null;
+  const r = button.getBoundingClientRect();
+  if (!r.width) { button.click(); return { done: 'Next one' }; }
+  return { done: advert ? 'Skipped the advert' : 'Next one', x: r.x + r.width / 2, y: r.y + r.height / 2 };
+})"""
 
 
 # Roughly how much there is on the page. A clock or a counter on it does not matter.
@@ -113,13 +131,15 @@ class NeedsYes(Exception):
 
 
 class Browser:
-    def __init__(self):
+    def __init__(self, program: str = CHROME, profile: Path = PROFILE, more: tuple = ()):
+        self.program, self.profile, self.more = program, profile, more
         self.lock = threading.RLock()
         self.process = None
         self.session = self.tab = ""
         self.world = None
         self.order: list[str] = []
         self.player = ""  # the tab that played something last
+        self.latest = False  # did the last song start here, and not in the owner's own Chrome?
         self.front = None  # brings a program to the front, by its number
 
     # ---- What Cauta can do ----
@@ -229,26 +249,25 @@ class Browser:
         return self._read(job)
 
     def _play(self, job: dict) -> dict:
-        """The first YouTube result for these words. Only one thing plays at a time: the new one takes the old one's tab."""
+        """The first YouTube result for these words. Only one thing plays at a time: the new one takes the old one's tab.
+        It needs no screen, so it also works while the Mac is locked."""
+        address, title = player.find(job["words"])
         self._one_player(bool(job.get("new_tab")))
-        self._go("https://www.youtube.com/results?search_query=" + quote_plus(job["words"]))
-        first = "(document.querySelector('ytd-video-renderer a#video-title') || {}).href || ''"
-        for _ in range(40):
-            if address := self._run(first):
-                break
-            self._run(START)
+        if not any(cookie["name"] == "SOCS" for cookie in self._call("Network.getCookies", urls=[address])["cookies"]):
+            # Its cookie question comes seconds later and pauses the song, so "no optional ones" is said before
+            self._call("Network.setCookie", name="SOCS", value="CAI", domain=".youtube.com", path="/", secure=True, expires=time.time() + 180 * 86400)
+        self._call("Page.navigate", url=address)
+        self.world, self.player, self.latest = None, self.tab, True
+        playing, end = 0, time.monotonic() + 20
+        while playing < 3:  # answer the cookie question, start it if needed, and wait until it really plays
+            if time.monotonic() > end:
+                raise ValueError(f"YouTube opened {title}, but it did not start to play")
             time.sleep(0.25)
-        else:
-            raise ValueError("YouTube showed no result for that")
-        self._go(address)
-        self.player = self.tab
-        playing = 0
-        for _ in range(30):  # answer the cookie question, start it if needed, and wait until it really plays
-            playing = playing + 1 if self._run(START) else 0
-            if playing == 4:
-                break
-            time.sleep(0.3)
-        return {"text": f"Playing {self._run('document.title').removesuffix(' - YouTube')} on YouTube."}
+            try:
+                playing = playing + 1 if self._run(START) else 0
+            except ValueError:  # the page is still changing
+                playing = 0
+        return {"text": f"Playing {title} on YouTube.{' An advert comes first.' if self._run(ADVERT) else ''}"}
 
     def _picture(self, job: dict) -> dict:
         shot = self._call("Page.captureScreenshot", format="jpeg", quality=60)
@@ -260,6 +279,22 @@ class Browser:
             if not self.process or self.process.poll() is not None:
                 return False
             return self._run(f"(v => v ? (v.paused ? {'0' if only else 'v.play()'} : v.pause(), true) : false)(document.querySelector('video'))")
+
+    def media(self, action: str) -> str:
+        """Play, pause or skip what this window plays. Empty when there is nothing here. Needs no screen."""
+        with self.lock:
+            if not self.process or self.process.poll() is not None:
+                return ""
+            if self.player in self._pages() and self.tab != self.player:
+                self._attach(self.player)
+            if action in ("next", "previous"):
+                found = self._run(f"{SKIP}({'true' if action == 'next' else 'false'})") or {}
+                if "x" in found:
+                    self._press(found)
+                return f"{found['done']}." if found else ""
+            wish = {"play": "v.play()", "pause": "v.pause()"}.get(action, "v.paused ? v.play() : v.pause()")
+            may = "v && !v.paused" if action == "pause" else "v"  # nothing to pause here: then something else is meant
+            return "Done in the music window." if self._run(f"(v => {may} ? ({wish}, true) : false)(document.querySelector('video'))") else ""
 
     def volume(self, percent: int) -> bool:
         """How loud a video in this window plays. False if there is none."""
@@ -338,6 +373,10 @@ class Browser:
         self._attach(here)
         if keep:
             self._attach(self._call("Target.createTarget", session="", url="about:blank")["targetId"])
+
+    def show(self) -> None:
+        with self.lock:
+            self._show()
 
     def _show(self) -> None:
         """Bring the window in front of the other apps, so you see what it does."""
@@ -419,18 +458,20 @@ class Browser:
             if self.tab not in pages:  # the owner closed it
                 self._attach(pages[0] if pages else self._call("Target.createTarget", session="", url="about:blank")["targetId"])
             return
-        if not Path(CHROME).exists():
+        if not Path(self.program).exists():
             raise ValueError("Google Chrome is not installed on the Mac")
-        PROFILE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.profile.mkdir(mode=0o700, parents=True, exist_ok=True)
         to_chrome, self.writing = os.pipe()
         self.reading, from_chrome = os.pipe()
         for end in (to_chrome, from_chrome):
             os.set_inheritable(end, True)
         # Chrome listens on 3 and answers on 4.
         self.process = subprocess.Popen(
-            ["/bin/bash", "-c", f'exec "$0" "$@" 3<&{to_chrome} 4>&{from_chrome}', CHROME,
-             "--remote-debugging-pipe", f"--user-data-dir={PROFILE}", "--no-first-run", "--no-default-browser-check",
-             "--autoplay-policy=no-user-gesture-required", "--window-size=1280,900", "about:blank"],
+            ["/bin/bash", "-c", f'exec "$0" "$@" 3<&{to_chrome} 4>&{from_chrome}', self.program,
+             "--remote-debugging-pipe", f"--user-data-dir={self.profile}", "--no-first-run", "--no-default-browser-check",
+             "--autoplay-policy=no-user-gesture-required", "--window-size=1280,900",
+             # YouTube loads nothing in a window it takes for hidden, and behind a locked screen each one is
+             "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", *self.more, "about:blank"],
             pass_fds=(to_chrome, from_chrome), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )  # fmt: skip
         os.close(to_chrome)
@@ -454,7 +495,7 @@ class Browser:
                 self.process.wait(5)
             except subprocess.TimeoutExpired:
                 self.process.terminate()
-        self.process, self.order, self.player = None, [], ""
+        self.process, self.order, self.player, self.latest = None, [], "", False
 
     def _listen(self, reading: int) -> None:
         half = b""

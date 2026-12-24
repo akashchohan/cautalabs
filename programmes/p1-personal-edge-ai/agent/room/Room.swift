@@ -1,6 +1,6 @@
 // Cauta's own computer: a Linux machine inside this Mac, made with the virtualization that is part of macOS.
 //
-// The walls: it has no network card, no shared folder and no shared clipboard. There are only two small doors (vsock):
+// The walls: it has no network card, no microphone, no shared folder and no shared clipboard. It has a loudspeaker. There are only two small doors (vsock):
 //   out:  port 1080 in the machine -> wall.sock here, where wall.py lets it reach public websites and nothing at home
 //   in:   guest.sock here -> port 5000 in the machine, where guest.py does what Cauta asks
 // control.sock takes one word: state, pause, resume or stop.
@@ -103,6 +103,11 @@ setup.storageDevices = [
 setup.socketDevices = [VZVirtioSocketDeviceConfiguration()]
 setup.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 setup.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
+// A loudspeaker, so music comes out of this Mac's speakers. Only outwards: there is no microphone in the machine.
+let speaker = VZVirtioSoundDeviceConfiguration(), outlet = VZVirtioSoundDeviceOutputStreamConfiguration()
+outlet.sink = VZHostAudioOutputStreamSink()
+speaker.streams = [outlet]
+setup.audioDevices = [speaker]
 let console = VZVirtioConsoleDeviceSerialPortConfiguration()
 FileManager.default.createFile(atPath: file("console.log").path, contents: nil, attributes: [.posixPermissions: 0o600])
 console.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: nil, fileHandleForWriting: try FileHandle(forWritingTo: file("console.log")))

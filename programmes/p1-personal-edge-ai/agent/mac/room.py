@@ -83,6 +83,11 @@ def _clone(old: Path, new: Path) -> None:
     part.replace(new)
 
 
+def _code(name: str) -> Path:
+    """The music in there is steered by the same two files as Cauta's window on this Mac."""
+    return (CODE.parent / "mac" if name in ("browser.py", "player.py") else CODE) / name
+
+
 def _program() -> Path:
     """The program is built on this Mac, again whenever its code changes."""
     made, code = HOME / "Room", CODE / "Room.swift"
@@ -101,8 +106,8 @@ def make() -> None:
     shutil.rmtree(seed, ignore_errors=True)
     seed.mkdir()
     words, zone = (CODE / "user-data").read_text(), os.path.realpath("/etc/localtime").partition("zoneinfo/")[2] or "UTC"
-    for name in ("guest.py", "web.py", "setup.sh"):
-        words = words.replace(f"@{name}@", base64.b64encode((CODE / name).read_bytes().replace(b"@zone@", zone.encode())).decode())
+    for name in ("guest.py", "web.py", "setup.sh", "brave.sh", "music.py", "browser.py", "player.py"):
+        words = words.replace(f"@{name}@", base64.b64encode(_code(name).read_bytes().replace(b"@zone@", zone.encode())).decode())
     (seed / "user-data").write_text(words)
     (seed / "meta-data").write_text("instance-id: cauta-1\nlocal-hostname: cauta\n")
     (HOME / "seed.iso").unlink(missing_ok=True)
@@ -114,14 +119,21 @@ def make() -> None:
 def _renew() -> None:
     """Bring newer programs into a computer that was made before."""
     guest({"do": "ready"}, 5)
-    for name in ("web.py", "guest.py"):  # the last one starts again with the new code
-        data = (CODE / name).read_bytes()
-        if guest({"do": "run", "command": f"sha256sum /opt/cauta/{name}"}, 20)["text"].split()[0] == hashlib.sha256(data).hexdigest():
+    for name in ("web.py", "player.py", "browser.py", "music.py", "guest.py"):  # the last one starts again with the new code
+        data = _code(name).read_bytes()
+        if guest({"do": "run", "command": f"sha256sum /opt/cauta/{name} || true"}, 20)["text"].split()[0] == hashlib.sha256(data).hexdigest():
             continue
         words = f"echo {base64.b64encode(data).decode()} | base64 -d | sudo tee /opt/cauta/{name} >/dev/null"
-        guest({"do": "run", "command": words + (" && sudo systemd-run --on-active=1 systemctl restart cauta-guest" if name == "guest.py" else "")}, 30)
+        guest({"do": "run", "command": words + (" && sudo systemd-run --on-active=1 --timer-property=AccuracySec=50ms systemctl restart cauta-guest" if name == "guest.py" else "")}, 30)
         if name == "guest.py":
-            time.sleep(3)
+            began = guest({"do": "run", "command": "systemctl show -p MainPID --value cauta-guest"}, 5)["text"]
+            for _ in range(40):
+                time.sleep(0.25)
+                try:
+                    if guest({"do": "run", "command": "systemctl show -p MainPID --value cauta-guest"}, 5)["text"] != began:
+                        break
+                except RoomError:
+                    pass  # just now it starts again
 
 
 def _alive(name: str) -> bool:
@@ -320,6 +332,13 @@ def back(name: str) -> str:
         return start()
 
 
+def _plays() -> bool:
+    try:
+        return guest({"do": "music", "action": "now"}, 5)["text"].startswith("playing")
+    except RoomError:
+        return False
+
+
 def do(job: dict) -> dict:
     """What the Pi asks."""
     what = job["action"]
@@ -335,6 +354,8 @@ def do(job: dict) -> dict:
     if what == "start":
         return {"text": start()}
     if what == "stop":
+        if job.get("rest") and _plays():
+            return {"text": "It plays music."}
         return {"text": stop()}
     if what == "keep":
         return {"text": keep(job["name"])}

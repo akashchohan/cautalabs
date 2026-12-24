@@ -107,6 +107,27 @@ def web(job: dict) -> dict:
     return json.loads(done.stdout)
 
 
+def music(job: dict) -> dict:
+    """Orders for music.py. Only "play" starts it."""
+    door = HOME / ".music.sock"
+    for attempt in range(40):
+        with socket.socket(socket.AF_UNIX) as line:
+            try:
+                line.connect(str(door))
+            except OSError:
+                if job["action"] != "play":
+                    return {"text": ""}
+                if not attempt:
+                    with open("/tmp/music.log", "ab") as log:
+                        subprocess.Popen(["/usr/bin/python3", "/opt/cauta/music.py"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=ME, cwd=HOME, user="cauta", group="cauta",
+                                         extra_groups=[pwd.getpwnam("cauta").pw_gid], start_new_session=True)  # fmt: skip
+                time.sleep(0.25)
+                continue
+            line.sendall(json.dumps(job).encode() + b"\n")
+            return json.loads(line.makefile().readline())
+    raise ValueError("The music program did not start")
+
+
 def take(job: dict) -> dict:
     """The only way out for files: what lies in the outbox."""
     file = (OUTBOX / job["name"]).resolve()
@@ -135,7 +156,7 @@ def ready(job: dict) -> dict:
     return {"text": (log.read_text(errors="replace").strip().splitlines() or [""])[-1][:200] if log.exists() else "beginning", "ready": False}
 
 
-DO = {"run": run, "look": look, "act": act, "web": web, "take": take, "put": put, "ready": ready}
+DO = {"run": run, "look": look, "act": act, "web": web, "music": music, "take": take, "put": put, "ready": ready}
 
 
 class Asked(socketserver.StreamRequestHandler):

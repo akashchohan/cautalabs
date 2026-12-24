@@ -132,8 +132,11 @@ TOOLS = {
         ["purpose", "script"],
     ),
     "mac_play": (
-        "Play music or a video for the user, from YouTube in their own Chrome. It takes the place of the one that plays now.",
-        {"words": ("string", "the song, artist, mood or video")},
+        "Play music or a video for the user on their Mac's speakers, from YouTube. It takes the place of the one that plays now. Works while the Mac's screen is locked too.",
+        {
+            "words": ("string", "the song, artist, mood or video"),
+            "watch": ("boolean", "true only when they want to see it: a window opens on their screen. Without it, it plays from your own computer and nothing opens on the Mac"),
+        },
         ["words"],
     ),
     "iphone": (
@@ -294,10 +297,10 @@ class Refused(Exception):
     """The tool may not do this now. The message goes to the model."""
 
 
-async def play(mac: Link, words: str) -> str:
+async def play(mac: Link, words: str, watch: bool = False) -> str:
     """In the owner's own Chrome. A Mac that still runs older programs plays it in Cauta's window."""
     try:
-        return (await mac.ask({"do": "play", "words": words}, 60))["text"]
+        return (await mac.ask({"do": "play", "words": words, "watch": watch}, 90))["text"]
     except LinkError as error:
         if str(error) != "'play'":
             raise
@@ -634,9 +637,9 @@ class Tools(ToolServer):
         if not (known or self.full_control and (short or not self.wary)):
             await self._ask_owner("Open this page on your Mac?", address)
 
-    async def _mac_play(self, words: str) -> str:
+    async def _mac_play(self, words: str, watch: bool = False) -> str:
         await self._working(f"Finding {words}")
-        return await play(self.mac, words)
+        return await play(self.mac, words, watch is True)
 
     async def _browser(self, action: str, **details) -> str | list[dict]:
         job = {"do": "browser", "action": action, **{n: v for n, v in details.items() if n in BROWSER_DETAILS}}
