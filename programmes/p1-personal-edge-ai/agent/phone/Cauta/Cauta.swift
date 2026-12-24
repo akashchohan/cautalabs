@@ -366,7 +366,12 @@ final class Cauta {
     }
 
     /// While it waits for its name there is no line to the Pi, until somebody near the phone speaks.
-    private func someoneSpeaks() { if listens, line == nil { connect() } }
+    private func someoneSpeaks() {
+        guard listens, line == nil, Date.now.timeIntervalSince(lastTry) > 1.5 else { return } // the sound is kept meanwhile
+        lastTry = .now
+        connect()
+    }
+    @ObservationIgnored private var lastTry = Date.distantPast
 
     private func awake() {
         gate.saving = false
@@ -483,7 +488,7 @@ final class Cauta {
         fromButton = false
         cutInAt = .distantPast
         if unsure == nil { lastTalk = .now }
-        if Rules.fits(Rules.justName, text) { setNote("Yes? I'm listening"); return sound.chime() }
+        if Rules.fits(Rules.justName, text) { setNote("Listening"); tells = "Yes? I'm listening."; Touch.go(); return sound.chime() }
         ask(goesOn ? "\(sentText) \(final)" : final, spoken: true, overheard: unsure)
     }
 

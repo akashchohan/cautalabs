@@ -271,7 +271,7 @@ A home-screen app and a tab need https for the microphone. While talking the scr
 - A packet is 20 ms: number, value, step, 160 bytes. A lost one becomes silence, so time stays right. `Saver` in `sound.h` uses the same rule to send almost nothing while Cauta waits for its name.
 - The simulator has no Bluetooth. Start the app there with `-ear YES` to see its settings.
 - The board says nothing about its own battery: it has none.
-- **Waiting for the name (iPhone):** `waitForName()` starts it whenever the app comes to the front, if “Keep listening for Cauta” is on and the battery is above 20%. iOS does not let an app start the microphone from the background, so after a restart of the phone, a call or the lock screen's stop button, open the app once. `Hearing.swift` is the level row; it draws only while the app is in front. In the simulator a file `/tmp/cauta-pretend/ear` makes the sound come as if from the board.
+- **Waiting for the name (iPhone):** `waitForName()` starts it whenever the app comes to the front, if “Keep listening for Cauta” is on and the battery is above 20%. iOS does not let an app start the microphone from the background, so after a restart of the phone, a call or the lock screen's stop button, open the app once. `Hearing.swift` is the level row; it draws only while the app is in front. In the simulator a file `/tmp/cauta-pretend/ear` makes the sound come as if from the board. The Pi lets the phone wait beside the Mac app (only browser tabs are sent away, `listen()` in `core/app.py`); `heard_twice()` stops double answers. Many `/listen?waits=1` lines within a second in the Pi's log mean that the Pi is refusing the phone.
 
 ## The iPhone app (`phone/`)
 

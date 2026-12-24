@@ -501,6 +501,10 @@ class CoreTest(AioHTTPTestCase):
             await tab.close()
             late = await self.client.ws_connect("/listen?waits=1", headers=ours)
             self.assertEqual(await late.receive_json(), {"elsewhere": True})
+            phone = await self.client.ws_connect("/listen?waits=1&phone=1&page=phone", headers=ours)  # the phone may wait too
+            await phone.send_bytes(b"\0" * 3200)
+            self.assertEqual(await phone.receive_json(), {"final": "hi"})
+            await phone.close()
             pressed = await self.client.ws_connect("/listen", headers=ours)  # but a press of the button counts
             await pressed.send_bytes(b"\0" * 3200)
             self.assertEqual(await pressed.receive_json(), {"final": "hi"})

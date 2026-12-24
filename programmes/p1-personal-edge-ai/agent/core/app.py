@@ -1105,9 +1105,10 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
         must_be_our_page(request)
     line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20, protocols=("cauta",))
     await line.prepare(request)
-    # The name must wake one Cauta, not two. While the Mac app listens, browser tabs do not wait for it.
+    # The name must wake one Cauta, not two. While the Mac app listens, browser tabs do not wait for it. The phone does: it may
+    # be in another room, and if both hear one sentence, only the first gets the answer (said_twice).
     app_page, waits, lines = request.query.get("app") == "1", request.query.get("waits") == "1", request.app[LINES]
-    if waits and not app_page and any(kind == "app" for kind in lines.values()):
+    if waits and not app_page and request.query.get("phone") != "1" and any(kind == "app" for kind in lines.values()):
         await line.send_json({"elsewhere": True})
         await line.close()
         return line

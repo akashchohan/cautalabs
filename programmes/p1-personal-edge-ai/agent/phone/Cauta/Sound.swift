@@ -232,7 +232,7 @@ final class Sound: @unchecked Sendable {
             var wave = Data(capacity: size * 2)
             for i in 0..<size {
                 let at = Double(i) / rate, note = at < 0.13 ? 660.0 : 880.0, since = at < 0.13 ? at : at - 0.13
-                let value = Int16(sin(2 * .pi * note * at) * exp(-since * 13) * min(1, since * 200) * 4_500)
+                let value = Int16(sin(2 * .pi * note * at) * exp(-since * 13) * min(1, since * 200) * 11_000)
                 withUnsafeBytes(of: value.littleEndian) { wave.append(contentsOf: $0) }
             }
             add(wave)
