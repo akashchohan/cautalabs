@@ -21,6 +21,7 @@ import sound
 import talks
 import webcam
 from browser import Browser, NeedsYes
+from ear import Ear
 from screen import Screen
 
 PI, PORT = os.environ.get("CAUTA_PI", "cauta@rasp5"), 8420
@@ -148,7 +149,7 @@ def shortcut(name: str, input: str = "") -> str:
     return run("shortcuts", "run", name, *(["--input-path", "-"] if input else []), text=input) or "Done."
 
 
-lender = webcam.Lender()
+lender, ear = webcam.Lender(), Ear()
 ACTIONS = {
     "open": lambda job: open_it(job["target"]),
     "media": lambda job: media(job["action"], job.get("percent"), str(job.get("words") or "")),
@@ -183,6 +184,14 @@ def main() -> None:
         )
         writing = threading.Lock()
 
+        def tell(number: int, answer: dict, line=line, writing=writing) -> None:
+            try:
+                with writing:
+                    line.stdin.write(json.dumps({"id": number, **answer}).encode() + b"\n")
+                    line.stdin.flush()
+            except (OSError, ValueError):  # the line to the Pi is gone
+                ear.leave(number)
+
         def work(job: dict) -> None:
             start = time.perf_counter()
             screen.profile = str(job.get("profile", screen.profile))
@@ -197,17 +206,20 @@ def main() -> None:
                 answer = {"error": str(error) or "It did not work"}
             if job.get("do") not in ("call", "now", "may", "wants", "diary", "to_drive", "talk"):  # asked all the time
                 logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
-            with writing:
-                line.stdin.write(json.dumps({"id": job["id"], **answer}).encode() + b"\n")
-                line.stdin.flush()
+            tell(job["id"], answer)
 
         for words in line.stdout:
             job = json.loads(words)
             if "room" in job:  # the webcam's microphone, for the app that wants it
                 lender.play(base64.b64decode(job["room"]))
+            elif job.get("do") == "ear":  # the reSpeaker on this Mac's cable, until "skip"
+                ear.listen(job["id"], lambda news, number=job["id"], tell=tell: tell(number, news))
+            elif job.get("skip"):
+                ear.leave(job["id"])
             elif "do" in job:
                 threading.Thread(target=work, args=(job,), daemon=True).start()
         lender.stop()
+        ear.leave()
         line.wait()
         time.sleep(3)
 

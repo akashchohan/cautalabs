@@ -26,6 +26,7 @@ volatile uint16_t phone = 0xFFFF; // the paired phone's connection
 volatile bool listening = false, saves = false, wantsNews = false; // saves: Cauta waits only for its name
 volatile int channel = -1, gain = 0; // -1: the side of the stereo line that has a voice in it
 volatile int peak = 0, side = 1, clockRate = 0, angle = -1, speech = 0;
+volatile uint32_t cable = 0; // until when the Mac on the USB cable wants the sound. 0: it does not
 volatile uint32_t sent = 0, dropped = 0, presses = 0;
 char version[16] = "";
 QueueHandle_t ready; // finished packets on their way out
@@ -35,6 +36,20 @@ int16_t *kept = nullptr;
 volatile int keptSize = TRY;
 
 // ---- The array ----
+
+bool onCable() { return cable && int32_t(cable - millis()) > 0; }
+bool awake() { return listening || onCable(); }
+void lamp() { digitalWrite(LAMP, awake() ? LOW : HIGH); } // everybody can see that it listens
+
+// Over the cable the sound goes as it is: two marks, 320 numbers, and a check (mac/ear.py reads it)
+void overCable(const int16_t *in) {
+  static uint8_t out[2 + FRAME * 2 + 1] = {0xF5, 0xAF};
+  memcpy(out + 2, in, FRAME * 2);
+  uint8_t check = 0;
+  for (int i = 0; i < FRAME * 2; i++) check += out[2 + i];
+  out[sizeof out - 1] = check;
+  if (Serial.availableForWrite() >= int(sizeof out)) Serial.write(out, sizeof out); // nobody reads: lose it, never wait
+}
 
 bool askArray(uint8_t what, uint8_t which, uint8_t *answer, uint8_t size) { // control over I2C: part, order with 0x80 for reading, length
   for (int tries = 0; tries < 4; tries++) {
@@ -117,6 +132,7 @@ void hearing(void *) { // on a core of its own
       if (keptSize < TRY) { memcpy(kept + keptSize, frame[side], sizeof frame[side]); keptSize = keptSize + FRAME; }
       const int loud = loudest[side];
       loudest[0] = loudest[1] = 0;
+      if (onCable()) overCable(frame[side]);
       if (!listening) continue;
       uint8_t packet[PACKET];
       packer.pack(frame[side], packet);
@@ -150,7 +166,7 @@ void listen(bool on) {
   xQueueReset(ready);
   dropped = sent = 0;
   listening = on; wantsNews = true;
-  digitalWrite(LAMP, on ? LOW : HIGH); // everybody can see that it listens
+  lamp();
   const BLEConnParams quick = {12, 24, 0, 600}, calm = {80, 160, 2, 600}; // 15 to 30 ms; else 100 to 200 ms, which saves battery
   if (phone != 0xFFFF) server.updateConnParams(phone, on ? quick : calm);
 }
@@ -215,6 +231,7 @@ void openAir() {
 // ---- Everything together ----
 
 void setup() {
+  Serial.setTxBufferSize(8192); // 0.2 seconds of sound for the cable
   Serial.begin(115200);
   Serial.setTxTimeoutMs(5); // on a power bank nobody reads this
   kept = (int16_t *)ps_malloc(TRY * 2);
@@ -249,7 +266,7 @@ void loop() {
   static bool was = false;
   const uint32_t now = millis();
 
-  if (now - asked > (listening ? 250 : 2000)) {
+  if (now - asked > (awake() ? 250 : 2000)) {
     asked = now;
     uint8_t is[4];
     if (!*version && askArray(48, 0, is, 3)) snprintf(version, sizeof version, "%d.%d.%d", is[0], is[1], is[2]);
@@ -264,14 +281,15 @@ void loop() {
   else if (!heldSince) heldSince = now | 1;
   else if (now - heldSince > 3000) { heldSince = 0; BLE.getSecurity().deleteAllBonds(); Serial.println("Forgot every phone"); delay(500); ESP.restart(); }
 
-  if (wantsNews || now - told > (listening ? 1000 : 5000)) {
+  if (wantsNews || now - told > (awake() ? 1000 : 5000)) {
     told = now; wantsNews = false;
     const String words = news();
     peak = 0;
     Serial.println(words);
     if (phone != 0xFFFF && state.getSubscribedCount()) state.notify(phone, (const uint8_t *)words.c_str(), words.length());
   }
-  // The same orders over USB, to try the board without a phone: S, X, Cl, Cr, Ca, G3, L0; R records 3 seconds (try_board.py)
-  if (Serial.available()) { const String typed = Serial.readStringUntil('\n'); obey((const uint8_t *)typed.c_str(), typed.length()); }
+  if (cable && !onCable()) { cable = 0; lamp(); }
+  // Only over USB: U sends the sound down the cable for 5 seconds. The same orders over USB, to try the board without a phone: S, X, Cl, Cr, Ca, G3, L0; R records 3 seconds (try_board.py)
+  if (Serial.available()) { const String typed = Serial.readStringUntil('\n'); if (typed == "U") { cable = (now + 5000) | 1; lamp(); } else obey((const uint8_t *)typed.c_str(), typed.length()); }
   delay(20);
 }

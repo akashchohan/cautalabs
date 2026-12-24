@@ -9,7 +9,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
@@ -43,7 +43,7 @@ from core.remote import Remote, RemoteProblem
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
-from core.room import RoomError, RoomMicrophone, loudness
+from core.room import WEBCAM, RoomError, RoomMicrophone, loudness, nearest
 from core.talks import Talks
 from core.tools import Tools, clock, play
 from core.way import WayProblem, way
@@ -1125,7 +1125,7 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
 async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
     recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
-    webcam, page, worn = request.query.get("mic") == "pi", request.query.get("page", ""), bool(request.get("glasses"))
+    webcam, page, worn = request.query.get("mic") in ("pi", "ear"), request.query.get("page", ""), bool(request.get("glasses"))
 
     def owner() -> dict:
         near = recordings.owner(room=True) if webcam else recordings.worn() if worn else None
@@ -1183,11 +1183,20 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
 
     deaf = {"muted": False, "call": False}
 
+    async def only_webcam() -> AsyncIterator[tuple[str, bytes]]:
+        async with aclosing(request.app[ROOM].listen()) as pieces:
+            async for piece in pieces:
+                yield WEBCAM, piece
+
     async def from_the_room() -> None:
-        """The webcam's microphone is on the Pi already, so its sound does not travel through the page."""
+        """The webcam's microphone is on the Pi and the Cauta Ear on the Mac's cable, so no sound travels through the page."""
+        told = WEBCAM if request.query["mic"] == "pi" else ""  # with the Cauta Ear it can change, so the page is told
         try:
-            async with aclosing(request.app[ROOM].listen()) as pieces:
-                async for piece in pieces:
+            async with aclosing(nearest(request.app[MAC], request.app[ROOM]) if request.query["mic"] == "ear" else only_webcam()) as pieces:
+                async for who, piece in pieces:
+                    if who != told:
+                        told = who
+                        await line.send_json({"through": who})
                     if not any(deaf.values()) and has_floor(request.app, page):
                         sound.add(piece)
                         ears.send(number, {"audio": base64.b64encode(piece).decode()})
@@ -1229,6 +1238,10 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     continue
                 if message.data == "mine":  # you pressed the button here
                     take_floor(request.app, page, FLOOR_SECONDS)
+                    continue
+                if message.data == "woke":  # its name was called here. If another device heard it too, only one goes on
+                    if has_floor(request.app, page):
+                        take_floor(request.app, page, FLOOR_SECONDS)
                     continue
                 if message.data == "free":  # the talk is over
                     if has_floor(request.app, page):

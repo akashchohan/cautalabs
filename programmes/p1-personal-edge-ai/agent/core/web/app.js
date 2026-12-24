@@ -901,11 +901,15 @@ listVoices();
 const PRETEND = /\((virtual|aggregate)\)|virtual|blackhole|loopback|soundflower|zoomaudio|teams audio|webexmedia|speakeramp|quick ?time input|screen recording|multi-output/i; // made by apps, mostly silent
 const isReal = device => device.deviceId && !["default", "communications"].includes(device.deviceId) && device.label && !PRETEND.test(device.label);
 const WEBCAM = "pi"; // its microphone is plugged into the Pi, so the sound does not pass through this page
+const EAR = "ear"; // the reSpeaker on the Mac's cable, and the webcam while it is not there. Neither passes through this page
+const isAway = chosen => [WEBCAM, EAR].includes(chosen);
+if (localStorage.getItem("microphone") === WEBCAM && !localStorage.getItem("ear-first")) localStorage.setItem("microphone", EAR);
+localStorage.setItem("ear-first", "yes"); // once. After that your own choice stays
 // “EMEET Virtual Audio” on the Mac belongs to the camera's own app. It is silent, because the camera is on the Pi.
 const EMPTY = /emeet.*virtual/i;
 async function chosenMicrophone() {
   const chosen = localStorage.getItem("microphone");
-  if (!chosen || chosen === WEBCAM) return chosen;
+  if (!chosen || isAway(chosen)) return chosen;
   const device = (await navigator.mediaDevices?.enumerateDevices() ?? []).find(device => device.kind === "audioinput" && device.deviceId === chosen);
   if (!EMPTY.test(device?.label ?? "")) return chosen;
   localStorage.setItem("microphone", WEBCAM);
@@ -960,16 +964,16 @@ async function listDevices(askFirst = false) {
     if (id === "microphone" && PRETEND.test(usual) && real.length) usual = real[0].label;
     const option = (device, i) => new Option(short(device.label) || `${title(id)} ${i + 1}`, device.deviceId, false, device.deviceId === chosen);
     byId(id).replaceChildren(new Option(usual ? `Automatic (${short(usual)})` : "Automatic", ""), ...real.map(option));
-    if (id === "microphone") byId(id).append(new Option("Webcam (on the Pi)", WEBCAM, false, chosen === WEBCAM));
+    if (id === "microphone") byId(id).append(new Option("Cauta Ear (reSpeaker), else the webcam", EAR, false, chosen === EAR), new Option("Webcam (on the Pi)", WEBCAM, false, chosen === WEBCAM));
     byId(id).append(...pretend.filter(device => device.deviceId === chosen).map(option)); // only one that is in use
-    if (chosen && chosen !== WEBCAM && !found.some(device => device.deviceId === chosen)) byId(id).append(new Option("Your last choice (not connected)", chosen, false, true));
+    if (chosen && !isAway(chosen) && !found.some(device => device.deviceId === chosen)) byId(id).append(new Option("Your last choice (not connected)", chosen, false, true));
   }
 }
 // Cauta changed the Mac's microphone or speaker: use the same one here.
 async function useDevice(kind, words) {
   const devices = await navigator.mediaDevices?.enumerateDevices() ?? [], wish = words.toLowerCase().replace(/s\b/g, "");
   const found = devices.find(device => device.kind === (kind === "speaker" ? "audiooutput" : "audioinput") && isReal(device) && device.label.toLowerCase().includes(wish));
-  localStorage.setItem(kind, words === "webcam" ? WEBCAM : found?.deviceId ?? "");
+  localStorage.setItem(kind, words === "webcam" ? WEBCAM : words === EAR ? EAR : found?.deviceId ?? "");
   listDevices();
   if (kind === "speaker") return useSpeaker();
   if (listening) { const onlyName = waiting; stopListening(); await startListening(onlyName); }
@@ -1001,7 +1005,7 @@ async function chime() { // two soft notes
 }
 
 async function startListening(quietly = false) { // quietly: only wait for the name "Cauta"
-  const webcam = await chosenMicrophone() === WEBCAM;
+  const chosen = await chosenMicrophone(), webcam = isAway(chosen);
   if (!webcam && !navigator.mediaDevices) {
     return setState("idle", "This browser allows the microphone only at http://localhost:8420 or on the Pi");
   }
@@ -1015,7 +1019,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   waiting = quietly;
   const audio = webcam ? null : new AudioContext({ sampleRate: 16000 });
   await audio?.audioWorklet.addModule("/web/mic.js");
-  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen?${new URLSearchParams({ page: PAGE, app: inApp ? 1 : 0, waits: quietly ? 1 : 0, mic: webcam ? WEBCAM : "" })}`);
+  const line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/listen?${new URLSearchParams({ page: PAGE, app: inApp ? 1 : 0, waits: quietly ? 1 : 0, mic: webcam ? chosen : "" })}`);
   const mic = audio && new AudioWorkletNode(audio, "mic");
   const source = audio?.createMediaStreamSource(stream);
   source?.connect(mic);
@@ -1035,6 +1039,7 @@ async function startListening(quietly = false) { // quietly: only wait for the n
   line.addEventListener("message", ({ data }) => {
     const news = JSON.parse(data), { partial, final, error } = news;
     if ("loud" in news) return show(news.loud);
+    if (news.through) return (byId("sound-note").textContent = `Listening through the ${news.through === "Webcam" ? "webcam" : news.through} now.`);
     if (error) { stopListening(); return setState("idle", error); }
     if (news.elsewhere) { stopListening(); setTimeout(waitForName, 60000); return setState("idle", "Cauta's Mac app is listening"); }
     if (news.interrupt) return cutIn();
@@ -1149,6 +1154,7 @@ function heard(partial, final, sure = true) {
     byId("hear").textContent = byId("tell").textContent = "";
     showTalk(true);
     inApp?.postMessage("woke");
+    if (listening?.line.readyState === WebSocket.OPEN) listening.line.send("woke");
     setState("idle", "Listening");
     wakeVoice();
     preparePhrases();
@@ -1524,7 +1530,7 @@ function showVoice({ knows_voice: known, knows_webcam_voice: knownThere, reach, 
   byId("keep-voice").checked = keep === "yes";
   byId("lend").checked = lend === "yes";
   byId("reach").value = reach;
-  byId("reach-row").hidden = localStorage.getItem("microphone") !== WEBCAM;
+  byId("reach-row").hidden = !isAway(localStorage.getItem("microphone"));
   byId("learn-webcam").hidden = !known;
   byId("learn-webcam").textContent = knownThere ? "Teach it again through the webcam" : "Teach it my voice through the webcam";
   byId("keep-note").textContent = `${recordings.sentences} ${recordings.sentences === 1 ? "sentence" : "sentences"} (${recordings.minutes} minutes) kept on your Pi. Only what you say to Cauta.`;

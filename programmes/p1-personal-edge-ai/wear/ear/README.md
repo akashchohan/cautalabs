@@ -12,7 +12,7 @@ Only a phone paired with six digits can hear it. The digits appear on the USB li
 4. `python3 try_board.py` records 3 seconds and says in words whether clock, level and microphones are right.
 5. `python3 try_board.py watch`, then in the app: Settings > Your devices > Listen through the Cauta Ear. Type the six digits on the iPhone.
 
-After that any USB power works, also a power bank. The board has no battery connector that we know of.
+On the Mac's cable, Cauta for the Mac listens through it too, by itself. After that any USB power works, also a power bank. The board has no battery connector that we know of.
 
 ## If something is wrong
 

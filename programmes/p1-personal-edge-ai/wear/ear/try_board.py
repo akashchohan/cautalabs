@@ -5,6 +5,7 @@
     python3 try_board.py watch      only show what the board says, for example the six digits for pairing
 """
 
+import atexit
 import glob
 import os
 import re
@@ -15,6 +16,9 @@ import tty
 import wave
 
 RATE, OUT = 16_000, os.path.expanduser("~/Desktop/ear.wav")
+
+
+BUSY = os.path.expanduser("~/Library/Caches/Cauta/ear.busy")  # Cauta on this Mac lets go of the cable while it is there
 
 
 class Board:
@@ -86,10 +90,15 @@ def main() -> None:
     port = next((word for word in sys.argv[1:] if word.startswith("/dev/")), None) or next(iter(sorted(glob.glob("/dev/cu.usbmodem*"))), None)
     if not port:
         sys.exit("No board found. Connect the XIAO's own USB-C.")
+    os.makedirs(os.path.dirname(BUSY), exist_ok=True)
+    open(BUSY, "w").close()
+    atexit.register(lambda: os.path.exists(BUSY) and os.remove(BUSY))
+    time.sleep(1)
     board, news = Board(port), {}
     if "watch" in sys.argv:
         while True:
-            if line := board.words(3600):
+            os.utime(BUSY)
+            if line := board.words(60):
                 print(line, flush=True)
     end = time.time() + 8
     while time.time() < end and "rate" not in news:

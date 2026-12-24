@@ -541,6 +541,9 @@ class Tools:
 
     async def _mac_media(self, action: str, percent: float | None = None, words: str = "") -> str:
         await self._working("Changing the sound on your Mac")
+        if action == "microphone" and re.search(r"cauta ear|respeaker|re speaker", words, re.IGNORECASE):
+            await self.tell({"type": "sound", "kind": action, "words": "ear"})
+            return "Done: you now hear them through the Cauta Ear, their reSpeaker on the Mac's cable, and through the webcam while it is not there."
         if action == "microphone" and re.search(r"webcam|camera|emeet|pixy", words, re.IGNORECASE):
             await self.tell({"type": "sound", "kind": action, "words": "webcam"})  # it is on the Pi, so only the page changes
             return "Done: you now hear them through the microphone of the webcam, which is the EMEET camera on the Pi. Other Mac apps keep their own."
