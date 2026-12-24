@@ -77,8 +77,7 @@ def is_open(app: str) -> bool:
 
 def loudness() -> int | None:
     """None when the Mac cannot change this speaker, as with many screens."""
-    level = script("output volume of (get volume settings)")
-    return int(level) if level.isdigit() else None
+    return sound.volume()
 
 
 asked = 60  # the last volume asked for, to go back to after a mute in the players
@@ -102,12 +101,10 @@ def media(action: str, percent: float | None = None, words: str = "") -> str:
     global asked
     if action == "volume":
         asked = max(0, min(100, round(float(percent))))
-        if loudness() is None:
-            return in_players(asked)
-        script(f"set volume output volume {asked}")
-        return f"Volume is {loudness()}%."
+        now = sound.volume(asked)
+        return in_players(asked) if now is None else f"Volume is {now}%."
     if action in ("louder", "quieter"):
-        level = asked if loudness() is None else loudness()
+        level = asked if (now := loudness()) is None else now
         return media("volume", level + (15 if action == "louder" else -15))
     if action in ("mute", "unmute"):
         if loudness() is None:

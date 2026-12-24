@@ -1,5 +1,7 @@
 """The Mac's microphones and speakers: which there are, and which one is used. Asked from macOS directly."""
 
+from __future__ import annotations  # the Python that comes with macOS is an older one
+
 import ctypes
 import re
 import struct
@@ -50,6 +52,23 @@ def devices(kind: str) -> dict[str, int]:
 def current(kind: str) -> str:
     data = read(SYSTEM, WAYS[kind][0])
     return name(struct.unpack("=I", data)[0]) if data else ""
+
+
+def volume(new: int | None = None) -> int | None:
+    """How loud the Mac is, 0 to 100, after making it so loud. None when it cannot change this speaker, as with many screens.
+    Asked directly: through AppleScript every single question took half a second."""
+    data = read(SYSTEM, WAYS["speaker"][0])
+    if not data:
+        return None
+    (device,), at, can = struct.unpack("=I", data), Address(code("vmvc"), code("outp"), 0), ctypes.c_uint32()
+    if core.AudioObjectIsPropertySettable(device, ctypes.byref(at), ctypes.byref(can)) or not can.value:
+        return None
+    if new is not None:
+        level = ctypes.c_float(max(0, min(100, new)) / 100)
+        if core.AudioObjectSetPropertyData(device, ctypes.byref(at), 0, None, 4, ctypes.byref(level)):
+            return None
+    now = read(device, "vmvc", "outp")
+    return round(struct.unpack("=f", now)[0] * 100) if len(now) == 4 else None
 
 
 def use(kind: str, wish: str) -> str:

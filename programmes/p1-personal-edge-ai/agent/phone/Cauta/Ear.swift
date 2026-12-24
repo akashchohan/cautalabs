@@ -25,6 +25,9 @@ final class Ear {
         #endif
     }
 
+    /// While the app is closed there is no Bluetooth either.
+    func sleep(_ on: Bool) { if wanted { on ? radio.stop() : radio.start() } }
+
     var about: String {
         switch state {
         case .off: "Off"

@@ -26,11 +26,14 @@ struct CautaApp: App {
             Probe.say("app \(now)"); if now == .active { Probe.shared.begin() }
             #endif
             Level.shared.seen = now == .active
-            if now == .active { Talks.shared.send(); Task { await cauta.open() }; Task { await cauta.waitForName() } }
-            if now == .background { // fetch new reminders now and then, whenever iOS allows it
-                let later = BGAppRefreshTaskRequest(identifier: "refresh")
-                later.earliestBeginDate = .now + 1800
-                try? BGTaskScheduler.shared.submit(later)
+            if now == .active { cauta.cameBack(); Talks.shared.send(); Task { await cauta.open() }; Task { await cauta.waitForName() } }
+            if now == .background {
+                BGTaskScheduler.shared.cancelAllTaskRequests()
+                if cauta.stays { // fetch new reminders now and then, whenever iOS allows it
+                    let later = BGAppRefreshTaskRequest(identifier: "refresh")
+                    later.earliestBeginDate = .now + 1800
+                    try? BGTaskScheduler.shared.submit(later)
+                }
                 cauta.wentToPocket()
             }
         }

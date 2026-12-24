@@ -41,7 +41,7 @@ PAUSE_SECONDS = 0.2  # a pause this long is judged: have you finished?
 # joins the two parts, so a wrong guess costs little.
 WAITS = ((0.85, 0), (0.5, 0.1), (0.15, 0.45), (0, 1.0))
 READER_SECONDS = 0.8  # longer than this nobody waits for the careful reader; the quick text is good too
-ENGLISH_SECONDS = 2.5  # how long to wait until Hindi has become English
+ENGLISH_SECONDS = 1.5  # how long to wait until Hindi has become English. After that your own words go on: Claude knows Hindi
 # Words in the letters of Hindi, Punjabi or Urdu, and common ones in English letters that mean nothing in English
 HINDI = re.compile(r"[\u0900-\u097f\u0a00-\u0a7f\u0600-\u06ff]+|\b(?:kar ?(?:do|de|na|ke|ega)|karo|karna|kardo|thod[ai]|mujhe|mer[ai]|tum|tumhar[ai]|nahin?|kya|kyun?|kaise|kais[ai]|"
                    r"hain?|chala ?(?:o|do)|bajao|kholo?|khol ?do|batao|dikha ?(?:o|do)|bhejo|bolo|wal[aie]|ya+r|aur|abhi|phir|accha|ruko|roko|roco|chup|gaana)\b", re.IGNORECASE)  # fmt: skip
@@ -66,6 +66,8 @@ SAME_VOICE, MAYBE_SAME = 0.3, 0.26
 # the Even app marks sound from the wearer, and a press of the ring says that the next sentence is meant for Cauta.
 WORN_VOICE, WORN_LEARNS = 0.22, 0.2
 SONG_SECONDS = 4  # a singer never pauses, so the careful reader looks at the last seconds again and again
+GOING_SECONDS = 30  # so long after a sentence that was surely yours, the next ones need only be about as alike as with its name.
+# On 2026-12-24 your own voice went from 0.25 to 0.9, and one sentence in ten fell just below the limit
 CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a stranger must know the name as well
 # While Cauta speaks, its own voice can come back through the microphone. So every 0.13 s the last 0.7 s are compared
 # with the owner. Measured: Cauta alone stays below 0.25 in 95% of the looks and below 0.37 in 99%; the owner talking over
@@ -220,6 +222,7 @@ class English:
     def __init__(self, program: str):
         self.worker = ThreadPoolExecutor(1)
         self.process = subprocess.Popen([program], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.used = time.monotonic()
         self.early: tuple[str, Future] | None = None  # begun during the pause, before the sentence is surely over
         self.start("लाइट बंद कर दो")  # the first one is slow, so do it now
 
@@ -236,7 +239,14 @@ class English:
     def translate(self, text: str, language: str) -> str:
         return self.worker.submit(self._ask, {"text": text, "from": language}).result(timeout=20).strip()
 
+    def warm(self) -> None:
+        """macOS puts its model away after a while. Somebody begins to speak, so it is fetched before it is needed."""
+        if time.monotonic() - self.used > 45:
+            self.used = time.monotonic()
+            self.worker.submit(self._ask, {})
+
     def _ask(self, text: str | dict) -> str:
+        self.used = time.monotonic()
         self.process.stdin.write(json.dumps(text).encode() + b"\n")
         self.process.stdin.flush()
         return json.loads(self.process.stdout.readline())
@@ -360,6 +370,7 @@ class Listener:
         self.names = ["Cauta"]  # words the careful reader should expect
         self.reading: Future | None = None  # the careful reader, at work on the sentence so far
         self.waits = False  # Cauta waits only for its name
+        self.sure_at = -(10**9)  # the sample at which the last sentence that was surely yours ended
         self.learning = False  # give back each sentence's voice instead of checking it
         self.rest = np.zeros(0, dtype=np.float32)
         self.before = np.zeros(0, dtype=np.float32)
@@ -449,6 +460,13 @@ class Listener:
     def _alike(self, voice: np.ndarray) -> float:
         """How much this voice is the owner's. Another microphone changes a voice, so both prints count."""
         return max(float(voice @ known) for known in (self.owner, self.used, self.near) if known is not None)
+
+    def _limit(self, usual: float) -> float:
+        """How alike a voice must be. In a talk that is going on a little less, but not while a singer could be taken for you."""
+        if self.worn:
+            return WORN_VOICE
+        going = not self.waits and self.heard - self.sure_at < GOING_SECONDS * RATE
+        return min(usual, CALLED_VOICE) if going and not mac_plays() else usual
 
     def speaks(self, on: bool, mine: bool) -> None:
         """With a copy of the owner's voice the ears close: neither the voice nor the misheard words tell Cauta from the
@@ -652,6 +670,8 @@ class Listener:
         self.told, self.seen, self.quiet, self.wait, self.loudest = "", "", 0.0, 0.0, 0.0
         self.roles = {"self": 0, "other": 0}
         self.checks, self.other = 0, True  # a stranger until the first check says otherwise
+        if self.models.english:
+            self.models.english.warm()
 
     def _breaks_in(self, speaking: bool) -> float | None:
         """How much it sounds like the owner talking over Cauta. Looked at every 0.13 s, and once more after a short word."""
@@ -702,7 +722,7 @@ class Listener:
         if self.checks < len(CHECK_SECONDS) and self._speech() > CHECK_SECONDS[self.checks]:
             self.checks += 1
             wearer = self._wearer() if self.worn else None
-            self.other = not wearer if wearer is not None else self._alike(self.models.voices.print_of(self._sound())) < (WORN_VOICE if self.worn else MAYBE_SAME)
+            self.other = not wearer if wearer is not None else self._alike(self.models.voices.print_of(self._sound())) < self._limit(MAYBE_SAME)
         return self.other
 
     def _read(self) -> str:
@@ -785,8 +805,8 @@ class Listener:
         quick = text
         if not text and not (text := self._missed(sound) or self._name_in(sound)):
             self.reading = None
-            if self.worn:
-                logging.info("No words in %.1f s, loudness %.4f, glasses %s", len(sound) / RATE, np.sqrt(np.mean(sound**2)), self.roles)
+            if self.worn or self._speech() > 1:  # else nobody can tell later whether it was deaf or the room was quiet
+                logging.info("No words in %.1f s, loudness %.4f%s", len(sound) / RATE, np.sqrt(np.mean(sound**2)), f", glasses {self.roles}" if self.worn else "")
             return []
         facts = {"from": self.began, "to": self.heard}
         if self.learning:
@@ -798,7 +818,9 @@ class Listener:
                 self._learn_microphone(voice)
                 if float(voice @ self.owner) >= SURELY:
                     facts["print"] = [round(float(n), 5) for n in voice]  # the Pi learns from it too
-            unsure = facts["alike"] < (WORN_VOICE if self.worn else SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME)
+            unsure = facts["alike"] < self._limit(SAME_VOICE if self._speech() > SURE_SECONDS else MAYBE_SAME)
+            if facts["alike"] >= SAME_VOICE:
+                self.sure_at = self.heard
             if self.worn:
                 wearer = self._wearer()
                 if not quick and unsure and sum(self.roles.values()) <= 8:  # a click or a gust, not what the press was for

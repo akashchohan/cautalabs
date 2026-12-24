@@ -56,10 +56,10 @@ struct SettingsView: View {
                     slide("Pace", pace == 1 ? "normal" : String(format: "%.2f×", pace), $pace, 0.7...1.5, 0.05, "pace")
                 } header: { head("Voice") } footer: { Text(sample.trouble.isEmpty ? "Tap the triangle to hear a voice. The first time takes a few seconds." : sample.trouble).font(.cauta(.footnote, .regular)) }
                 Section {
-                    Toggle("Keep listening for “Cauta”", isOn: $cauta.stays)
+                    Toggle("Listen in the background", isOn: $cauta.stays)
                     Toggle("Answers only on my glasses", isOn: $cauta.onGlasses)
                     Toggle("Feel taps and answers", isOn: $touch).onChange(of: touch) { _, now in Touch.on = now; Touch.go() }
-                } header: { head("On this iPhone") }
+                } header: { head("On this iPhone") } footer: { Text(cauta.stays ? "Cauta waits for its name, also with the phone locked. This uses battery." : "Cauta closes fully when you leave the app. Only a live talk goes on.").font(.cauta(.footnote, .regular)) }
                 Section {
                     choice("Model", status["models"] as? [String] ?? [], "model")
                     choice("Thinking", (status["efforts"] as? [String: [String]])?[status["model"] as? String ?? "auto"] ?? [], "effort")

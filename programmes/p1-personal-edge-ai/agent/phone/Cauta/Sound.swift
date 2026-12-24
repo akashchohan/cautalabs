@@ -65,7 +65,8 @@ final class Sound: @unchecked Sendable {
     func stop() { work.async { [self] in halt() } }
 
     private func halt() {
-        if running { Mix.shared.open(nil) }
+        guard running else { return }
+        Mix.shared.open(nil)
         running = false
         #if targetEnvironment(simulator)
         pretend?.cancel()
@@ -76,6 +77,8 @@ final class Sound: @unchecked Sendable {
         drop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        // An old engine takes the sound back a moment later, and then iOS keeps the whole app awake in your pocket.
+        (engine, player, pace) = (AVAudioEngine(), AVAudioPlayerNode(), AVAudioUnitTimePitch())
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) // your music goes on
     }
 
@@ -211,6 +214,7 @@ final class Sound: @unchecked Sendable {
         work.async { [self] in
             guard new != rate, new > 0 else { return }
             rate = new
+            guard running, player.engine != nil else { return } // the next start uses it
             player.stop()
             engine.disconnectNodeOutput(player)
             engine.disconnectNodeOutput(pace)

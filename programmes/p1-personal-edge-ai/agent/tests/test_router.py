@@ -50,6 +50,19 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(route("Okay, change the color to red.").action, "colour red")
         self.assertEqual(route("Okay, ah, turn off the light").action, "off")
 
+    def test_small_orders_need_no_model(self):
+        """As they were really said on 2026-12-24. Each took Claude 4 to 12 seconds."""
+        for said, action in {
+            "Scroll": "scroll down|1", "Scroll more.": "scroll down|1", "Hmm. Scroll.": "scroll down|1", "Yeah, a little bit scroll only.": "scroll down|0.5",
+            "scroll up a little bit": "scroll up|0.5", "I guess volume up a little bit.": "media louder", "Again, play the previous song.": "media previous",
+            "Volume to thirty to forty percent, and next song.": "volume 35 ; media next", "Can you pause the music": "media play_pause",
+        }.items():
+            with self.subTest(said):
+                self.assertEqual((route(said).node, route(said).action), ("mac", action))
+        for said in ("scroll until you see the price", "turn off the light, and next week", "volume to 30 percent, and tell me the news", "next question"):
+            with self.subTest(said):
+                self.assertNotEqual(route(said).node, "mac")
+
     def test_scrolling_and_tabs(self):
         for said, wanted in {
             "Scroll down": "scroll down|1", "scroll down a lot": "scroll down|3", "Cauta, scroll to the top": "scroll top|1",

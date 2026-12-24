@@ -19,8 +19,9 @@ from core import lamps
 from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
-from core.app import LAST_SAID, LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, LEARNING, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app, manner, open_tabs
+from core.app import LAST_SAID, LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, LEARNING, MAC, MAC_EARS, MAC_VIEW, NOT_THERE, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, carry_out, expected_words, make_app, manner, open_tabs
 from core.password import save_password
+from core.router import route
 from core.status import gemini_sign_in
 from core.store import Store
 
@@ -818,6 +819,26 @@ class CoreTest(AioHTTPTestCase):
         self.assertIn("no next", (await ask("next song", "phone-1"))["text"])
         self.assertEqual((await ask("pause the music", "a-computer"))["node"], "mac")
         self.assertEqual(pressed, [1, 0])
+
+    async def test_small_orders_do_not_wait_for_a_model(self):
+        app = self.client.app
+        with patch("core.app.use_mac", AsyncMock(return_value="Done.")) as mac, patch("core.app.ask_model", AsyncMock(return_value=("claude", "I looked"))) as model:
+            async def says(text):
+                store = app[STORE].add_command(text)
+                return await carry_out(app, store["id"], text, route(text), None, None)
+            self.assertEqual(await says("Volume to thirty to forty percent, and next song."), ("mac", "Done. Done."))
+            self.assertEqual([call.args[1] for call in mac.await_args_list], ["volume 35", "media next"])
+            model.assert_not_awaited()
+            mac.return_value = f"What is open has no next one. {NOT_THERE}, by the same singer."
+            self.assertEqual(await says("next song"), ("claude", "I looked"))
+
+    async def test_the_ears_expect_your_words(self):
+        app = self.client.app
+        app[STORE].add_command("search E14 bulb on Argos")
+        seen = asyncio.get_running_loop().create_future()
+        seen.set_result('1 "Habitat lamps" https://example.org')
+        app[MAC_VIEW]["now"] = (time.monotonic(), seen)
+        self.assertLessEqual({"E14", "Argos", "Habitat"}, set(expected_words(app)))
 
     async def test_an_answer_goes_to_another_device(self):
         await self.log_in()

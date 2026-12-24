@@ -45,7 +45,7 @@ TURN = re.compile(
 
 # Quick things on the Mac, done at once without a model.
 OPEN = re.compile(r"(?:please )?(?:open|launch|start) (?:up )?(?:the )?(?:app )?([\w .+&-]{2,40}?)(?: app)?(?: on my mac)?(?: for me)?(?: please)?")
-VOLUME = re.compile(r"(?:set |turn )?(?:the )?volume (?:to |at )?(\d{1,3})(?: ?%| percent)?")
+VOLUME = re.compile(r"(?:set |turn |put )?(?:the )?volume (?:to |at )?(\d{1,3})(?: ?%| percent)?(?: (?:to|or) (\d{1,3})(?: ?%| percent)?)?(?: please)?")
 PLAY = re.compile(r"play (?:the song |some |me )?(.{2,80}?) (?:on|from) youtube|play (?:the song|some) (.{2,80})")
 SOUND = {
     "mute": "mute",
@@ -70,7 +70,15 @@ SOUND = {
     "next video": "next",
     "next song": "next",
     "next track": "next",
+    "next one": "next",
+    "the next song": "next",
+    "play the next song": "next",
+    "play next song": "next",
+    "play the next one": "next",
     "previous song": "previous",
+    "the previous song": "previous",
+    "play the previous song": "previous",
+    "play the previous one": "previous",
 }
 LITTLE = r"(?:(?:just )?(?:a )?(?:little|bit|lot)(?: bit)? )?"
 THIS = r"(?:the |this |that |my )?(?:volume|music|song|sound|video|it)"
@@ -97,6 +105,9 @@ TEXT = re.compile(rf"(?:please )?(?:make (?:the |this )?(?:text|page|writing|let
 
 # The page in front: "scroll down", "scroll down a lot", "next tab", "go to the BBC tab", "close this tab", "open a new tab".
 SCROLL = re.compile(r"(?:please )?(?:keep )?scroll(?:ing)?(?: (?:it|the page|this page|this))?(?: (?:to|all the way)(?: to)?)?(?: the)? (?P<way>up|down|top|bottom)(?: (?:of the page|the page|this page|a bit))?(?P<more> (?:a lot|more|further))?(?: please)?")
+# Or only "scroll", "scroll more", "a little bit scroll only": down, and as far as you say.
+SCROLL_ON = re.compile(r"(?P<a>(?:just )?(?:a )?(?:little bit|little|bit) )?(?:keep )?scroll(?:ing)?(?: (?:it|this|the page|this page))?(?: (?P<way>up|down))?"
+                       r"(?P<b> (?:just )?(?:a )?(?:little bit|little|bit))?(?: (?:more|further|again|on))?(?: only)?(?: please)?")
 TAB = re.compile(r"(?:please )?(?:(?P<new>(?:open )?(?:a )?new tab)|(?:go to |switch to |show )?(?:the )?(?P<step>next|previous) tab|"
                  r"(?P<close>close) (?:this|the|that|my) (?:(?P<shut>[\w .&-]{2,40}?) )?tab|(?:go to|switch to|show me|show|open) (?:the |my )?(?P<go>(?!new\b)[\w .&-]{2,40}?) tab)(?: please)?")
 
@@ -167,6 +178,8 @@ def on_screen(tidy: str) -> str:
         return f"zoom {found['zoom'] or ('out' if found['way'] == 'smaller' else 'in')}"
     if found := SCROLL.fullmatch(tidy):
         return f"scroll {found['way']}|{3 if found['more'] else 1}"
+    if found := SCROLL_ON.fullmatch(tidy):
+        return f"scroll {found['way'] or 'down'}|{0.5 if found['a'] or found['b'] else 1}"
     if found := TAB.fullmatch(tidy):
         way = "new" if found["new"] else "close" if found["close"] else "switch"
         if way == "close" and found["shut"] in ("previous", "last", "next", "other", "first", "old", "new", "music", "video", "song"):
@@ -216,7 +229,7 @@ def route(text: str, lamps: tuple[str, ...] = ()) -> Route:
     """Look at what was typed and decide who does it."""
     # "  Hey Cauta, uptime! " becomes "uptime"
     tidy = re.sub(r"^((hey|ok|okay),? )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip().lower().rstrip("?.!"))
-    tidy = re.sub(r"^(?:(?:ok|okay|yeah|now|please|so|ah|uh|um|er|hmm)[,.]? )+(?=\S)", "", tidy)
+    tidy = re.sub(r"^(?:(?:ok|okay|yeah|yes|now|please|so|ah|uh|um|er|hmm?|and|then|just|again|maybe|i guess|i think|can you|could you)[,.]? )+(?=\S)", "", tidy)
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
@@ -229,9 +242,13 @@ def route(text: str, lamps: tuple[str, ...] = ()) -> Route:
     if tidy in SOUND:
         return Route("mac", f"media {SOUND[tidy]}", "A quick sound command for the Mac")
     if volume := VOLUME.fullmatch(digits(tidy)):
-        return Route("mac", f"volume {volume[1]}", "A quick sound command for the Mac")
+        return Route("mac", f"volume {(int(volume[1]) + int(volume[2] or volume[1])) // 2}", "A quick sound command for the Mac")
     if way := next((way for way, words in SOFTER.items() if words.fullmatch(tidy)), ""):
         return Route("mac", f"media {way}", "A quick sound command for the Mac")
+    if len(parts := re.split(r"[,.]? (?:and then|and|then) |[,.] ", tidy)) == 2:  # "volume to 30 percent, and next song"
+        both = [route(part, lamps) for part in parts]
+        if all(one.node == "mac" and one.action.split()[0] in ("media", "volume", "scroll") for one in both):
+            return Route("mac", " ; ".join(one.action for one in both), both[0].reason)
     if play := PLAY.fullmatch(tidy):
         return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")
     if screen := on_screen(tidy):

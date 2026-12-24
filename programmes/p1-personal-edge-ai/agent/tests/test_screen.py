@@ -179,6 +179,7 @@ class ScreenTest(unittest.TestCase):
         self.assertRegex(listed, r"window 1 \(in front, display 1\).*\n.*window 2 \(display 2\): 4 \(showing\) Old song.*5 Cauta's own page, never touch")
         for wish, number in {"next": 3, "previous": 1, "bbc": 1, "flights": 3, "": 2, "3": 3, "third": 3, "the first tab": 1, "last": 3, "the old song video": 4}.items():
             self.assertEqual(tabs.pick(TABS, wish)["number"], number, wish)
+        self.assertEqual(tabs.pick([*TABS, {**TABS[0], "number": 6, "title": "Argos | Lamps", "address": "https://www.argos.co.uk/"}], "argus")["number"], 6)  # misheard
         with self.assertRaises(ValueError):
             tabs.pick(TABS, "weather")
         with self.assertRaisesRegex(ValueError, "claude.ai.*another tab"):

@@ -7,7 +7,7 @@ import unittest
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "jetson"))
 try:
@@ -50,6 +50,7 @@ class NameTest(unittest.TestCase):
             listener.owner, listener.used, listener.near, listener.learning = np.array([1.0, 0.0]), None, None, False
             listener.waits = glasses.get("waits", False)
             listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(ears.WINDOW, dtype=np.float32)] * glasses.get("long", 1), None
+            listener.sure_at = -(10**9)
             listener.began, listener.heard, listener.quiet, listener.names, listener.closed = 0, 16000, 0.0, ["Cauta"], 0
             listener.later = None  # an ordinary talk, nothing is written down
             listener._read = lambda: text
@@ -162,6 +163,25 @@ class NameTest(unittest.TestCase):
         listener = ears.Listener.__new__(ears.Listener)
         listener.owner, listener.used, listener.near = np.array([1.0, 0.0]), np.array([0.0, 1.0]), None
         self.assertEqual(listener._alike(np.array([0.6, 0.8])), 0.8)
+
+
+@unittest.skipUnless(ears, "only in the ears' own Python")
+class LimitTest(unittest.TestCase):
+    def test_a_talk_that_goes_on_needs_less(self):
+        """Your own voice is sometimes just below the limit. Only right after a sentence that was surely yours it still counts."""
+        listener = ears.Listener.__new__(ears.Listener)
+        listener.worn, listener.waits, listener.sure_at, listener.heard = False, False, -(10**9), 100 * ears.RATE
+        with patch("ears.mac_plays", return_value=False):
+            self.assertEqual(listener._limit(ears.SAME_VOICE), ears.SAME_VOICE)
+            listener.sure_at = 80 * ears.RATE
+            self.assertEqual(listener._limit(ears.SAME_VOICE), ears.CALLED_VOICE)
+            listener.waits = True
+            self.assertEqual(listener._limit(ears.SAME_VOICE), ears.SAME_VOICE)
+            listener.waits, listener.sure_at = False, 60 * ears.RATE
+            self.assertEqual(listener._limit(ears.SAME_VOICE), ears.SAME_VOICE)
+        listener.sure_at = 95 * ears.RATE
+        with patch("ears.mac_plays", return_value=True):  # a singer
+            self.assertEqual(listener._limit(ears.SAME_VOICE), ears.SAME_VOICE)
 
 
 @unittest.skipUnless(ears, "only in the ears' own Python")

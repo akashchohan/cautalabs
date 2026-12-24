@@ -55,9 +55,10 @@ final class Cauta {
     private(set) var waiting = false // only for its name
     private(set) var playing = 0 // sentences still to be heard
     private var cloud = false
-    /// Go on listening for "Cauta" after a quiet minute, also with the phone locked.
+    /// Go on listening for "Cauta" after a quiet minute, also with the phone locked. Off unless you switch it on: then
+    /// Cauta is fully closed whenever you are not looking at it or talking with it.
     var stays: Bool { didSet {
-        UserDefaults.standard.set(stays, forKey: "stays")
+        UserDefaults.standard.set(stays, forKey: "background")
         if stays { Task { await waitForName() } } else if waiting { endTalk() }
     } }
 
@@ -114,7 +115,7 @@ final class Cauta {
         _ = Pendant.shared
         signedIn = pi.isSignedIn
         UIDevice.current.isBatteryMonitoringEnabled = true
-        stays = UserDefaults.standard.object(forKey: "stays") as? Bool ?? true
+        stays = UserDefaults.standard.bool(forKey: "background")
         if signedIn { turns = Kept.read() } // the last talk is there at once, before the Pi answers
         sound.onPiece = { [gate, weak self] piece, loud in
             Level.shared.hear(gate.muted ? 0 : loud, ear: !Mix.shared.takesPhone)
@@ -311,6 +312,7 @@ final class Cauta {
         loud = 0
         setNote("Ready")
         Live.shared.end()
+        if UIApplication.shared.applicationState == .background { wentToPocket() }
     }
 
     /// A call begins on this phone, so Cauta stops listening. The ring starts it again.
@@ -428,7 +430,15 @@ final class Cauta {
     func news(_ on: Bool) {
         if on { follow() } else { newsLine?.cancel(); newsLine = nil }
     }
-    func wentToPocket() { if !listens || waiting { news(false) } }
+    /// You left the app. A live talk or a long recording goes on; otherwise nothing does: no microphone, no line to the Pi,
+    /// no Bluetooth. Then iOS puts the app to sleep, and it uses no battery.
+    func wentToPocket() {
+        if !listens || waiting { news(false) }
+        guard !stays, !Talks.shared.going else { return }
+        if waiting { return endTalk() }
+        if !listens { Ear.shared.sleep(true); Pendant.shared.sleep(true) }
+    }
+    func cameBack() { Ear.shared.sleep(false); Pendant.shared.sleep(false) }
 
     private func heardSound(_ now: Float) {
         let level = playing > 0 || muted || waiting ? 0 : min(1, now * 8)
@@ -722,7 +732,7 @@ final class Cauta {
             answered = Rules.readable(Rules.split(soFar).words)
             if !aloud { tells = "" }
         }
-        if notForMe >= 2, listens, !waiting, choices["answer-when"] != "always" { // you talk to somebody else: now only its name counts
+        if stays, notForMe >= 2, listens, !waiting, choices["answer-when"] != "always" { // you talk to somebody else: now only its name counts
             notForMe = 0
             rest()
             return

@@ -3,6 +3,16 @@
 New session or another Claude account: read only this file, then continue. Details by topic (listening, control, screen, voice, lessons, measurements, privacy) are in `NOTES.md`; open it when a task touches one. Update it after every step.
 Last updated: 2026-12-24
 
+## Newest (2026-12-24, 23:30): it did not hear the author, was slow, and the iPhone app stayed awake
+
+- **iPhone: closed means closed.** The app no longer waits for its name by default. Microphone, line to the Pi, Bluetooth and background work are off unless the app is open or a live talk (or long recording) goes on; a talk goes on with the phone locked and ends after a quiet minute. Settings > “Listen in the background” brings the old way back (new key `background`, so the old choice does not count). Found on the way: the old sound engine took the sound back after `stop()`, and the ring kept drawing in the pocket; both fixed (`Sound.halt`, `SleepyView`). Installed at 23:20, valid until 2026-12-30 09:17 UTC. **Not measured on the real iPhone:** the battery itself (iOS Settings > Battery).
+- **Your voice:** 0.25 to 0.9 alike, and the limit was 0.30. In a talk that goes on (30 s after a sure sentence, no music on the Mac) 0.20 is enough (`Listener._limit`). A yes to something risky still needs 0.30.
+- **Hindi:** macOS puts its translator away after a rest (1.6 s to come back). It is fetched when speech begins (then 0.3 s), and nothing waits longer than 1.5 s for it.
+- **Small orders without a model:** “scroll”, “scroll more”, “a little”, “volume thirty to forty”, “previous song”, two at once with “and”. They took Claude 4 to 12 s. No next song, or no such tab: then a model gets it.
+- **Volume:** 2.3 to 3.8 s before, 11 ms now (`sound.volume` asks the Mac directly instead of five AppleScripts).
+- **Names:** the ears also expect words of the last orders, codes such as E14, the town, and names in open tabs. “Argus” finds the Argos tab.
+- **Open:** the author must try all this by voice. 22:04 to 22:42 the Mac's line was open but no sentence was logged; now “No words in … s” is written, so next time it is clear whether the room was quiet.
+
 ## State
 
 | Part | State |

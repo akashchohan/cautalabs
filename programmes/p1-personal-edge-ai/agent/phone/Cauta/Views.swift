@@ -490,7 +490,7 @@ struct TalkView: View {
 
     private var top: some View {
         HStack {
-            Text(cauta.stays ? "You can lock your phone" : "Ends after a quiet minute").font(.small).foregroundStyle(Color.soft)
+            Text(cauta.stays ? "You can lock your phone" : "Goes on when locked, ends after a quiet minute").font(.small).foregroundStyle(Color.soft)
             Spacer()
             Button { cauta.talking = false } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)).frame(width: 48, height: 48).glass(Circle()) }
                 .buttonStyle(Soft()).accessibilityLabel("Back to the conversation")

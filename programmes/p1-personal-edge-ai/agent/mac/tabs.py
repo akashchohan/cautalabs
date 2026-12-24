@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from difflib import SequenceMatcher
 
 # Chrome counts its tabs from 1, and its windows have an active tab; Safari has a current tab. A window is named by its
 # id, because the order of the windows changes whenever one comes to the front.
@@ -75,4 +76,8 @@ def pick(tabs: list[dict], wish: str) -> dict:
     scores = [sum(word in f"{tab['title']} {tab['address']}".lower() for word in words) for tab in tabs]
     if words and max(scores) > len(words) / 2:
         return tabs[scores.index(max(scores))]
+    # Misheard by a letter: "argus" is Argos.
+    alike = [max((SequenceMatcher(None, wish, word).ratio() for word in re.findall(r"\w{4,}", f"{tab['title']} {tab['address']}".lower())), default=0) for tab in tabs]
+    if len(words) == 1 and len(wish) > 3 and max(alike) >= 0.8:
+        return tabs[alike.index(max(alike))]
     raise ValueError(f"No tab fits “{wish}”")

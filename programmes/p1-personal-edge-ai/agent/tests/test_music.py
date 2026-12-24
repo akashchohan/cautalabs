@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "mac"))
+import helper  # noqa: E402
 import room  # noqa: E402
 from music import Music  # noqa: E402
 
@@ -62,6 +63,22 @@ class MusicTest(unittest.TestCase):
         (self.folder / "closed").touch()
         self.assertEqual(self.music.do({"words": "a song"})["text"], "Here: a song")
         self.assertNotIn("play", [job["action"] for job in self.asked])
+
+
+class VolumeTest(unittest.TestCase):
+    def test_one_step_louder_asks_the_mac_directly(self):
+        """Each question through AppleScript took half a second, and one step needed five of them."""
+        now = [50]
+
+        def volume(new=None):
+            now[0] = now[0] if new is None else new
+            return now[0]
+
+        with patch.object(helper.sound, "volume", volume), patch.object(helper, "script", side_effect=AssertionError("slow")):
+            self.assertEqual(helper.media("louder"), "Volume is 65%.")
+            self.assertEqual(helper.media("volume", 30), "Volume is 30%.")
+        with patch.object(helper.sound, "volume", lambda new=None: None), patch.object(helper, "in_players", lambda level: f"players {level}"):
+            self.assertEqual(helper.media("quieter"), "players 15")  # a screen's speaker: from the last volume asked for
 
 
 if __name__ == "__main__":

@@ -39,6 +39,8 @@ final class Pendant {
     }
 
     private func close() { air.stop(); hangUp() }
+    /// While the app is closed there is no Bluetooth either.
+    func sleep(_ on: Bool) { if wanted { on ? close() : air.start() } }
     private func hangUp() { line?.cancel(with: .goingAway, reason: nil); line = nil }
 
     /// A whole line from the pendant. It tells how it is every 20 seconds, which also brings a lost line to the Pi back.

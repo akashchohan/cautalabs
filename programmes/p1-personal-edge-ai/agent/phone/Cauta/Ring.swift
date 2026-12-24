@@ -25,7 +25,8 @@ private struct Light: UIViewRepresentable {
 
     func makeCoordinator() -> RingPainter { RingPainter() }
     func makeUIView(context: Context) -> MTKView {
-        let view = MTKView(frame: .zero, device: RingPainter.device)
+        let view = SleepyView(frame: .zero, device: RingPainter.device)
+        view.sleepInPocket()
         view.delegate = context.coordinator
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -38,6 +39,17 @@ private struct Light: UIViewRepresentable {
         let calm = ProcessInfo.processInfo.isLowPowerModeEnabled ? 2 : 1
         view.preferredFramesPerSecond = (rests ? 10 : mood == .off || mood == .waiting ? 30 : 60) / calm // half the work while nothing happens, and half again when you save battery
     }
+}
+
+/// It draws nothing while the app is not on the screen, also during a talk with the phone locked.
+private final class SleepyView: MTKView {
+    func sleepInPocket() {
+        isPaused = UIApplication.shared.applicationState == .background // a talk that ends there makes a new ring
+        NotificationCenter.default.addObserver(self, selector: #selector(sleep), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(wake), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+    @objc private func sleep() { isPaused = true }
+    @objc private func wake() { isPaused = false }
 }
 
 /// What the ring does now, moving softly towards what it should do.

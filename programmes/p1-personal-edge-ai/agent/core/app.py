@@ -118,6 +118,7 @@ PASSWORD = web.AppKey("password", Path)
 # Names speech recognition should expect, next to those in the memory. Keep it short: with 60 it got worse.
 EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry Pi", "Jetson", "Tailscale", "YouTube",
             "Codex", "Antigravity", "Finder", "Safari", "Chrome", "BBC", "Freeform", "Downloads", "tab", "window", "scroll", "Chrome profile", "AirPods"]  # fmt: skip
+NOT_THERE = "Play something like it instead"  # what the Mac's helper says when a song has no next one
 SHARED = ("voice", "speak", "loud", "pace", "answer-when", "wake", "theme")  # choices every page follows
 OWNER = ("name", "chrome", "town")
 # Put before a sentence that the open microphone picked up without the name "Cauta" in it.
@@ -559,11 +560,13 @@ async def carry_out(
     if decision.node == "mac":
         start = time.perf_counter()
         try:
-            result = await use_mac(app[MAC], decision.action)
+            result = " ".join([await use_mac(app[MAC], action) for action in decision.action.split(" ; ")])
         except LinkError as error:
-            if decision.action.startswith("open ") and app[MAC].connected:  # not an app: let a model try
+            if re.match(r"open |tab switch", decision.action) and app[MAC].connected:  # no such app or tab: let a model try
                 return await ask_model(app, command_id, text, False, send, cut, overheard, page, native=native)
             return "mac", str(error)
+        if NOT_THERE in result:  # no next song, for example: a model finds another one
+            return await ask_model(app, command_id, text, False, send, cut, overheard, page, native=native)
         app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
         return "mac", result
     if decision.node == "iphone":
@@ -1267,9 +1270,19 @@ def must_be_our_page(request: web.Request) -> None:
 
 def expected_words(app: web.Application) -> list[str]:
     """What speech recognition should expect: names from the newest answers first, then programs, then the memory."""
-    names = [word for word in (app[STORE].setting("name"), app[STORE].setting("chrome")) if word]
-    recent = " ".join(command["result"]["text"][:1500] for command in app[STORE].recent(8) if command.get("result"))
-    return list(dict.fromkeys(names + names_in(recent, 14) + EXPECTED + app[MEMORY].names()))[:48]
+    names = [word for word in (app[STORE].setting(what) for what in OWNER) if word]
+    said = app[STORE].recent(8)
+    recent = " ".join(f"so {command['text']} {(command.get('result') or {}).get('text', '')[:1500]}" for command in said)
+    codes = re.findall(r"\b[A-Z]{1,4}\d{1,4}\b", recent)  # "E14" was heard as "a fourteen"
+    _, seen = app[MAC_VIEW].get("now", (0, None))
+    titles = seen.result() if seen and seen.done() and not seen.cancelled() and not seen.exception() else ""
+    return list(dict.fromkeys(names + codes[:4] + names_in(recent, 14) + in_titles(titles) + EXPECTED + app[MEMORY].names()))[:56]
+
+
+def in_titles(tabs: str) -> list[str]:
+    """Names in the titles of the open tabs: “go to the Argos tab” was heard as “Argus”."""
+    found = re.findall(r"\b(?:[A-Z][a-z]{3,}|[A-Z]{2,5}\d*)\b", tabs)
+    return [word for word in dict.fromkeys(found) if word not in ("TABS", "Google", "Search", "Home", "Page", "This", "That", "With", "From", "Your")][:14]
 
 
 async def listen(request: web.Request) -> web.WebSocketResponse:
@@ -1311,6 +1324,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
     through_ear = request.query.get("mic") == "ear"
     webcam, page, worn = request.query.get("mic") in ("pi", "ear"), request.query.get("page", ""), bool(request.get("glasses")) and request.query.get("mic") != "pendant"
 
+    told: dict = {"view": None}  # the list of tabs whose names the ears know
     through, talk = {"now": ""}, {"on": request.query.get("waits") != "1"}  # which microphone, and are you talking with it here?
 
     def owner() -> dict:
@@ -1359,7 +1373,9 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 if request.query.get("waits") != "1" and has_floor(request.app, page):
                     request.app[SHOW].hears(message["partial"])
                 if request.app[MAC].connected and lines[line] not in ("waits", "phone"):
-                    look_at_mac(request.app)
+                    if (view := look_at_mac(request.app)) is not told["view"]:
+                        told["view"] = view
+                        view.add_done_callback(lambda _: ears.connected and ears.send(number, {"names": expected_words(request.app)}))
             elif "final" in message:
                 if (voice := message.pop("worn", None)) and worn:
                     recordings.learn_worn(voice)

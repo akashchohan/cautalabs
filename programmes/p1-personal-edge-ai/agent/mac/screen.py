@@ -239,7 +239,7 @@ class Screen:
             self._approach(spot)
         if action == "scroll":
             way = job.get("way") or "down"
-            step = 600 * max(1, min(10, int(job.get("times") or 1)))
+            step = int(600 * max(0.3, min(10, float(job.get("times") or 1))))
             far = {"down": step, "up": -step, "top": -60000, "bottom": 60000, "right": step, "left": -step}[way]
             return self._hands("scroll", **place, far=far, across=way in ("left", "right"))
         if not place:
