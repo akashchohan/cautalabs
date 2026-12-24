@@ -162,3 +162,13 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
   6. Every model, voice and sound that ships may be redistributed, and its licence is listed.
   7. No personal data, names or addresses in the build. Tested by five people first.
 - **Order:** silent speech first (gate 2027-01-31). Windows and Linux only after the Mac beta is stable.
+
+### D-024 · 2026-12-24 · Cauta gets a computer of its own ("Cauta's room")
+- **What:** a separate Linux desktop that only Cauta uses. The core stays on the Pi and controls it. The pendant, phone and page show it and send Yes or No.
+- **Where:** first a virtual machine on the Mac, because snapshots undo any mistake. The free Jetson is the always-on option later, once its ownership is confirmed. Never a company machine.
+- **Inside:** full freedom to install, delete, browse, run code and break things, without asking.
+- **At the walls:** no shared folders, clipboard, passwords or accounts of the owner; internet, but no access to the home network; its own accounts; a disk and time limit; every step recorded. Files leave only through one outbox folder.
+- **Still needs a yes:** paying, posting or messaging people, creating accounts, moving anything out.
+- **Learning:** after a task works, Cauta saves the steps as a tested skill and uses it next time. This is a growing skill library, not training of the model.
+- **Measure:** 30 tasks, three rounds from a clean snapshot: success, steps and time with and without saved skills.
+- **Order:** after the first silent-speech recordings.
