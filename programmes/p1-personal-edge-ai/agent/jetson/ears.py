@@ -14,11 +14,14 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
 import wave
+import weakref
+from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from difflib import SequenceMatcher
@@ -28,6 +31,7 @@ import numpy as np
 import onnxruntime
 import sherpa_onnx
 from echo import Echo
+from tune import Tune
 
 MODELS = Path(os.environ.get("CAUTA_EARS_MODELS") or Path(__file__).with_name("models"))
 RATE = 16000
@@ -61,7 +65,7 @@ SAME_VOICE, MAYBE_SAME = 0.3, 0.26
 # Through the glasses the owner reached only 0.28 and 0.33 in short sentences (2026-12-23). But the glasses know who speaks:
 # the Even app marks sound from the wearer, and a press of the ring says that the next sentence is meant for Cauta.
 WORN_VOICE, WORN_LEARNS = 0.22, 0.2
-ORDER_SECONDS = 8  # an order for the music is short
+SONG_SECONDS = 4  # a singer never pauses, so the careful reader looks at the last seconds again and again
 CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a stranger must know the name as well
 # While Cauta speaks, its own voice can come back through the microphone. So every 0.13 s the last 0.7 s are compared
 # with the owner. Measured: Cauta alone stays below 0.25 in 95% of the looks and below 0.37 in 99%; the owner talking over
@@ -275,6 +279,54 @@ def with_name(text: str) -> str:
     return AFTER_PAUSE.sub(r"\1Cauta", CALLS.sub(r"\1Hey Cauta", text))
 
 
+_playing = [0.0, False]
+
+
+def mac_plays() -> bool:
+    """Does a browser or a player on this Mac make sound now? Asked at most every 3 seconds."""
+    if time.monotonic() - _playing[0] > 3:
+        _playing[:] = time.monotonic(), False
+        if shutil.which("pmset"):
+            told = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True, errors="replace").stdout
+            _playing[1] = bool(re.search(r'named: "Playing audio"|\((?:Spotify|Music|VLC)\)', told))
+    return _playing[1]
+
+
+class Song:
+    """What the players on this Mac play just now, from the small app in mac/song. It runs only while something plays."""
+
+    program = Path("/Applications/Cauta Song.app/Contents/MacOS/CautaSong")
+
+    def __init__(self):
+        self.places: weakref.WeakSet[Listener] = weakref.WeakSet()
+        if self.program.exists():
+            threading.Thread(target=self._work, daemon=True).start()
+
+    def _work(self) -> None:
+        while True:
+            if self.places and mac_plays():
+                self._follow()
+            time.sleep(3)
+
+    def _follow(self) -> None:
+        with subprocess.Popen([self.program], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            at, quiet = 0.0, 0
+            while piece := process.stdout.read(3200):
+                sound, now = as_sound(piece), time.monotonic() * RATE
+                if abs(now - at) > RATE / 2:  # the first piece, or it stood still
+                    at = now
+                    self._tell(None, 0)
+                self._tell(sound, int(at))
+                at += len(sound)
+                quiet = quiet + 1 if np.abs(sound).max() < 1e-4 else 0
+                if quiet > 200 and not mac_plays():
+                    process.terminate()
+
+    def _tell(self, sound: np.ndarray | None, at: int) -> None:
+        for place in list(self.places):
+            place.songs.append((sound, at))
+
+
 def order_in(text: str) -> str:
     """The last order for the music in it, in the words the Pi knows."""
     found = [(match.start(), order) for orders in (ORDERS, NAMED_ORDERS) for order, way in orders.items() for match in way.finditer(text)]
@@ -299,6 +351,7 @@ class Listener:
     """One open microphone. hear() takes sound and returns what is worth telling the page."""
 
     testing = False  # the voice test: tell everything that was heard, also what would be ignored
+    song_of_mac: Song  # set when the ears start
     called: frozenset[str] = frozenset()  # how the owner's own way of saying its name is misheard, from the voice test
 
     def __init__(self, models: Models):
@@ -336,6 +389,11 @@ class Listener:
         self.near: np.ndarray | None = None  # the owner's voice through this microphone, learned while they talk
         self.worn = self.pressed = False  # the microphone sits in the owner's glasses; they pressed, and this is the first sentence
         self.role, self.roles = "", {"self": 0, "other": 0}  # who speaks now, says the Even app, and how much of this sentence
+        self.song: Future | None = None  # the careful reader, looking for an order over a song
+        self.noted = 0
+        self.sung, self.named = 0, 0  # when it last looked, and how many looks in a row held the name without an order
+        self.songs: deque[tuple[np.ndarray | None, int]] = deque(maxlen=100)  # what the Mac's players just played
+        self.tune, self.ahead, self.useless = Tune(), None, 0  # takes that out. ahead: this Mac's clock less the microphone's
         self.later: Callable[[dict], None] | None = None  # set while a whole talk is written down, whoever speaks
 
     def write_down(self, later: Callable[[dict], None]) -> None:
@@ -466,6 +524,7 @@ class Listener:
     def hear(self, sound: np.ndarray) -> list[dict]:
         news = []
         self.arrived += len(sound)
+        sound = self._without_song(sound)
         if self.offset is not None:
             sound = self.echo.take_out(sound, self.arrived - self.offset)
             if self.closed:
@@ -527,13 +586,56 @@ class Listener:
                 news.append({"partial": stop[0].strip() if stop else text})
             elif not self.closed and not self.speaking and not self.worn and not self.later and (order := order_in(text)):
                 news += self._ordered(order)
-        return news
+        return news + self._over_a_song()
+
+    def _without_song(self, sound: np.ndarray) -> np.ndarray:
+        """Takes the music of this Mac out, so the owner is heard over it. A microphone in another room does not change."""
+        ahead = int(time.monotonic() * RATE) - self.arrived
+        if self.ahead is None or abs(ahead - self.ahead) > RATE / 2:  # the first piece, or some were lost
+            self.ahead = ahead
+            self.tune.again()
+        while self.songs:
+            song, at = self.songs.popleft()
+            if song is None:
+                self.tune.again()
+            else:
+                self.tune.play(at, song)
+        if not self.tune.told:
+            return sound
+        rest = self.tune.take_out(sound, self.arrived + self.ahead)
+        self.useless = self.useless + len(sound) if self.tune.late and self.tune.gain < 1 else 0
+        if self.useless > 8 * RATE:  # it took nothing out: look again for how late the room gives it back
+            self.useless = 0
+            self.tune.again()
+        if self.arrived - self.noted > 60 * RATE and self.tune.late and self.tune.gain > 1:
+            self.noted = self.arrived
+            logging.info("The song is %.0f dB softer in the microphone", self.tune.gain)
+        return rest
+
+    def _over_a_song(self) -> list[dict]:
+        """While somebody sings on this Mac: did the owner say something for Cauta meanwhile?"""
+        if self.stream is None or not self.other or self.closed or self.speaking or self.worn or self.later or self.learning or self.testing or not self.models.reader:
+            self.song, self.named = None, 0
+            return []
+        if self.song and self.song.done():
+            looked, self.song = self.song, None
+            text = "" if looked.cancelled() or looked.exception() else with_name(looked.result())
+            if order := order_in(text):
+                return self._ordered(order)
+            self.named = self.named + 1 if calls(text) else 0
+            if self.named > 1:  # an order would have followed by now
+                return self._ordered("")
+        if not self.song and self.heard - self.sung > RATE and self._speech() > SURE_SECONDS and mac_plays():
+            self.sung = self.heard
+            self.song = self.models.reader.start(self._sound()[-SONG_SECONDS * RATE :], ["Cauta"])
+        return []
 
     def _ordered(self, order: str) -> list[dict]:
-        logging.info("Over the music: %s", order)
+        logging.info("Over the music: %s", order or "its name")
         self._drop_reading()
+        self.song, self.named = None, 0
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
-        return [{"final": f"Hey Cauta, {order}", "alike": 0.0}]
+        return [{"final": f"Hey Cauta, {order}" if order else "Hey Cauta", "alike": 0.0}]
 
     def done(self) -> list[dict]:
         """They pressed: what was said so far is the whole sentence, because a noisy place never gets quiet."""
@@ -612,6 +714,8 @@ class Listener:
     def _missed(self, sound: np.ndarray) -> str:
         """The quick model misses a lone "Stop", and Hindi. The careful one hears them, but believe only that."""
         text = ""
+        if self.other and self._speech() > 3 * SONG_SECONDS:
+            return ""  # a song without words. Reading all of it would keep everybody waiting
         if self.models.reader and not self.learning:
             try:
                 self.reading = self.reading or self.models.reader.start(sound, self.names)
@@ -705,9 +809,9 @@ class Listener:
             if unsure and not (facts["alike"] >= CALLED_VOICE and (self._own_call(text) or self._is_called(text, sound) or self._name_in(sound))):
                 where = f", glasses {self.roles}" if self.worn else ""
                 logging.info("Someone else spoke, alike %.2f, loudness %.4f%s", facts["alike"], np.sqrt(np.mean(sound**2)), where)
-                if not self.worn and self.models.reader and self._speech() < ORDER_SECONDS:  # the careful reader hears more over a song
+                if not self.worn and self.models.reader and mac_plays():
                     try:
-                        if order := order_in(with_name(self.models.reader.start(sound, self.names).result(timeout=READER_SECONDS))):
+                        if order := order_in(with_name(self.models.reader.start(sound[-SONG_SECONDS * RATE :], ["Cauta"]).result(timeout=READER_SECONDS))):
                             return self._ordered(order)
                     except Exception:
                         pass  # too slow, or it failed
@@ -757,6 +861,7 @@ def serve(models: Models) -> None:
                     continue
                 if number not in listeners:
                     listeners[number] = Listener(models)
+                    Listener.song_of_mac.places.add(listeners[number])
                 if "owner" in message:  # the Pi keeps the owner's voice and sends it for each microphone
                     listeners[number].owner = np.array(message["owner"]) if message["owner"] else None
                     listeners[number].near = np.array(message["near"]) if message.get("near") else None
@@ -819,5 +924,6 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--try"]:
         try_file(everything, sys.argv[2])
     else:
+        Listener.song_of_mac = Song()
         logging.info("The ears are ready")
         serve(everything)

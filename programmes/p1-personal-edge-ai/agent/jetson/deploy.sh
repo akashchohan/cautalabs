@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 JETSON="${CAUTA_JETSON:-cauta@jetson}"
 PI="${CAUTA_PI:-cauta@rasp5}"
 
-rsync -a ears.py echo.py ears.service get-models.sh "$JETSON:ears/"
+rsync -a ears.py echo.py tune.py ears.service get-models.sh "$JETSON:ears/"
 ssh "$JETSON" 'bash -s' <<'REMOTE'
 set -euo pipefail
 cd ~/ears && mkdir -p ~/.config/systemd/user
