@@ -154,7 +154,7 @@ function draw(element, text) {
   text.split(/(```[^\n]*\n[\s\S]*?(?:```|$))/).forEach((part, i) => {
     if (i % 2 === 0) return writeLines(element, part);
     const [, kind, inside, end] = part.match(/^```([^\n]*)\n([\s\S]*?)(```|$)$/);
-    element.append((kind.trim() === "chart" && charts.draw(inside, !!end)) || code(inside.trimEnd()));
+    element.append((/^(chart|map|quiz|try|steps|stats|line|bar|donut)$/.test(kind.trim()) && charts.draw(inside, !!end)) || code(inside.trimEnd()));
   });
 }
 function code(text) {
@@ -244,6 +244,17 @@ function finishTurn(turn, command, trip) {
   const { words: answerWords, sources, next } = split(command.result?.text ?? "Saved before Cauta could act on commands.");
   write(answer, answerWords);
   if (picture) answer.prepend(picture);
+  const work = command.result?.node === "computer" && command.result.reason?.match(/^Job (\d+) /)?.[1];
+  if (work) { // Cauta's own computer finished something: its name, how the screen looked, the result
+    turn.classList.add("from-work");
+    turn.children[0].textContent = command.text.replace(/^\(From my own computer\) /, "");
+    const screen = make("img", "photo");
+    screen.alt = "Its screen at the end";
+    screen.loading = "lazy";
+    screen.addEventListener("error", () => screen.remove());
+    screen.src = `/own/screen/${work}`;
+    if (answer.firstElementChild) answer.firstElementChild.after(screen); else answer.append(screen); // what it says comes first
+  }
   if (sources.length) {
     const cards = make("div", "sources");
     for (const [title, address] of sources) {
@@ -321,10 +332,33 @@ function answerTools(turn, command) {
     speak.lastChild.textContent = on ? "Stop" : "Speak";
   };
   const copy = tool("i-copy", "Copy", () => copyText(unspoken(command.result.text), copy));
-  row.append(speak, copy);
+  const pass = tool("i-send", "Send to", () => passOn(split(command.result.text).words, pass));
+  row.append(speak, copy, pass);
   row.append(tool("i-again", "Again", () => busy || sendNext(command.text, false, null, turn), "again"));
   return row;
 }
+
+// From here to another of your devices: the glasses show it, the Mac and the iPhone keep it on the clipboard.
+async function passOn(words, button) {
+  const menu = byId("pass-menu"), label = button.lastChild, here = button.getBoundingClientRect();
+  const list = (await (await ask("/devices")).json()).filter(one => ["glasses", "phone", "mac"].includes(one.kind));
+  menu.replaceChildren(...list.map(one => {
+    const choice = tool(`i-${one.kind}`, one.name, async () => {
+      menu.hidePopover();
+      label.textContent = "Sending";
+      try { await ask(`/send/${one.kind === "phone" ? "iphone" : one.kind}`, { method: "POST", body: JSON.stringify({ words: aloudAndMore(words) }) }); label.textContent = "Sent"; }
+      catch (error) { label.textContent = error.message.slice(0, 60); }
+      setTimeout(() => (label.textContent = "Send to"), 2500);
+    });
+    choice.disabled = !one.here;
+    choice.append(make("small", "", one.here ? { glasses: "shows it", phone: "on its clipboard", mac: "on its clipboard" }[one.kind] : one.help));
+    return choice;
+  }));
+  menu.showPopover();
+  menu.style.left = `${Math.max(12, Math.min(innerWidth - menu.offsetWidth - 12, here.left))}px`;
+  menu.style.top = `${here.bottom + menu.offsetHeight + 12 > innerHeight ? here.top - menu.offsetHeight - 6 : here.bottom + 6}px`;
+}
+const aloudAndMore = text => unspoken(text).replace(/```[\s\S]*?(?:```|$)/g, "").replace(/^\s*-{3,}\s*$/gm, "").replace(/\n{3,}/g, "\n\n").trim(); // drawings stay here
 
 document.querySelector("main").addEventListener("scroll", event => {
   const { scrollTop, scrollHeight, clientHeight } = event.target;
@@ -1385,6 +1419,7 @@ function listenForNews() {
     const news = JSON.parse(data), { text, due, missed } = news;
     if (news.choices) return follow(news.choices);
     if (news.chat) return catchUp();
+    if (news.job) return showWork(news.job);
     const card = make("div", "reminder"), words = make("span", "", text), svg = CHECK.cloneNode(true);
     words.append(make("small", "", `${missed ? "While you were away, " : ""}${new Date(due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`));
     card.append(svg, words);
@@ -1871,7 +1906,7 @@ function showTheme(theme = localStorage.getItem("theme") ?? "auto") {
   const light = theme === "light" || (theme === "auto" && systemLight.matches);
   for (const page of [document, apart?.document]) if (page) page.documentElement.dataset.theme = theme;
   ring.light = light;
-  document.querySelector('meta[name="theme-color"]').content = light ? "#f5f6f8" : "#000000";
+  document.querySelector('meta[name="theme-color"]').content = light ? "#f7f8f7" : "#0b0d0c";
   byId("theme-button").querySelector("use").setAttribute("href", light ? "#i-moon" : "#i-sun");
   byId("theme-button").title = light ? "Switch to dark" : "Switch to light";
   byId("theme-button").onclick = () => showTheme(light ? "dark" : "light");
@@ -2135,7 +2170,7 @@ async function showGlance() {
 function howIs(one) {
   const until = one.until && new Date(one.until * 1000), hours = until && (until - Date.now()) / 3600000;
   return [one.charging ? "charging" : until && hours > 0 ? hours > 20 ? "lasts more than a day" : `until about ${until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "",
-    one.at && Date.now() / 1000 - one.at > 1200 ? `at ${new Date(one.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "", one.about].filter(Boolean).join(", ");
+    one.at && one.percent != null && Date.now() / 1000 - one.at > 1200 ? `at ${new Date(one.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "", one.about].filter(Boolean).join(", ");
 }
 async function showDevices() {
   const list = await (await ask("/devices")).json();
@@ -2144,7 +2179,7 @@ async function showDevices() {
     row.innerHTML = `<svg><use href="#i-${{ ear: "mic" }[one.kind] ?? one.kind}"/></svg><b></b><span></span><small></small>`;
     row.children[1].textContent = one.name;
     row.children[2].textContent = one.percent != null ? `${one.percent}%` : "";
-    row.children[3].textContent = howIs(one);
+    row.children[3].textContent = [howIs(one), one.help].filter(Boolean).join(". ");
     if (one.percent != null) { row.style.setProperty("--much", `${one.percent}%`); row.append(make("i", one.percent <= 20 && !one.charging ? "low" : "")); }
     else row.classList.toggle("away", one.on === false || !("on" in one));
     return row;
@@ -2153,8 +2188,8 @@ async function showDevices() {
 }
 
 let glanced = "";
-function drawGlance({ weather, lamp: light, reminder, diary, idea, batteries = [] }) {
-  const looks = JSON.stringify([weather, light, reminder, diary, idea, batteries]);
+function drawGlance({ learn, weather, lamp: light, reminder, diary, idea, batteries = [] }) {
+  const looks = JSON.stringify([learn, weather, light, reminder, diary, idea, batteries]);
   if (looks === glanced) return;
   glanced = looks;
   const facts = [];
@@ -2173,6 +2208,7 @@ function drawGlance({ weather, lamp: light, reminder, diary, idea, batteries = [
     fact.style.setProperty("--lamp", light.on ? light.look ?? LAMPS[light.colour] ?? "#ffd9a0" : "transparent");
   }
   for (const one of batteries) add(`i-${one.kind}`, `${one.percent}%`, [one.name, howIs(one)].filter(Boolean).join(", "), () => byId("open-settings").click());
+  if (learn) add("i-learn", `${learn.due} ${learn.due === 1 ? "card" : "cards"}`, "To remember today", () => byId("open-learning").click());
   if (reminder) add("i-clock", new Date(reminder.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), reminder.text, () => showLive(true));
   if (diary) add("i-diary", diary.minutes < 60 ? `${diary.minutes} min` : `${Math.floor(diary.minutes / 60)} h ${diary.minutes % 60} min`, "At your Mac today", () => openMemory(`diary/${new Date().toLocaleDateString("sv")}.md`));
   if (idea) add("i-work", "For today", idea.text, () => busy || sendNext(`You suggested for today: ${idea.text} Help me with that.`));
@@ -2359,9 +2395,15 @@ async function seeOwn() {
 }
 function ownJob(job) {
   const row = make("article", `job ${job.state}`), top = make("div", "", ""), stop = make("button", "", "Stop");
-  top.append(make("b", "", job.title), make("small", "", `${STATES[job.state]}${job.steps ? `, ${job.steps} steps` : ""}`));
+  const busy = ["working", "asks"].includes(job.state), long = job.began ? Math.round(((job.ended ? new Date(job.ended) : new Date()) - new Date(job.began)) / 1000) : 0;
+  top.append(make("b", "", job.title), make("small", "", [STATES[job.state], job.steps && `${job.steps} steps`, long && (long < 90 ? `${long} s` : `${Math.round(long / 60)} min`)].filter(Boolean).join(", ")));
   row.append(top);
-  if (job.doing) row.append(make("p", "", job.doing));
+  if (job.state === "asks") row.append(make("p", "", job.doing));
+  else if (busy) { // what it does, step by step, the newest last
+    const list = make("ol", "way");
+    list.append(...(job.log.length ? job.log.slice(-6) : [["", job.doing]]).map(([, what]) => make("li", "", what)));
+    row.append(list);
+  }
   if (job.state === "asks") {
     const form = make("form"), box = make("input");
     box.placeholder = "Your answer";
@@ -2374,10 +2416,11 @@ function ownJob(job) {
     stop.addEventListener("click", () => post(`/own/jobs/${job.id}/stop`).finally(showOwn));
     row.append(stop);
   } else if (job.result) {
-    const more = make("details"), words = make("div", "prose");
-    more.append(make("summary", "", "Result"), words);
-    draw(words, job.result);
-    row.append(more);
+    const [short, ...rest] = job.result.split(/^---$/m), first = make("div", "prose"), more = make("details"), words = make("div", "prose");
+    draw(first, short.trim());
+    row.append(first);
+    if (rest.length) { more.append(make("summary", "", "Details"), words); draw(words, rest.join("---").trim()); row.append(more); }
+    if (job.private) row.append(make("small", "", "It read files from your Mac. Its internet was closed meanwhile, and it kept nothing."));
   }
   return row;
 }
@@ -2386,6 +2429,127 @@ function ownSkills(skills) {
   box.append(make("summary", "", `What it has learned (${skills.length})`), ...skills.map(([name, when]) => { const line = make("p"); line.append(make("b", "", name.replaceAll("-", " ")), ` ${when}`); return line; }));
   return box;
 }
+/* ---- Learn: questions from your lessons come back at the right moment. No model works here, so it costs nothing. ---- */
+
+let school = { due: [], topics: [] };
+async function showLearning(state) {
+  school = state ?? await (await ask("/learn")).json();
+  const [card] = school.due, stage = byId("learn-card");
+  if (card) {
+    const flip = make("button", "flip"), front = make("div", "", ""), back = make("div", "", "");
+    front.append(make("small", "", card.topic), make("strong", "", card.question), make("small", "", "Say it to yourself, then tap"));
+    back.append(make("small", "", card.question), make("strong", "", card.answer));
+    flip.append(front, back);
+    flip.setAttribute("aria-label", `${card.question} Tap for the answer.`);
+    const how = make("div", "how"), no = make("button", "", "Not yet"), yes = make("button", "main", "I knew it");
+    how.inert = true;
+    how.append(no, yes);
+    flip.addEventListener("click", () => { const open = flip.classList.toggle("open"); how.inert = false; how.classList.add("ready"); flip.setAttribute("aria-label", open ? card.answer : card.question); });
+    for (const [button, word] of [[no, "again"], [yes, "knew"]]) button.addEventListener("click", async () => {
+      how.inert = true;
+      flip.classList.add(word);
+      const [reply] = await Promise.all([post(`/learn/${card.id}/${word}`), new Promise(done => setTimeout(done, 320))]);
+      showLearning(reply);
+    });
+    stage.replaceChildren(flip, how);
+  } else {
+    const when = school.next && new Date(school.next);
+    stage.replaceChildren(make("p", "calm", !school.topics.length ? "Ask me to teach you something. The questions at its end wait here and come back after 1, 3, 7 and more days, just before you would forget them." : `Nothing to repeat now.${when ? ` The next cards come on ${when.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}.` : ""}`));
+  }
+  byId("learn-count").textContent = school.due.length ? `${school.due.length} to go` : "";
+  byId("learn-topics").replaceChildren(...school.topics.map(topic => {
+    const row = make("button", "topic"), bar = make("i");
+    bar.style.setProperty("--done", `${Math.round(topic.known / topic.cards * 100)}%`);
+    row.append(make("b", "", topic.name), make("small", "", `${topic.known} of ${topic.cards} learned`), bar);
+    row.addEventListener("click", () => { byId("school").close(); busy || sendNext(`Let's go on with ${topic.name}. Take me one step further.`); });
+    return row;
+  }));
+}
+byId("open-learning").addEventListener("click", () => { byId("school").showModal(); showLearning().catch(() => {}); });
+byId("learn-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const box = byId("learn-words"), what = box.value.trim();
+  if (!what || busy) return;
+  box.value = "";
+  byId("school").close();
+  sendNext(`Teach me: ${what}`);
+});
+
+/* ---- A drop of glass glides over the menu and magnifies what is under it: inside it lies a larger copy of the menu. ---- */
+
+if (matchMedia("(hover: hover)").matches) {
+  const rail = document.querySelector(".rail"), drop = make("div", "drop"), copy = make("div", "places"), GROWS = 1.17;
+  drop.append(copy);
+  drop.inert = true;
+  rail.append(drop);
+  const buttons = [...rail.querySelectorAll(":scope > .places button")];
+  const place = button => { const a = button.getBoundingClientRect(), b = rail.getBoundingClientRect(); return { x: a.left - b.left - rail.clientLeft + rail.scrollLeft, y: a.top - b.top - rail.clientTop + rail.scrollTop, wide: a.width, high: a.height }; };
+  const refill = () => copy.replaceChildren(...buttons.filter(button => button.offsetParent).map(button => {
+    const twin = button.cloneNode(true), { x, y, wide, high } = place(button);
+    twin.removeAttribute("id");
+    Object.assign(twin.style, { position: "absolute", margin: 0, left: `${x}px`, top: `${y}px`, width: `${wide}px`, height: `${high}px` });
+    return twin;
+  }));
+  const to = button => {
+    const { x, y, wide, high } = place(button), fresh = !drop.classList.contains("on");
+    if (fresh) { refill(); drop.classList.add("still"); }
+    Object.assign(drop.style, { width: `${wide}px`, height: `${high}px`, transform: `translate(${x}px, ${y}px)` });
+    // Both move with the same curve, so the copy stays exactly over the menu while the glass glides. In a wide menu it grows from the left.
+    const middle = wide > 120 ? 26 : wide / 2;
+    copy.style.transform = `translate(${middle - (x + middle) * GROWS}px, ${high / 2 - (y + high / 2) * GROWS}px) scale(${GROWS})`;
+    if (fresh) { drop.offsetWidth; drop.classList.remove("still"); }
+    drop.classList.add("on");
+  };
+  const away = () => drop.classList.remove("on");
+  for (const button of buttons) {
+    button.addEventListener("pointerenter", event => event.pointerType === "mouse" && to(button));
+    button.addEventListener("focus", () => button.matches(":focus-visible") && to(button));
+    button.addEventListener("blur", away);
+  }
+  rail.addEventListener("pointerleave", away);
+  rail.addEventListener("pointerover", event => { if (!event.target.closest(".places")) away(); });
+  rail.addEventListener("scroll", away, { passive: true });
+}
+
+// Above the box, wherever you chat: its screen and its steps, this minute.
+let workNow = null, workLooks = 0;
+function showWork(job) {
+  const card = byId("work"), busy = job && ["working", "asks"].includes(job.state);
+  if (job && !busy && workNow && job.id !== workNow.id) return; // another job was stopped or is waiting
+  if (!busy) workNow = null;
+  else {
+    const log = job.log ?? [...(workNow?.id === job.id ? workNow.log : []), ...(job.doing ? [["", job.doing]] : [])];
+    workNow = { ...job, log: log.filter((step, i) => step[1] !== log[i - 1]?.[1]).slice(-60) };
+    card.classList.toggle("asks", job.state === "asks");
+    card.querySelector("b").textContent = job.title;
+    card.querySelector("small").textContent = job.doing || "Beginning";
+    card.querySelector(".way").replaceChildren(...workNow.log.slice(-4).map(([, what]) => make("li", "", what)));
+  }
+  const was = card.hidden;
+  card.hidden = !busy;
+  if (was !== card.hidden) { clearTimeout(workLooks); for (const image of card.querySelectorAll("img")) image.hidden = true; if (busy) lookAtWork(); }
+}
+async function lookAtWork() {
+  if (!workNow) return;
+  const picture = document.hidden || byId("own").open ? null : await ask("/own/picture").then(reply => reply.blob()).catch(() => null);
+  if (picture && workNow) {
+    const [small, large] = byId("work").querySelectorAll("img"), old = large.src, address = URL.createObjectURL(picture);
+    for (const image of [small, large]) { image.src = address; image.hidden = false; }
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+  }
+  workLooks = setTimeout(lookAtWork, 3000);
+}
+function foldWork(open) { byId("work").classList.toggle("open", open); byId("work-fold").setAttribute("aria-expanded", open); }
+foldWork((localStorage.getItem("work-open") ?? (innerWidth > 900 ? "yes" : "no")) === "yes");
+byId("work-fold").addEventListener("click", () => { const open = !byId("work").classList.contains("open"); localStorage.setItem("work-open", open ? "yes" : "no"); foldWork(open); });
+byId("work-open").addEventListener("click", () => byId("open-own").click());
+byId("work-stop").addEventListener("click", () => workNow && post(`/own/jobs/${workNow.id}/stop`).catch(() => {}));
+new ResizeObserver(() => { // the chat ends above it
+  const page = document.querySelector("main"), low = page.scrollHeight - page.scrollTop - page.clientHeight < 60;
+  document.body.style.setProperty("--work", `${byId("work").offsetHeight}px`);
+  if (low) page.scrollTop = 1e9;
+}).observe(byId("work"));
+ask("/own/jobs").then(reply => reply.json()).then(jobs => showWork(jobs.find(job => ["working", "asks"].includes(job.state)))).catch(() => {});
 byId("open-own").addEventListener("click", () => { byId("own").showModal(); showOwn(); });
 byId("own-form").addEventListener("submit", event => {
   event.preventDefault();

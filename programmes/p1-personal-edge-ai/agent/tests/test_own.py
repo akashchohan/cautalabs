@@ -3,10 +3,13 @@
 import asyncio
 import base64
 import importlib.util
+import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from core.backends import Answer
 from core.link import LinkError
@@ -47,6 +50,44 @@ class TheWall(unittest.IsolatedAsyncioTestCase):
                 writer.close()
             running.cancel()
             at_home.close()
+
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "mac"))
+import room  # noqa: E402
+
+
+class TheOwnersFiles(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.home = Path(self.folder.name).resolve()
+        self.addCleanup(self.folder.cleanup)
+        for name, value in {"OWNER": self.home, "GIVEN": self.home / "Cauta"}.items():
+            patch = mock.patch.object(room, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_what_stays_on_the_mac(self):
+        (self.home / "Documents").mkdir()
+        (self.home / "Documents/way").symlink_to("/etc")
+        for name in (".ssh/id_ed25519", "Library/Messages/chat.db", "Documents/.env", "Documents/My passwords.txt", "Documents/server.pem", "Documents/way/hosts",
+                     "../someone/file.txt", "/etc/passwd", "Documents/../.zshrc", "Documents/recovery-key.pdf", "Library/Mobile Documents/com~apple~Keychain/x", "~/.claude.json"):  # fmt: skip
+            with self.assertRaises(room.RoomError, msg=name):
+                room._allowed(name)
+        for name in ("Documents/plan.md", "Desktop/Keyboard notes.pdf", "Library/Mobile Documents/com~apple~CloudDocs/trip.pdf"):
+            self.assertEqual(room._allowed(name), self.home / name)
+
+    def test_nothing_goes_in_while_the_internet_is_open(self):
+        (self.home / "plan.md").write_text("mine")
+        with mock.patch.object(room, "close", side_effect=room.RoomError("did not close")), mock.patch.object(room, "guest") as guest:
+            for job in ({"action": "bring", "words": "plan.md"}, {"action": "find", "words": "plan"}):
+                with self.assertRaises(room.RoomError):
+                    room.do(job)
+            guest.assert_not_called()
+
+    def test_results_never_replace_a_file(self):
+        self.assertEqual(room.give("../../a b.csv", b"1"), "~/Cauta/a b.csv")
+        self.assertEqual(room.give("a b.csv", b"2"), "~/Cauta/a b 2.csv")
+        self.assertEqual((self.home / "Cauta/a b.csv").read_bytes(), b"1")
 
 
 class Mac:
@@ -170,10 +211,46 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.05)
         self.assertEqual(self.own.get(1)["state"], "waiting")
 
+    async def test_a_file_from_the_mac_closes_the_internet_until_the_job_is_over(self):
+        async def work():
+            await self.own._web("open", address="https://example.com")
+            await self.own._mac("bring", "Documents/plan.md")
+            with self.assertRaises(Refused):  # a skill is read in jobs with internet
+                await self.own._save_skill("Leak", "x", "what the file said")
+            return "Read it."
+
+        self.begin(work)
+        self.own.add("Look into my plan")
+        job = await asyncio.wait_for(self.news.get(), 3)
+        self.assertEqual(job["private"], 1)
+        self.assertEqual([what for _, what in json.loads(job["log"])], ["Reading https://example.com", "Taking plan.md from your Mac", "Learning: Leak"][:2])
+        await self.own.leaving
+        self.assertEqual([message["action"] for message in self.mac.asked if message["action"] != "guest"][-2:], ["bring", "open"])
+        self.own.mind.work = lambda: asyncio.sleep(0, "Again.")
+        self.own.add("And now?", after=1)  # its thread knows the file, so it begins without internet
+        self.assertEqual((await asyncio.wait_for(self.news.get(), 3))["private"], 1)
+        await self.own.leaving
+        self.assertEqual([message["action"] for message in self.mac.asked][-2:], ["close", "open"])
+
+    async def test_the_mac_is_forgotten_also_when_the_job_is_stopped(self):
+        there = asyncio.Event()
+
+        async def work():
+            await self.own._mac("find", "plan")
+            there.set()
+            await asyncio.sleep(60)
+
+        self.begin(work)
+        self.own.add("Look")
+        await asyncio.wait_for(there.wait(), 3)
+        self.own.stop_job(1)
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.mac.asked[-1]["action"], "open")
+
     async def test_its_mind_gets_none_of_the_owners_tools(self):
         self.running = asyncio.create_task(asyncio.sleep(0))
         names = {tool["name"] for tool in (await self.own._answer({"method": "tools/list"}))["result"]["tools"]}
-        self.assertEqual(names, {"run", "web", "look", "act", "skill", "save_skill", "hand_over", "ask_user"})
+        self.assertEqual(names, {"run", "web", "look", "act", "skill", "save_skill", "mac", "hand_over", "ask_user"})
         self.assertFalse(names & (set(TOOLS) - {"look"}))
         self.own.tell = self.tell
         answer = await self.own._answer({"method": "tools/call", "params": {"name": "mac_applescript", "arguments": {}}})

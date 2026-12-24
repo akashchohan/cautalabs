@@ -15,7 +15,7 @@ struct WebCorner: View {
 
     var body: some View {
         ZStack {
-            Aurora(mood: .off)
+            Plain()
             Page(pi: cauta.pi, corner: corner, ready: { ready = true }, close: { dismiss() }).ignoresSafeArea().opacity(ready ? 1 : 0)
             if !ready { Ring(mood: .home, loud: 0).frame(width: 120, height: 120).transition(.opacity) }
             if !ready { // the pages have their own X once they are there

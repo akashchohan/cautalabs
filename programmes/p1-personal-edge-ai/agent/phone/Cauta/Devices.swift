@@ -5,6 +5,7 @@ struct Device: Identifiable {
     let kind: String, name: String, about: String
     let percent: Int?
     let on: Bool
+    var here = true // something can be sent to it now
     var id: String { name }
     var icon: String { ["glasses": "eyeglasses", "phone": "iphone", "ear": "mic.fill", "mac": "laptopcomputer", "pi": "cpu"][kind] ?? "circle" }
 
@@ -17,8 +18,8 @@ struct Device: Identifiable {
                 words.append(until.timeIntervalSinceNow > 20 * 3600 ? "lasts more than a day" : "until about \(until.formatted(date: .omitted, time: .shortened))")
             }
             if let at = (one["at"] as? Double).map(Date.init(timeIntervalSince1970:)), at.timeIntervalSinceNow < -1200 { words.append("at \(at.formatted(date: .omitted, time: .shortened))") }
-            if let about = one["about"] as? String { words.append(about) }
-            return Device(kind: kind, name: name, about: words.joined(separator: ", "), percent: (one["percent"] as? NSNumber)?.intValue, on: one["on"] as? Bool ?? (one["percent"] != nil))
+            if let about = one["about"] as? String, !about.isEmpty { words.append(about) }
+            return Device(kind: kind, name: name, about: [words.joined(separator: ", "), one["help"] as? String ?? ""].filter { !$0.isEmpty }.joined(separator: ". "), percent: (one["percent"] as? NSNumber)?.intValue, on: one["on"] as? Bool ?? (one["percent"] != nil), here: one["here"] as? Bool ?? false)
         }
     }
     @MainActor static var phone: Device {

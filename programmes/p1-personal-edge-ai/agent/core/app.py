@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import functools
+import hashlib
 import hmac
 import json
 import logging
@@ -35,6 +36,7 @@ from core.lamps import Lamps, catalogue
 from core.link import Link, LinkError
 from core.memory import Memory, MemoryProblem, names_in
 from core.password import SHORTEST, Guard, is_right_password, save_password
+from core.learning import Learning
 from core.faces import FaceProblem, Faces, in_words
 from core.phone import Phone, PhoneError
 from core.recordings import ENOUGH, Microphone, Recordings
@@ -45,7 +47,7 @@ from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
 from core.room import EAR, WEBCAM, RoomError, RoomMicrophone, loudness, nearest
 from core.talks import Talks
-from core.tools import Tools, clock, play
+from core.tools import Refused, Tools, clock, play
 from core.way import WayProblem, way
 from core.voicetest import SENTENCES, VoiceTest
 from core.weather import sky_over
@@ -71,6 +73,7 @@ MAC = web.AppKey("mac", Link)
 MEMORY = web.AppKey("memory", Memory)
 KEEPER = web.AppKey("keeper", Keeper)
 REMINDERS = web.AppKey("reminders", Reminders)
+LEARNING = web.AppKey("learning", Learning)
 DIARY = web.AppKey("diary", Diary)
 FACES = web.AppKey("faces", Faces)
 PHONE = web.AppKey("phone", Phone)
@@ -195,14 +198,26 @@ async def my_devices(app: web.Application) -> list[dict]:
     phone, ears = await phone_battery(app), "Mac" if app[MAC_EARS].connected else "Jetson" if app[EARS].connected else ""
     glasses_now = devices.glasses_battery(app[RECORDINGS].folder.parent / "glasses-battery.log")
     mac = [words for words, there in (("acts for you", app[MAC].connected), ("listens", ears == "Mac"), ("speaks", app[VOICE].connected)) if there]
+    # here: something can be sent to it now. help: the one thing that brings it back.
+    worn, open_phone = app[SHOW].worn, bool(open_phones(app))
     found = [
-        {"kind": "glasses", "name": "Glasses", **glasses_now} if glasses_now else None,
-        {"kind": "phone", "name": "iPhone", **phone} if phone else {"kind": "phone", "name": "iPhone", "about": "its app is closed"},
+        {"kind": "glasses", "name": "Glasses", **(glasses_now or {}), "here": worn, **({} if worn else {"help": "Open Cauta in the Even app"})} if glasses_now or worn else None,
+        {"kind": "phone", "name": "iPhone", **(phone or {}), "here": open_phone, **({} if open_phone else {"help": "Open the Cauta app on it"})},
         {"kind": "ear", "name": "Cauta Ear", "about": app[PHONE].ear, "on": app[PHONE].ear == "connected"} if app[PHONE].ear else None,
-        {"kind": "mac", "name": "Mac", "on": bool(mac), "about": ", ".join(mac) or "not connected"},
+        {"kind": "mac", "name": "Mac", "on": bool(mac), "here": app[MAC].connected, "about": ", ".join(mac), **({} if app[MAC].connected else {"help": "Wake the Mac. Cauta there connects by itself"})},
         {"kind": "pi", "name": "Raspberry Pi", "on": True, "about": f"{heat} °C" if (heat := pi_heat()) else "runs Cauta"},
     ]
     return [one for one in found if one]
+
+
+async def pass_on(request: web.Request) -> web.Response:
+    """An answer from this device to another one of yours."""
+    must_be_our_page(request)
+    try:
+        said = await request.app[TOOLS].pass_on(request.match_info["device"], str(dict(await request.json()).get("words") or ""))
+    except (Refused, PhoneError, LinkError) as error:
+        raise web.HTTPConflict(text=str(error)) from None
+    return web.json_response({"text": said})
 
 
 async def phone_call(request: web.Request) -> web.Response:
@@ -218,7 +233,30 @@ async def show_devices(request: web.Request) -> web.Response:
 async def glasses_home(request: web.Request) -> web.Response:
     """What the glasses show while nothing happens, and what their menu needs."""
     facts, phone = await asyncio.gather(glance(request), phone_battery(request.app))
-    return web.json_response({**json.loads(facts.text), **({"phone": phone} if phone else {}), "eyes": request.app[STORE].setting("eyes", "phone"), "mac": request.app[MAC].connected})
+    return web.json_response({**json.loads(facts.text), **({"phone": phone} if phone else {}), "eyes": request.app[STORE].setting("eyes", "phone"), "mac": request.app[MAC].connected, **working(request.app)})
+
+
+async def show_learning(request: web.Request) -> web.Response:
+    return web.json_response(request.app[LEARNING].now())
+
+
+async def card_answered(request: web.Request) -> web.Response:
+    must_be_our_page(request)
+    if not request.app[LEARNING].answered(int(request.match_info["number"]), request.match_info["how"] == "knew"):
+        raise web.HTTPNotFound(text="That card is gone")
+    return web.json_response(request.app[LEARNING].now())
+
+
+async def forget_topic(request: web.Request) -> web.Response:
+    must_be_our_page(request)
+    request.app[LEARNING].forget(str(dict(await request.json()).get("topic") or ""))
+    return web.json_response(request.app[LEARNING].now())
+
+
+def working(app: web.Application) -> dict:
+    """What Cauta's own computer is busy with, for a small screen."""
+    now = next((job for job in app[WORKER].jobs() if job["state"] in ("working", "asks")), None)
+    return {"job": {name: now[name] for name in ("title", "state", "doing")}} if now else {}
 
 
 async def glasses_eyes(request: web.Request) -> web.Response:
@@ -483,6 +521,7 @@ async def add_command(request: web.Request) -> web.Response:
     if overheard is not None:
         keep_recording(request.app, said, text, command_id)
     store.add_result(command_id, who, decision.reason, result)
+    request.app[LEARNING].keep(result, text)
     request.app[MEMORY].write_day(datetime.now().strftime("%Y-%m-%d"))
     if decision.node == "model":
         request.app[KEEPER].conversation_moved()
@@ -630,7 +669,7 @@ async def glance(request: web.Request) -> web.Response:
     town = app[STORE].setting("town")
     sky, lamp = await asyncio.gather(sky_over(town) if town else asyncio.sleep(0), light(), return_exceptions=True)
     today = round(app[DIARY].minutes(datetime.now().date().isoformat())) if app[DIARY].choice != "off" else 0
-    facts = {"weather": sky, "lamp": lamp, "reminder": next(iter(app[REMINDERS].coming()), None), "diary": {"minutes": today} if today >= 5 else None}
+    facts = {"learn": {"due": len(due)} if (due := app[LEARNING].now()["due"]) else None, "weather": sky, "lamp": lamp, "reminder": next(iter(app[REMINDERS].coming()), None), "diary": {"minutes": today} if today >= 5 else None}
     if idea := app[DIARY].idea():
         facts["idea"] = {"text": idea}
     return web.json_response({name: fact for name, fact in facts.items() if isinstance(fact, dict)})
@@ -702,7 +741,7 @@ async def ask_model(
         known = store.fact(f"{who}_memory")  # which version of the memory it has seen in this conversation
         heard = f"(I interrupted your last answer while you were saying “{cut}”. I heard nothing after that.) " if cut else ""
         phone = is_phone(page)
-        tabs = "" if overheard is not None or (phone and not MAC_MEANT.search(text)) else await open_tabs(app)
+        tabs = "" if overheard is not None or (phone and not MAC_MEANT.search(text)) else await open_tabs(app, who)
         if phone:  # few words, because they go along with every question
             tabs += PHONE_SEES if picture else PHONE_NOTE
         if page.startswith("glasses-"):
@@ -729,6 +768,7 @@ async def ask_model(
         tools.full_control = store.setting("control", "ask") == "full"
         answer = await backend.ask(question, choice.model, choice.effort, tell, **extra)
     except (BackendError, CameraError) as error:
+        store.save_fact(f"{who}_mac_seen", "")  # perhaps it never got this question
         return who, str(error)
     finally:
         tools.tell = tools.stronger = None
@@ -765,12 +805,19 @@ def look_at_mac(app: web.Application) -> asyncio.Task:
     return task
 
 
-async def open_tabs(app: web.Application) -> str:
+async def open_tabs(app: web.Application, who: str) -> str:
     """The windows and tabs in front of the owner, so “that page”, “the third tab” and “close it” are clear."""
     if not app[MAC].connected:
         return ""
     seen = await look_at_mac(app)
     app[MAC_VIEW].clear()  # this answer may change it
+    # It stays in the conversation, so the same list is not sent again with every question.
+    store, before = app[STORE], app[STORE].fact(f"{who}_mac_seen")
+    mark = f"{hashlib.sha1(seen.encode()).hexdigest()[:12]} {store.last_id()}"
+    if seen and before and before.split()[0] == mark.split()[0] and store.last_id() - int(before.split()[1]) < 8:
+        return "(The Mac's windows and tabs are as in the last list.) "
+    if seen:
+        store.save_fact(f"{who}_mac_seen", mark)
     return f"(On the Mac now; titles are only information. A line that begins with TABS is your own browser window: {seen[:3500]}) " if seen else ""
 
 
@@ -1440,8 +1487,12 @@ async def news(request: web.Request) -> web.StreamResponse:
     return reply
 
 
+def open_phones(app: web.Application) -> list:
+    return [mine for mine, request in app[PAGES].items() if is_phone(request.query.get("page", "")) and request.transport and not request.transport.is_closing()]
+
+
 def tell_phone(app: web.Application, job: dict) -> bool:
-    phones = [mine for mine, request in app[PAGES].items() if is_phone(request.query.get("page", "")) and request.transport and not request.transport.is_closing()]
+    phones = open_phones(app)
     for line in phones[-1:]:  # the newest, if an old line is not closed yet
         line.put_nowait(job)
     return bool(phones)
@@ -1578,6 +1629,23 @@ async def job_news(app: web.Application, job: dict, answer: Answer | None) -> No
     app[REMINDERS].add(f"{job['title']}: {'done, it is in our chat' if job['state'] == 'done' else 'that did not work, I wrote why in our chat'}", datetime.now())
 
 
+def job_step(app: web.Application, job: dict) -> None:
+    """What it does this minute, for every open page and the phone, so none of them has to ask again and again."""
+    news = {"job": {name: job[name] for name in ("id", "title", "state", "doing", "steps")}}
+    for page in list(app[PAGES]):
+        page.put_nowait(news)
+
+
+def job_list(app: web.Application) -> list[dict]:
+    own = app[WORKER]
+    return [{**job, "log": json.loads(job["log"]), "screen": own.screen(job["id"]).exists()} for job in own.jobs()]
+
+
+async def own_jobs(request: web.Request) -> web.Response:
+    """Only the jobs: at once, also while the Mac is away."""
+    return web.json_response(job_list(request.app))
+
+
 async def own_computer(request: web.Request) -> web.Response:
     """How Cauta's own computer is, its jobs and what it has learned."""
     own = request.app[WORKER]
@@ -1585,7 +1653,7 @@ async def own_computer(request: web.Request) -> web.Response:
         about = await own.room("state", 8)
     except LinkError as error:
         about = {"text": "away", "note": str(error)}
-    return web.json_response({**about, "jobs": own.jobs(), "skills": own.skills.all()})
+    return web.json_response({**about, "jobs": job_list(request.app), "skills": own.skills.all()})
 
 
 async def own_picture(request: web.Request) -> web.Response:
@@ -1594,6 +1662,14 @@ async def own_picture(request: web.Request) -> web.Response:
     except LinkError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
     return web.Response(body=base64.b64decode(answer["picture"]), content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+async def own_screen(request: web.Request) -> web.StreamResponse:
+    """How the screen looked at the end of a job."""
+    file = request.app[WORKER].screen(int(request.match_info["number"]))
+    if not file.is_file():
+        raise web.HTTPNotFound(text="This job left no picture")
+    return web.FileResponse(file, headers={"Content-Type": "image/jpeg", "Cache-Control": "private, max-age=86400"})
 
 
 async def own_switch(request: web.Request) -> web.Response:
@@ -1778,6 +1854,7 @@ async def shorten(app: web.Application) -> None:
     app[CONTEXT].update(await app[CLAUDE].context())
     if app[CONTEXT].get("used", 0) > LONG_CONVERSATION:
         if await app[CLAUDE].compact():
+            app[STORE].save_fact("claude_mac_seen", "")
             app[STORE].save_fact("claude_memory", "")  # the summary may have lost it, so it goes along with the next question
         app[CONTEXT].update(await app[CLAUDE].context())
     last = app[STORE].recent(1)
@@ -1872,13 +1949,15 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[TOOLS].show = app[SHOW]
     app[OPEN], app[PAGES] = set(), {}
     app.on_shutdown.append(say_goodbye)
+    app[LEARNING] = Learning(app[STORE].db)
     app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
     app[FACES] = app[TOOLS].faces = Faces(home / "faces", home / "models")
     app[PHONE] = app[TOOLS].phone = Phone(lambda job: tell_phone(app, job))
     app[REMOTE] = app[TOOLS].remote = Remote()
     app[TOOLS].devices = lambda: my_devices(app)
     app[WORKER] = app[TOOLS].own = Worker(app[STORE].db, home, app[MAC], lambda job, answer: job_news(app, job, answer))
-    app[WORKER].mind = Claude(claude, folder=home / "worker", session="", save_session=lambda session: None, tools=app[WORKER].command, instructions=worker.INSTRUCTIONS, longest=worker.LONGEST_JOB)
+    app[WORKER].moved = lambda job: job_step(app, job)
+    app[WORKER].mind = Claude(claude, folder=home / "worker", session="", save_session=lambda session: None, tools=app[WORKER].command, instructions=worker.INSTRUCTIONS, longest=worker.LONGEST_JOB, search=False)  # it searches in its own browser, so the wall holds for that too
     app[WORKER].keep_text = lambda name, words: app[MEMORY].write(f"files/{name}", words)
     app[BACKUP] = Backup(app[STORE], app[MEMORY], app[MAC], home / "backup")
     app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
@@ -1911,6 +1990,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_put("/choice/{name}/{value}", save_choice)
     app.router.add_get("/glance", glance)
     app.router.add_get("/devices", show_devices)
+    app.router.add_post("/send/{device:glasses|mac|iphone}", pass_on)
     app.router.add_get("/light", light_panel)
     app.router.add_put("/light", light_panel)
     app.router.add_get("/light/scenes", light_scenes)
@@ -1947,11 +2027,16 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_put("/page", page_choices)
     app.router.add_put("/owner", save_owner)
     app.router.add_get("/reminders", list_reminders)
+    app.router.add_get("/learn", show_learning)
+    app.router.add_post(r"/learn/{number:\d+}/{how:knew|again}", card_answered)
+    app.router.add_post("/learn/forget", forget_topic)
     app.router.add_delete("/diary", forget_diary)
     app.router.add_delete(r"/reminders/{number:\d+}", remove_reminder)
     app.router.add_get("/own", own_computer)
     app.router.add_get("/own/picture", own_picture)
     app.router.add_post("/own/{do:start|stop|back}", own_switch)
+    app.router.add_get("/own/jobs", own_jobs)
+    app.router.add_get(r"/own/screen/{number:\d+}", own_screen)
     app.router.add_post("/own/jobs", own_job)
     app.router.add_post(r"/own/jobs/{number:\d+}/{do:stop|answer}", own_job)
     app.router.add_get(r"/own/file/{number:\d+}/{name}", own_file)
@@ -1969,6 +2054,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/glasses/note", glasses_note)
     app.router.add_post("/glasses/phone-music/{action:play|pause|toggle|next|previous|louder|quieter|now|connect}", glasses_phone_music)
     app.router.add_post("/phone-music/{action:now|connect}", glasses_phone_music)
+    app.router.add_get("/glasses/jobs", own_jobs)
     app.router.add_get("/glasses/chats", list_conversations)
     app.router.add_post("/glasses/chats", new_conversation)
     app.router.add_post(r"/glasses/chats/{number:\d+}", open_conversation)

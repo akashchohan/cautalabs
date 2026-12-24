@@ -23,6 +23,11 @@ HOME = Path.home() / "Library/Application Support/Cauta/room"
 CODE = Path(__file__).resolve().parent.parent / "room"
 PROCESSORS, MEMORY, DISK = 6, 8, 30  # of 10 processors; GB of memory while it runs; GB of disk at most
 LARGEST = 60  # GB for everything together, with the copies
+OWNER = Path.home()
+GIVEN = OWNER / "Cauta"  # what a job made for the owner also lies here
+CLOUD = "Library/Mobile Documents/com~apple~CloudDocs"  # iCloud Drive
+SECRET = re.compile(r"(?i)password|passwort|passcode|secret|credential|private.?key|recovery.?(key|code)|seed.?phrase|wallet|keychain|\.(pem|key|p12|pfx|kdbx|keychain-db|ovpn|mobileprovision|env)$|^id_(rsa|ed25519|ecdsa)")
+BIGGEST = 50 * 1024 * 1024  # one file from the Mac
 SOCKETS = Path.home() / ".cauta-room"  # a short path, because a socket's name may have 103 letters at most
 one_at_a_time = threading.RLock()
 
@@ -128,10 +133,111 @@ def _alive(name: str) -> bool:
         return False
 
 
+# ---- The owner's files. While one of them is inside, the computer has no internet at all ----
+
+
+def _wall_up() -> None:
+    if (HOME / "closed").exists() or _alive("wall.sock"):
+        return
+    with (HOME / "room.log").open("ab") as log:
+        subprocess.Popen([sys.executable, str(CODE / "wall.py"), str(SOCKETS)], stdout=log, stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def close() -> str:
+    """Keep a copy, then end the only way to the internet, with every connection that is open. It stays closed until open_again()."""
+    with one_at_a_time:
+        if (HOME / "closed").exists() and not _alive("wall.sock"):
+            return "It is closed."
+        keep("before-mac")
+        (HOME / "closed").touch()
+        subprocess.run(["pkill", "-f", f"wall.py {SOCKETS}"], capture_output=True)
+        for _ in range(40):
+            if not _alive("wall.sock"):
+                return "It is closed."
+            time.sleep(0.05)
+        raise RoomError("The way to the internet did not close, so nothing from the Mac goes in")
+
+
+def open_again() -> str:
+    """First the whole computer goes back to the copy from before, so nothing of the owner's is left in it."""
+    with one_at_a_time:
+        if not (HOME / "closed").exists():
+            return "It is open."
+        stop()
+        copy = HOME / "copies/before-mac.raw"
+        _clone(copy, HOME / "disk.raw")
+        copy.unlink()
+        (HOME / "closed").unlink()
+        return "It is open, and nothing from the Mac is left in it."
+
+
+def _allowed(path: str) -> Path:
+    """Only the owner's own visible files: nothing hidden, no settings of programs, nothing that looks like a key or a password."""
+    file = Path(path).expanduser()
+    file = (file if file.is_absolute() else OWNER / file).resolve()
+    if not file.is_relative_to(OWNER):
+        raise RoomError("Only files in the user's own folder")
+    inside = file.relative_to(OWNER)
+    rest = inside.relative_to(CLOUD) if inside.is_relative_to(CLOUD) else inside
+    if not rest.parts or rest.parts[0] == "Library" or any(part.startswith(".") for part in rest.parts) or any(SECRET.search(part) for part in rest.parts):
+        raise RoomError("That one stays on the Mac: it is hidden, belongs to a program, or looks like a key or a password")
+    return file
+
+
+def find(words: str) -> str:
+    """Files by name or by what is written in them, the newest first."""
+    words = " ".join(re.findall(r"[\w.+-]+", words))[:100]
+    if not words:
+        raise RoomError("Say what to look for")
+    parts = " && ".join(f'(kMDItemFSName == "*{word}*"cd || kMDItemTextContent == "{word}*"cd)' for word in words.split()[:6])
+    found = subprocess.run(["mdfind", "-0", "-onlyin", str(OWNER), parts], capture_output=True, timeout=30).stdout.decode(errors="replace").split("\0")
+    files = []
+    for path in found[:4000]:
+        try:
+            file = _allowed(path) if path else None
+            if file and file.is_file():
+                about = file.stat()
+                files.append((all(word.lower() in file.name.lower() for word in words.split()), about.st_mtime, about.st_size, file.relative_to(OWNER)))
+        except (OSError, RoomError):
+            continue
+    files.sort(reverse=True)  # the name counts more than the content
+    return "\n".join(f"{name}  ({size / 1000:.0f} kB, {time.strftime('%d %b %Y', time.localtime(when))})" for _, when, size, name in files[:30]) or "Nothing found."
+
+
+def bring(path: str) -> str:
+    """One file from the Mac goes into ~/from-mac. The Mac's own file is only read."""
+    file = _allowed(path)
+    if file.is_dir():
+        return "\n".join(sorted(f"{one.name}{'/' if one.is_dir() else ''}" for one in file.iterdir() if not one.name.startswith(".") and not SECRET.search(one.name))[:200]) or "Empty."
+    if not file.is_file():
+        raise RoomError("There is no such file")
+    if file.stat().st_size > BIGGEST:
+        raise RoomError("That file is larger than 50 MB")
+    close()
+    return guest({"do": "put", "name": file.name, "data": base64.b64encode(file.read_bytes()).decode()}, 120)["text"]
+
+
+def give(name: str, data: bytes) -> str:
+    """What a job made goes into the owner's folder Cauta. It never replaces a file, and macOS treats it as downloaded."""
+    GIVEN.mkdir(exist_ok=True)
+    safe = re.sub(r"[^\w .()-]", "_", Path(name).name).lstrip(".")[:80] or "file"
+    file, number = GIVEN / safe, 2
+    while True:
+        try:
+            with file.open("xb") as new:
+                new.write(data)
+            break
+        except FileExistsError:
+            file, number = GIVEN / f"{Path(safe).stem} {number}{Path(safe).suffix}", number + 1
+    subprocess.run(["xattr", "-w", "com.apple.quarantine", f"0081;{int(time.time()):x};Cauta;", str(file)], capture_output=True)
+    return f"~/Cauta/{file.name}"
+
+
 def start() -> str:
     with one_at_a_time:
         now = state()
         if now == "running":
+            _wall_up()
             _renew()
             return "It is on."
         if now == "paused":
@@ -143,8 +249,7 @@ def start() -> str:
             SOCKETS.symlink_to(HOME)
         on_its_own = {"stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT, "start_new_session": True}
         with (HOME / "room.log").open("ab") as log:
-            if not _alive("wall.sock"):
-                subprocess.Popen([sys.executable, str(CODE / "wall.py"), str(SOCKETS)], stdout=log, **on_its_own)
+            _wall_up()
             subprocess.Popen(["caffeinate", "-i", str(_program()), str(SOCKETS), str(PROCESSORS), str(MEMORY)], stdout=log, **on_its_own)
         for _ in range(720):  # the very first start waits two minutes for a network card that is not there
             time.sleep(0.25)
@@ -202,7 +307,7 @@ def keep(name: str) -> str:
 
 
 def copies() -> list[str]:
-    return sorted(file.stem for file in (HOME / "copies").glob("*.raw"))
+    return sorted(file.stem for file in (HOME / "copies").glob("*.raw") if file.stem != "before-mac")
 
 
 def back(name: str) -> str:
@@ -235,6 +340,15 @@ def do(job: dict) -> dict:
         return {"text": keep(job["name"])}
     if what == "back":
         return {"text": back(job["name"])}
+    if what == "close":
+        return {"text": close()}
+    if what == "open":
+        return {"text": open_again()}
+    if what in ("find", "bring"):
+        close()  # already the names of files are private
+        return {"text": find(job["words"]) if what == "find" else bring(job["words"])}
+    if what == "give":
+        return {"text": give(job["name"], base64.b64decode(job["data"]))}
     if what == "guest":
         inside = job["job"]
         return guest(inside, float(inside.get("seconds") or 60) + 45)

@@ -41,7 +41,7 @@ def may_enter(request: web.Request, token: str) -> bool:
 
 def plain(text: str) -> str:
     """Without signs for the voice, links and markdown: the glasses have one kind of letter."""
-    text = re.sub(r"```(?:chart|next)\n.*?(?:```|\Z)", "", text, flags=re.S)  # pictures and suggestions are for the big screens
+    text = re.sub(r"```(?:chart|map|quiz|steps|stats|line|bar|donut|next)\n.*?(?:```|\Z)", "", text, flags=re.S)  # pictures and suggestions are for the big screens
     text = re.sub(r"\[[a-z][a-z ,'-]*\](?!\()[ \t]*", "", text)
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"^[ \t|:-]+$|^```.*$|^#{1,4}[ \t]+|^[ \t]*\|[ \t]*|[ \t]*\|[ \t]*$|\*\*|__|`", "", text, flags=re.M)

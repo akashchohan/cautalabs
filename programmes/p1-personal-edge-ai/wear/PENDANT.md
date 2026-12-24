@@ -44,6 +44,10 @@ An ESP32-S3 cannot run the assistant. A small command model is realistic: ETH's 
 
 Skin contact limit for all-day wear is given as 43 °C (IEC 62368-1, second-hand source); our own target is 40 °C. Battery with a protection circuit only, plus and minus checked, never charged while worn.
 
+## Vibration
+
+The author has a vibration motor module. It gets its own pocket in the pendant's lid (`case/`), so Cauta can tap: one short for news, two for a question, long for a reminder. It runs from its own driver, never straight from a pin of the ESP32. How strongly it is felt through clothes is tested in N1.
+
 ## Steps
 
 | Step | Done when |

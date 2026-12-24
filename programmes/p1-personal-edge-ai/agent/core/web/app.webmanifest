@@ -3,8 +3,8 @@
   "short_name": "Cauta",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#0b0d0c",
+  "theme_color": "#0b0d0c",
   "icons": [
     { "src": "/web/icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "/web/icon.png", "sizes": "512x512", "type": "image/png" }

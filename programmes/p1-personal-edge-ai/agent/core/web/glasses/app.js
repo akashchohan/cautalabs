@@ -15,7 +15,7 @@ const stand = pretend && await import("./pretend.js"); // first, because Even's 
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
-const VERSION = "0.4.6"; // the same as in glasses/app.json
+const VERSION = "0.4.7"; // the same as in glasses/app.json
 const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, LOW = 30;
 const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7;
 
@@ -152,6 +152,7 @@ function home() {
     lost && "No line to your Pi. I keep trying.",
     unsent && `${unsent === 1 ? "One talk is" : `${unsent} talks are`} safe on your phone, not sent yet`,
     next && `${soon ? "" : `${due.toLocaleDateString("en-GB", { weekday: "short" })} `}${two(due.getHours())}:${two(due.getMinutes())}   ${next.text}`,
+    facts.job && (facts.job.state === "asks" ? `My computer asks: ${facts.job.doing}` : `Working: ${facts.job.title}`),
     !settings.guided && "Press: talk   Turn: menu", facts.idea?.text,
   ].find(Boolean);
   return {
@@ -536,6 +537,7 @@ async function openMenu() {
     { name: "Music", note: "on your iPhone", act: openMusic },
     { name: "Music on the Mac", act: musicMenu },
     { name: "Reminders", act: async () => { const all = await got("/reminders"); open("Reminders", all.map(({ due, text }) => ({ name: `${day(due)} ${due.slice(11, 16)}   ${text}`, act: () => read(`${day(due)} ${due.slice(11, 16)}`, text) }))); } },
+    { name: "My computer", note: facts.job ? "working" : "", act: jobMenu },
     { name: "Chats", act: chatMenu },
     { name: "My talks", act: talkMenu },
     { name: "My day", act: () => say("In three short sentences: what is on for me today, from my calendar, reminders and what we talked about?") },
@@ -598,6 +600,11 @@ function musicLook() {
   if (music.paired) return page("Music", "Your iPhone is too far from your Pi, or its Bluetooth is off.\nI show what plays as soon as it is back.", "Twice: back");
   return page("Music", "Connect your iPhone once, near your Pi. Then I show here what plays, and your ring controls it.", "Press: connect");
 }
+async function jobMenu() { // what Cauta's own computer does, and what came out
+  const told = { done: "done", working: "working", waiting: "waits", asks: "asks you", failed: "did not work", stopped: "stopped" }, jobs = await got("/jobs");
+  open("My computer", jobs.slice(0, 20).map(job => ({ name: job.title, note: told[job.state] ?? job.state, act: () => read(job.title, job.result ? brief(job.result) : job.doing || "Nothing to read yet.") })));
+}
+const brief = text => text.replace(/```[\s\S]*?(?:```|$)/g, "").replace(/\*\*|^#+ /gm, "").replace(/^\|?[ :|-]+\|?$/gm, "").replace(/^\s*-{3,}\s*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 async function chatMenu() {
   const { open: current, list } = await got("/chats");
   const go = path => async () => { await got(path, "POST"); menus = []; now = { ...now, mood: "rest" }; talkOn(); };

@@ -44,6 +44,7 @@ SPEAKERS = Path(os.environ.get("CAUTA_SPEAKERS") or Path.home() / "Library/Appli
 OWNER = "me"  # the owner's own voice, from their recordings. It stays on this Mac, and only the owner may put it there
 USUAL = "relaxed, warm, talking to a friend"
 REST = 0.26  # seconds of quiet between two sentences
+LONGEST = 0.6  # a pause longer than this sounds as if it had forgotten what to say
 LEAVES = 60 * 60  # seconds without use, then the voice leaves the memory. Loading it again takes 3 to 6 seconds
 AWAKE_SECONDS = 40  # until then: macOS puts a model's memory to sleep after a few quiet minutes
 
@@ -190,7 +191,7 @@ class Vox:
         for number, sentence in enumerate(sentences(tidy(text), 100, cut=False)):
             if number:
                 yield self.model.sample_rate, np.zeros(int(self.model.sample_rate * REST / 2), dtype=np.float32)
-            for sound in self._speak(words + sentence, recording):
+            for sound in short_rests(self._speak(words + sentence, recording), self.model.sample_rate):
                 yield self.model.sample_rate, sound
         mx.clear_cache()
 
@@ -325,7 +326,7 @@ class Drama:
 
 
 KINDS = {"turbo": Turbo, "vox": Vox, "orpheus": Orpheus, "drama": Drama}
-LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "vox-5": 2.3, "vox-me": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
+LEVEL = {"turbo": 3.1, "turbo-2": 4.1, "turbo-3": 3.9, "turbo-4": 4.1, "vox": 2.25, "vox-2": 2.8, "vox-3": 1.6, "vox-4": 1.6, "vox-5": 1.9, "vox-me": 1.6, "orpheus": 1.5, "orpheus-1": 2.6, "orpheus-2": 2.8, "orpheus-4": 1.7, "drama": 2.15}  # measured: brings each to -16 LUFS, as loud as music and videos
 
 
 class Voices:
@@ -367,6 +368,19 @@ def is_here(name: str) -> bool:
     """Was this voice downloaded, all of it? Nothing is ever downloaded by itself."""
     hub = Path.home() / f".cache/huggingface/hub/models--{KINDS[name].MODEL.replace('/', '--')}"
     return any(hub.glob("snapshots/*/*.safetensors")) and not any(hub.glob("blobs/*.incomplete"))
+
+
+def short_rests(sounds: Iterator[np.ndarray], rate: int) -> Iterator[np.ndarray]:
+    """The same speech, but no pause is longer than LONGEST. The studio voice sometimes stops for more than a second."""
+    step, quiet = rate // 50, 0
+    for sound in sounds:
+        kept = []
+        for part in (sound[at : at + step] for at in range(0, len(sound), step)):
+            quiet = quiet + len(part) if np.sqrt(np.mean(part**2)) < 0.003 else 0
+            if quiet <= LONGEST * rate:
+                kept.append(part)
+        if kept:
+            yield np.concatenate(kept)
 
 
 def as_bytes(sound: np.ndarray, level: float = 1.0) -> bytes:

@@ -71,7 +71,7 @@ struct SettingsView: View {
                 }.listRowBackground(Color.primary.opacity(0.07))
             }
             .font(.read)
-            .scrollContentBackground(.hidden).background { Aurora(mood: .off) }.tint(Color.brand[1])
+            .scrollContentBackground(.hidden).background { Plain() }.tint(Color.brand[1])
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { Touch.tap(); dismiss() }.tint(.primary) } }
             .fullScreenCover(isPresented: $all) { WebCorner(corner: .settings).environment(cauta) }

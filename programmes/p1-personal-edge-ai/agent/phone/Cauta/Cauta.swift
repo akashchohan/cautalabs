@@ -16,7 +16,10 @@ struct Turn: Identifiable, Equatable {
     var done: Date? // when the answer was complete
     var writing = false
     var lost: Bool? // it never reached the Pi
-    static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.lost == b.lost && a.answer == b.answer && a.writing == b.writing && a.photo == b.photo && a.time == b.time && a.done == b.done }
+    var work: Int? // the job on Cauta's own computer whose result this is
+    /// Not your question: a job on Cauta's own computer came to an end, and this is its name.
+    var job: String? { question.hasPrefix("(From my own computer) ") ? String(question.dropFirst(23)) : nil }
+    static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.lost == b.lost && a.answer == b.answer && a.writing == b.writing && a.photo == b.photo && a.time == b.time && a.done == b.done && a.work == b.work }
 }
 
 struct Question: Identifiable, Equatable {
@@ -123,6 +126,7 @@ final class Cauta {
         calls.tell()
         follow()
         Task { await lookAhead() }
+        Task { await Work.shared.load(pi) }
         do {
             let chosen = try await pi.ask("page") as? [String: String]
             choices = chosen ?? [:]
@@ -142,6 +146,7 @@ final class Cauta {
             guard let number = item["id"] as? Int, let text = item["text"] as? String else { return nil }
             var turn = old[number] ?? Turn(number: number, question: text)
             turn.answer = (item["result"] as? [String: Any])?["text"] as? String ?? ""
+            turn.work = ((item["result"] as? [String: Any])?["reason"] as? String).flatMap { $0.firstMatch(of: /^Job (\d+) on Cauta/).flatMap { Int($0.output.1) } }
             if let at = item["received_at"] as? String, let time = Reminders.time(at, world: true) {
                 turn.time = time
                 let took = (item["steps"] as? [[String: Any]])?.reduce(0) { $0 + ($1["ms"] as? Double ?? 0) } ?? 0
@@ -178,7 +183,7 @@ final class Cauta {
 
     private func failed(_ error: Error) {
         if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-        if !pi.isSignedIn || (error as? Problem)?.words == "Please sign in again." { pi.signOut(); signedIn = false; turns = []; Kept.write([]); endTalk() }
+        if !pi.isSignedIn || (error as? Problem)?.words == "Please sign in again." { pi.signOut(); signedIn = false; turns = []; Kept.write([]); Work.shared.forget(); endTalk() }
         #if PROBE
         Probe.say("failed: \(error)")
         #endif
@@ -209,6 +214,7 @@ final class Cauta {
     private func heardNews(_ item: [String: Any]) async {
         if let new = item["choices"] as? [String: String] { choices.merge(new) { $1 }; return useChoices() }
         if let job = item["phone"] as? [String: Any], let number = job["id"] as? Int { return await pi.answer(number, await Hands.work(job)) }
+        if let job = item["job"] as? [String: Any] { return Work.shared.heard(job) }
         if item["chat"] != nil { try? await refresh(); return }
         guard let text = item["text"] as? String else { return }
         await Reminders.sync(with: pi)
@@ -559,6 +565,14 @@ final class Cauta {
         answering = Task {
             await stopAnswer(waitFor: old)
             if !Task.isCancelled { await send(text, spoken: spoken, overheard: overheard, picture: picture) }
+        }
+    }
+
+    /// An answer goes to another of your devices.
+    func pass(_ words: String, to device: String) {
+        let plain = Rules.readable(words).replacingOccurrences(of: #"```[\s\S]*?(```|$)"#, with: "", options: .regularExpression)
+        Task {
+            do { try await pi.pass(plain, to: device); Touch.good() } catch { trouble = error.localizedDescription; Touch.bad() }
         }
     }
 

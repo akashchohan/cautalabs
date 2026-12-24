@@ -33,20 +33,20 @@ struct Hearing: View {
     private static let steps = 16
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 8) {
             Image(systemName: cauta.muted ? "mic.slash.fill" : level.ear ? "dot.radiowaves.left.and.right" : "iphone")
-                .font(.system(size: 20, weight: .medium)).foregroundStyle(cauta.muted ? .orange : Color.icon)
-                .contentTransition(.symbolEffect(.replace)).frame(width: 28)
-            Text(cauta.muted ? "Muted" : level.ear ? "Cauta Ear" : "iPhone").font(.read).lineLimit(1).contentTransition(.opacity)
+                .font(.system(size: 15, weight: .medium)).foregroundStyle(cauta.muted ? .orange : Color.icon)
+                .contentTransition(.symbolEffect(.replace)).frame(width: 20)
+            Text(cauta.muted ? "Muted" : level.ear ? "Cauta Ear" : "iPhone").font(.cauta(.footnote)).foregroundStyle(Color.soft).lineLimit(1).contentTransition(.opacity)
             Spacer(minLength: 10)
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 ForEach(0..<Self.steps, id: \.self) { step in
                     Capsule().fill(Float(step) < level.loud * Float(Self.steps) ? (step >= Self.steps - 2 ? Color.orange : Color.brand[1]) : Color.primary.opacity(0.13))
-                        .frame(width: 5, height: 24)
+                        .frame(width: 3, height: 13)
                 }
             }.animation(.smooth(duration: 0.12), value: level.loud)
         }
-        .padding(.horizontal, 20).frame(minHeight: 56).glass(Capsule()).animation(.silk, value: level.ear)
+        .padding(.horizontal, 20).frame(minHeight: 22).animation(.silk, value: level.ear)
         .accessibilityElement(children: .ignore).accessibilityLabel("Microphone").accessibilityValue(cauta.muted ? "Muted" : level.ear ? "Cauta Ear" : "iPhone")
     }
 }

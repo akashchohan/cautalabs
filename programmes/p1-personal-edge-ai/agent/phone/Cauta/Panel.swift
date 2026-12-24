@@ -3,15 +3,17 @@ import SwiftUI
 
 /// Where the side panel leads.
 enum Spot: String, Identifiable, CaseIterable {
-    case camera, room, write, memory, light, settings
+    case camera, room, learn, work, write, memory, light, settings
     var id: String { rawValue }
     var name: String {
-        switch self { case .camera: "Camera"; case .room: "Room"; case .write: "Long talk"; default: rawValue.capitalized }
+        switch self { case .camera: "Camera"; case .room: "Room"; case .work: "Computer"; case .write: "Long talk"; default: rawValue.capitalized }
     }
     var icon: String {
         switch self {
         case .camera: "camera.fill"
         case .room: "web.camera.fill"
+        case .learn: "graduationcap.fill"
+        case .work: "desktopcomputer"
         case .write: "waveform.badge.mic"
         case .memory: "book.closed.fill"
         case .light: "lightbulb.fill"
@@ -33,7 +35,7 @@ struct Drawer<Page: View>: View {
             let wide = min(space.size.width * 0.87, 400), part = max(0, min(1, (open ? 1 : 0) + drag / wide))
             ZStack(alignment: .leading) {
                 page.offset(x: part * 70).allowsHitTesting(part == 0).accessibilityHidden(open)
-                Color.black.opacity(0.5 * part).ignoresSafeArea().allowsHitTesting(part > 0).onTapGesture { move(false) }
+                Color.black.opacity(0.25 * part).ignoresSafeArea().allowsHitTesting(part > 0).onTapGesture { move(false) }
                     .accessibilityHidden(!open).accessibilityLabel("Close the side panel").accessibilityAddTraits(.isButton)
                 Panel(awake: part > 0, close: { move(false) }, go: { move(false); go($0) }).frame(width: wide)
                     .offset(x: (part - 1) * (wide + 30)).allowsHitTesting(open).accessibilityHidden(!open)
@@ -62,6 +64,7 @@ private struct Panel: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(Cauta.self) private var cauta
     @State private var talks = Talks.shared
+    @State private var work = Work.shared
     @State private var found: [Chat]?
     @State private var words = ""
     @State private var naming: Chat?
@@ -91,7 +94,7 @@ private struct Panel: View {
                 }.padding(.horizontal, 14).padding(.bottom, 24)
             }.scrollIndicators(.hidden).scrollDismissesKeyboard(.immediately)
         }
-        .background { LinearGradient(colors: [.side, .sideLow], startPoint: .top, endPoint: .bottom).clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 46, topTrailingRadius: 46, style: .continuous)).ignoresSafeArea().shadow(color: .black.opacity(awake ? 0.35 : 0), radius: 24, x: 8) }
+        .background { UnevenRoundedRectangle(bottomTrailingRadius: 46, topTrailingRadius: 46, style: .continuous).fill(.ultraThinMaterial).overlay { UnevenRoundedRectangle(bottomTrailingRadius: 46, topTrailingRadius: 46, style: .continuous).strokeBorder(.primary.opacity(0.08)) }.ignoresSafeArea().shadow(color: .black.opacity(awake ? 0.18 : 0), radius: 24, x: 8) }
         .animation(.silk, value: found).animation(.silk, value: searching)
         .onChange(of: awake) { _, now in if now { Task { await look() } } else { searching = false; words = "" } }
         .task(id: words) {
@@ -107,14 +110,17 @@ private struct Panel: View {
     }
 
     private var places: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+        VStack(spacing: 2) {
             ForEach(Spot.allCases) { place in
                 Button { go(place) } label: {
-                    VStack(spacing: 9) {
-                        Image(systemName: place.icon).font(.system(size: 23, weight: .medium)).frame(height: 28).foregroundStyle(tint(place))
-                        Text(place == .write && talks.going ? Talks.clock(talks.seconds) : place.name).font(.small).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 17).background(Color.tile, in: RoundedRectangle(cornerRadius: 24, style: .continuous)).contentShape(Rectangle())
-                }.buttonStyle(Soft())
+                    HStack(spacing: 16) {
+                        Image(systemName: place.icon).font(.system(size: 19, weight: .regular)).frame(width: 30).foregroundStyle(tint(place))
+                        Text(place.name).font(.read)
+                        Spacer(minLength: 0)
+                        if place == .write, talks.going { Text(Talks.clock(talks.seconds)).font(.small).monospacedDigit().foregroundStyle(Color.soft) }
+                        if place == .work, work.now != nil { Text("Working").font(.small).foregroundStyle(Color.accent) }
+                    }.padding(.horizontal, 12).padding(.vertical, 11).contentShape(Rectangle())
+                }.buttonStyle(Magnified())
             }
         }
     }

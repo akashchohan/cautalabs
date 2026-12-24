@@ -36,7 +36,7 @@ struct MemoryView: View {
                 }
                 if notes?.isEmpty == true { Text("Nothing yet. Say “remember that…” and it will be here.").font(.read).listRowBackground(Color.clear) }
             }
-            .scrollContentBackground(.hidden).background { Aurora(mood: .off) }
+            .scrollContentBackground(.hidden).background { Plain() }
             .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { Touch.tap(); dismiss() }.tint(.primary) } }
             .navigationDestination(for: Note.self) { NoteView(note: $0).environment(cauta) }
@@ -78,7 +78,7 @@ private struct NoteView: View {
                 }
             }
         }
-        .background { Aurora(mood: .off) }.navigationTitle(note.name).navigationBarTitleDisplayMode(.inline)
+        .background { Plain() }.navigationTitle(note.name).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !note.fixed, text != nil {
                 if writing { Button("Save") { save() }.font(.grand(17)) } else {

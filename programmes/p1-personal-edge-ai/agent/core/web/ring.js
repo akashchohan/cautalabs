@@ -6,13 +6,13 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
 {
   const canvas = document.getElementById("ring"), pen = canvas.getContext("2d"), marks = document.querySelectorAll("canvas.mark");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const WAVES = [
-    { phase: 0, width: .085, colours: ["#c7ffe6", "#33f29e", "#058f8f"] },
-    { phase: 1.9, width: .068, colours: ["#f0ffb3", "#8cfa6b", "#0ab36b"] },
-    { phase: 3.9, width: .036, colours: ["#ffffff", "#e6fff2", "#ffffff"], onLight: ["#0b4d38", "#0f6b4b", "#0b4d38"] },
+  const WAVES = [ // two green threads and one in the colour of the letters
+    { phase: 0, width: .075, colours: ["#7ee2b1", "#3fbf83"], onLight: ["#1f9d63", "#0f6b43"] },
+    { phase: 1.9, width: .058, colours: ["#c9f2d9", "#5fce98"], onLight: ["#7fc9a2", "#2f9f6b"] },
+    { phase: 3.9, width: .03, colours: ["#eceeed", "#eceeed"], onLight: ["#161a18", "#161a18"] },
   ];
   const MOODS = { // how far it waves, how fast it moves and turns
-    idle: [.09, .5, .05], listening: [.1, .9, .1], home: [.15, 2.2, .5], cloud: [.16, 2.6, .8], speaking: [.1, 1.6, .12],
+    idle: [.125, .5, .05], listening: [.135, .9, .1], home: [.17, 2.2, .5], cloud: [.18, 2.6, .8], speaking: [.135, 1.6, .12],
   };
   let [depth, speed, turn] = MOODS.idle, time = 0, angle = 0, loud = 0, before = 0;
 
@@ -36,13 +36,10 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
 
     const middle = size / 2, radius = size * (.28 + loud * .03);
     pen.clearRect(0, 0, size, size);
-    const glow = pen.createRadialGradient(middle, middle, radius * .45, middle, middle, size * .5);
-    glow.addColorStop(0, "#33f29e00"); glow.addColorStop(.42, `rgb(51 242 158 / ${.24 + loud * .4})`); glow.addColorStop(1, "#33f29e00");
+    const glow = pen.createRadialGradient(middle, middle, radius * .5, middle, middle, size * .5), breath = still ? .5 : .5 - .5 * Math.cos(now / 1000 * Math.PI / 2.6); // its light comes and goes, about as slowly as you breathe
+    const light = (ring.light ? .05 + .13 * breath : .08 + .26 * breath) + loud * .3;
+    glow.addColorStop(0, "#5fce9800"); glow.addColorStop(.38, `rgb(95 206 152 / ${light})`); glow.addColorStop(1, "#5fce9800");
     pen.fillStyle = glow;
-    pen.fillRect(0, 0, size, size);
-    const core = pen.createRadialGradient(middle, middle - radius * .3, 0, middle, middle, radius); // a breath of light inside, brighter with the voice
-    core.addColorStop(0, `rgb(170 255 214 / ${.1 + loud * .5})`); core.addColorStop(.7, `rgb(20 190 150 / ${.05 + loud * .25})`); core.addColorStop(1, "#14be9600");
-    pen.fillStyle = core;
     pen.fillRect(0, 0, size, size);
     pen.lineJoin = "round";
     WAVES.forEach((wave, number) => {
@@ -55,18 +52,11 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
       }
       pen.closePath();
       const colour = pen.createLinearGradient(size * .2, size * .2, size * .8, size * .8);
-      ((ring.light && wave.onLight) || wave.colours).forEach((shade, i) => colour.addColorStop(i / 2, shade));
+      (ring.light ? wave.onLight : wave.colours).forEach((shade, i) => colour.addColorStop(i, shade));
       pen.strokeStyle = colour;
-      pen.globalAlpha = number === 2 ? .85 : .95;
-      pen.lineWidth = radius * wave.width * 2.2;
-      pen.stroke();
-      if (number === 2) return;
-      pen.strokeStyle = "#fff"; // a bright line along the middle, so it looks like a tube of light
-      pen.globalAlpha = ring.light ? .3 : .55;
-      pen.lineWidth *= .22;
+      pen.lineWidth = radius * wave.width * (size < 200 ? 2.7 : 2.2); // small, it needs a stronger line
       pen.stroke();
     });
-    pen.globalAlpha = 1;
     for (const mark of marks) { // the same living ring beside the name
       const to = mark.getContext("2d");
       to.clearRect(0, 0, mark.width, mark.height);

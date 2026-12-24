@@ -85,6 +85,15 @@ final class Pi: @unchecked Sendable {
         return ask
     }
 
+    func pass(_ words: String, to device: String) async throws {
+        var ask = request("send/\(device)", "POST")
+        ask.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        ask.httpBody = try JSONSerialization.data(withJSONObject: ["words": words])
+        let (data, answer) = try await web.data(for: ask)
+        if (answer as? HTTPURLResponse)?.statusCode == 409 { throw Problem(words: String(decoding: data, as: UTF8.self)) } // why it could not arrive, in plain words
+        try Pi.check(answer)
+    }
+
     private static func check(_ answer: URLResponse) throws {
         let status = (answer as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 { throw Problem(words: "Please sign in again.") }
@@ -96,6 +105,14 @@ final class Pi: @unchecked Sendable {
         let (data, answer) = try await web.data(for: request(path, method, query))
         try Pi.check(answer)
         return (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+    }
+
+    /// A file or picture as it is. The path is already written for an address.
+    func data(_ path: String) async throws -> Data {
+        guard let url = URL(string: path, relativeTo: base) else { throw Problem(words: "That address doesn't look right.") }
+        let (data, answer) = try await web.data(for: URLRequest(url: url, timeoutInterval: 30))
+        try Pi.check(answer)
+        return data
     }
 
     /// Like tell, but with the answer, and what goes wrong in the Pi's own words.

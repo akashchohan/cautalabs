@@ -151,6 +151,11 @@ TOOLS = {
         {"place": ("string", "a name or address, or a kind of place such as pharmacy; stop to end"), "how": ("string", "walk (default), bike or car")},
         ["place"],
     ),
+    "send_to": (
+        "Pass words or a web address to another device of the user: glasses show it, mac and iphone put it on the clipboard or open the address.",
+        {"device": ("string", "glasses, mac or iphone"), "words": ("string", "exactly what should arrive there")},
+        ["device", "words"],
+    ),
     "people": (
         "The faces the user's iPhone camera recognises, kept at home. remember: this is somebody, by name, from the picture just seen; only when the user says who it is. "
         "who: who is in the picture just seen. list. forget. You cannot recognise people yourself and never guess; this tool gives you names.",
@@ -213,8 +218,8 @@ TOOLS = {
         "research over many sites, making a document, spreadsheet, chart or website, writing and testing code, trying a program, or "
         "watching something. Then say in one sentence that you are on it; the result comes to the user by itself. Quick answers you give "
         "yourself. follow: go on with a finished job. list: how the jobs are going, and what came out. stop. answer: a job "
-        "asked the user something and they just answered. It cannot reach the user's files, accounts or devices, so put everything "
-        "it needs into the task.",
+        "asked the user something and they just answered. It can find and read files on the user's Mac by itself, without a question, and puts "
+        "results into the folder Cauta there. It cannot use the user's accounts, apps or devices: that you do. Put everything it needs into the task.",
         {
             "action": ("string", "start, follow, list, stop or answer"),
             "task": ("string", "for start and follow: the whole job in clear words, with every detail the user gave, and what the result should look like"),
@@ -464,6 +469,28 @@ class Tools(ToolServer):
         stop = place.strip().lower() == "stop"
         self.show.set(go={"place": "" if stop else place[:120], "how": how if how in HOW else "walk", "number": time.time()})
         return "The glasses stop guiding." if stop else "The way comes up on their glasses now. Say only that, in a few words."
+
+    async def _send_to(self, device: str, words: str) -> str:
+        if self.wary and re.match(r"\s*https?://", words):  # opening an address a website may have chosen
+            await self._may_open(words.strip())
+        return await self.pass_on(device.strip().lower(), words)
+
+    async def pass_on(self, device: str, words: str) -> str:
+        """From one device to another. For the model, and for the buttons under an answer."""
+        words = words.strip()[:20_000]
+        if not words:
+            raise Refused("There is nothing to send")
+        if device == "glasses":
+            if self.show is None or not self.show.worn:
+                raise Refused("The glasses are not on. Open Cauta in the Even app")
+            self.show.set(mood="done", heard="For you", doing="", answer=words, ask=None)
+            return "It is on your glasses."
+        if device == "mac":
+            return (await self.mac.ask({"do": "keep", "text": words}))["text"]
+        if device == "iphone" and self.phone is not None:
+            address = re.fullmatch(r"https?://\S+", words)
+            return str((await self.phone.ask({"do": "open" if address else "copy", "words": words, "when": "", "minutes": 0, "days": 1})).get("text") or "It is on your iPhone.")
+        raise Refused("device must be glasses, mac or iphone")
 
     async def _iphone(self, action: str, words: str = "", when: str = "", minutes: float = 60, days: float = 2) -> str | list[dict]:
         if action not in ACTIONS or self.phone is None:

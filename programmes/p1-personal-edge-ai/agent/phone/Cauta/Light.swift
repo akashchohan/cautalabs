@@ -79,7 +79,7 @@ struct LightView: View {
                 }.padding(.bottom, 40)
             }.scrollIndicators(.hidden)
         }
-        .padding(.top, 24).background { ZStack { Aurora(mood: .off); RadialGradient(colors: [look.opacity(on ? 0.35 : 0), .clear], center: .init(x: 0.5, y: 0.35), startRadius: 20, endRadius: 420).ignoresSafeArea() } }
+        .padding(.top, 24).background { ZStack { Plain(); RadialGradient(colors: [look.opacity(on ? 0.35 : 0), .clear], center: .init(x: 0.5, y: 0.35), startRadius: 20, endRadius: 420).ignoresSafeArea() } }
         .animation(.silk, value: lamp)
         .task { await load(); if let list = try? await cauta.pi.ask("light/scenes") { scenes = LightScene.list(list) } }
         .alert("What do you call this lamp?", isPresented: .init { !renaming.isEmpty } set: { if !$0 { renaming = "" } }) {

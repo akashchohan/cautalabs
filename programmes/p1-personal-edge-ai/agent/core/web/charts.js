@@ -4,6 +4,9 @@
 //   line, bar, donut:  { kind, title, unit, x: ["Jan", ...], series: [{ name, y: [1, ...] }] }
 //   stats:             { kind, title, items: [{ name, value, note }] }
 //   steps:             { kind, title, items: [{ name, text, when }] }
+//   map:               { kind, title, center, items: [{ name, text }] }   one thing and what belongs to it
+//   try:               { kind, title, inputs: [{ id, name, unit, from, to, value }], output: { name, unit, formula } }
+//   quiz:              { kind, title, items: [{ name, text }] }           a question; a tap shows the answer
 "use strict";
 
 const charts = {};
@@ -21,10 +24,17 @@ const charts = {};
 
   charts.read = text => {
     const wish = JSON.parse(text);
-    const drawn = { kind: wish.kind, title: words(wish.title), unit: words(wish.unit).trim(), note: words(wish.note) };
-    if (["stats", "steps"].includes(wish.kind)) {
+    const drawn = { kind: wish.kind, title: words(wish.title), unit: words(wish.unit).trim(), note: words(wish.note), center: words(wish.center) };
+    if (["stats", "steps", "map", "quiz"].includes(wish.kind)) {
       drawn.items = wish.items.slice(0, 40).map(item => ({ name: words(item.name), value: words(item.value), note: words(item.note), text: words(item.text), when: words(item.when) }));
       if (!drawn.items.length) throw new Error("empty");
+      return drawn;
+    }
+    if (wish.kind === "try") {
+      drawn.inputs = wish.inputs.slice(0, 4).map(one => ({ id: words(one.id), name: words(one.name), unit: words(one.unit).trim(), from: number(one.from), to: number(one.to), value: number(one.value) }));
+      drawn.output = { name: words(wish.output.name), unit: words(wish.output.unit).trim(), work: charts.formula(words(wish.output.formula), drawn.inputs.map(one => one.id)) };
+      if (!drawn.inputs.length || drawn.inputs.some(one => !(one.from < one.to) || !Number.isFinite(one.value))) throw new Error("not whole");
+      drawn.output.work(Object.fromEntries(drawn.inputs.map(one => [one.id, one.value])));
       return drawn;
     }
     if (!["line", "bar", "donut"].includes(wish.kind)) throw new Error("unknown kind");
@@ -46,7 +56,7 @@ const charts = {};
       wish.series.slice(0, MOST).forEach((one, i) => { const name = make("span", "", one.name); name.style.setProperty("--colour", `var(--data-${i + 1})`); legend.append(name); });
       frame.append(legend);
     }
-    ({ line, bar, donut, stats, steps })[wish.kind](frame, wish);
+    ({ line, bar, donut, stats, steps, map, quiz, try: play })[wish.kind](frame, wish);
     if (wish.note) frame.append(make("small", "", wish.note));
     if (wish.series) frame.append(table(wish));
     return frame;
@@ -108,6 +118,68 @@ const charts = {};
     const list = make("ol");
     for (const item of items) { const step = make("li"); if (item.when) step.append(make("time", "", item.when)); step.append(make("b", "", item.name)); if (item.text) step.append(make("p", "", item.text)); list.append(step); }
     frame.append(list);
+  }
+
+  function map(frame, { center, items }) {
+    const parts = make("div", "parts");
+    for (const item of items.slice(0, 8)) { const part = make("div"); part.append(make("b", "", item.name)); if (item.text) part.append(make("p", "", item.text)); parts.append(part); }
+    frame.append(make("strong", "center", center), parts);
+  }
+
+  function quiz(frame, { items }) {
+    for (const item of items.slice(0, 8)) { const card = make("details", "ask"); card.append(make("summary", "", item.name), make("p", "", item.text)); frame.append(card); }
+  }
+
+  // A formula from a model is read here, never run as a program: numbers, the inputs' names, + - * / ^ ( ) and a few functions.
+  const FUNCTIONS = { sqrt: Math.sqrt, exp: Math.exp, log: Math.log, sin: Math.sin, cos: Math.cos, min: Math.min, max: Math.max, abs: Math.abs };
+  charts.formula = (text, names) => {
+    const parts = text.match(/\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|[a-z_]\w*|[-+*/^(),]|\S/gi) ?? [];
+    let at = 0;
+    const next = sign => parts[at] === sign && ++at, must = sign => { if (!next(sign)) throw new Error("formula"); };
+    const chain = (deeper, signs) => () => {
+      let left = deeper();
+      while (signs[parts[at]]) { const work = signs[parts[at++]], a = left, b = deeper(); left = now => work(a(now), b(now)); }
+      return left;
+    };
+    const atom = () => {
+      const part = parts[at++] ?? "";
+      if (part === "(") { const inside = sum(); must(")"); return inside; }
+      if (/^[\d.]/.test(part)) { const value = Number(part); return () => value; }
+      if (names.includes(part)) return now => now[part];
+      if (part === "pi") return () => Math.PI;
+      if (Object.hasOwn(FUNCTIONS, part)) { must("("); const all = [sum()]; while (next(",")) all.push(sum()); must(")"); return now => FUNCTIONS[part](...all.map(one => one(now))); }
+      throw new Error("formula");
+    };
+    const power = () => { const base = atom(); if (!next("^")) return base; const by = signed(); return now => base(now) ** by(now); };
+    const signed = () => { if (next("-")) { const it = signed(); return now => -it(now); } next("+"); return power(); };
+    const product = chain(signed, { "*": (a, b) => a * b, "/": (a, b) => a / b }), sum = chain(product, { "+": (a, b) => a + b, "-": (a, b) => a - b });
+    const whole = sum();
+    if (at !== parts.length) throw new Error("formula");
+    return whole;
+  };
+
+  // Move a slider and see at once what it changes. The curve shows the whole way of the slider you touched last.
+  function play(frame, { inputs, output }) {
+    const now = Object.fromEntries(inputs.map(one => [one.id, one.value])), big = make("output", "result"), sliders = make("div", "sliders");
+    const picture = svg("svg", { viewBox: "0 0 600 150", preserveAspectRatio: "none", "aria-hidden": true }), wash = svg("path", { class: "wash" }), curve = svg("path", { class: "curve" }), dot = make("i", "dot"), plot = make("div", "field");
+    let moved = inputs[0];
+    const show = () => {
+      const { id, from, to, name } = moved, ys = Array.from({ length: 81 }, (_, i) => output.work({ ...now, [id]: from + (to - from) * i / 80 }));
+      const real = ys.filter(Number.isFinite), here = output.work(now), low = Math.min(0, ...real), high = Math.max(...real, 1e-9), up = y => 140 - (y - low) / (high - low || 1) * 128;
+      const path = ys.map((y, i) => `${i ? "L" : "M"}${(i * 7.5).toFixed(1)} ${up(Number.isFinite(y) ? y : high).toFixed(1)}`).join("");
+      curve.setAttribute("d", path); wash.setAttribute("d", `${path}L600 150L0 150Z`);
+      dot.style.left = `${(now[id] - from) / (to - from) * 100}%`; dot.style.top = `${up(Number.isFinite(here) ? here : high) / 1.5}%`;
+      big.replaceChildren(make("span", "", output.name), make("strong", "", tell(here, output.unit)), make("small", "", `while you move “${name}”`));
+    };
+    for (const one of inputs) {
+      const row = make("label"), slider = make("input"), value = make("b"), top = make("span"), step = (one.to - one.from) / 200;
+      Object.assign(slider, { type: "range", min: one.from, max: one.to, step: step >= 1 && Number.isInteger(one.from) && Number.isInteger(one.to) ? Math.max(1, Math.round(step)) : step, value: one.value });
+      const say = () => { value.textContent = tell(now[one.id], one.unit); };
+      slider.addEventListener("input", () => { now[one.id] = Number(slider.value); moved = one; say(); show(); });
+      top.append(one.name, value); row.append(top, slider); sliders.append(row); say();
+    }
+    picture.append(wash, curve); plot.append(picture, dot); frame.append(big, plot, sliders);
+    show();
   }
 
   // Round steps for the scale: 1, 2 or 5 times a power of ten.

@@ -117,6 +117,17 @@ def take(job: dict) -> dict:
     return {"text": file.name, "data": base64.b64encode(file.read_bytes()).decode()}
 
 
+def put(job: dict) -> dict:
+    """A file from the owner's Mac. The way to the internet is already closed then."""
+    folder = HOME / "from-mac"
+    folder.mkdir(exist_ok=True)
+    file = folder / Path(job["name"]).name
+    file.write_bytes(base64.b64decode(job["data"]))
+    for one in (folder, file):
+        os.chown(one, pwd.getpwnam("cauta").pw_uid, pwd.getpwnam("cauta").pw_gid)
+    return {"text": f"It is now {file}"}
+
+
 def ready(job: dict) -> dict:
     if (HOME / ".ready").exists():
         return {"text": "ready", "ready": True}
@@ -124,7 +135,7 @@ def ready(job: dict) -> dict:
     return {"text": (log.read_text(errors="replace").strip().splitlines() or [""])[-1][:200] if log.exists() else "beginning", "ready": False}
 
 
-DO = {"run": run, "look": look, "act": act, "web": web, "take": take, "ready": ready}
+DO = {"run": run, "look": look, "act": act, "web": web, "take": take, "put": put, "ready": ready}
 
 
 class Asked(socketserver.StreamRequestHandler):

@@ -17,16 +17,14 @@ extension Font {
 }
 
 extension Color {
-    /// Under what Cauta says: a little lighter than the page, in the dark and in the light.
-    static let card = Color(UIColor { UIColor(white: 1, alpha: $0.userInterfaceStyle == .dark ? 0.08 : 0.72) })
-}
-
-extension Color {
-    /// The side panel: a step darker green than the page, the same as in the web page. Its tiles and icons.
-    static let side = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.027, green: 0.157, blue: 0.11, alpha: 1) : UIColor(red: 0.827, green: 0.918, blue: 0.867, alpha: 1) })
-    static let sideLow = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.016, green: 0.102, blue: 0.071, alpha: 1) : UIColor(red: 0.765, green: 0.886, blue: 0.82, alpha: 1) })
-    static let tile = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.059, green: 0.267, blue: 0.188, alpha: 0.65) : UIColor(red: 1, green: 1, blue: 1, alpha: 0.61) })
-    static let icon = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.36, green: 0.94, blue: 0.65, alpha: 1) : UIColor(red: 0.02, green: 0.42, blue: 0.25, alpha: 1) })
+    /// The page, what lies on it, the side panel, its tiles and icons. Flat and quiet, so what you read stands in front.
+    static let page = pair(0xF7F8F7, 0x0B0D0C)
+    static let card = fog(0.66, 0.055)
+    static let tile = fog(0.62, 0.07)
+    static let icon = pair(0x3D4A44, 0xB4BEB9)
+    static let bubble = brand[1].opacity(0.17) // what you said
+    /// White, more or less clear: what drifts behind it shines through.
+    private static func fog(_ light: CGFloat, _ dark: CGFloat) -> Color { Color(UIColor { UIColor(white: 1, alpha: $0.userInterfaceStyle == .dark ? dark : light) }) }
 }
 
 extension Animation {
@@ -42,6 +40,19 @@ struct Soft: ButtonStyle {
         configuration.label.scaleEffect(configuration.isPressed ? 0.93 : 1).opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.spring(duration: 0.35, bounce: 0.3), value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in if pressed { Touch.tap() } }
+    }
+}
+
+/// A row under your finger lies under a drop of glass: it grows, and the glass lights up around it.
+struct Magnified: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var still
+    func makeBody(configuration: Configuration) -> some View {
+        let down = configuration.isPressed
+        configuration.label.scaleEffect(down && !still ? 1.14 : 1, anchor: UnitPoint(x: 0.08, y: 0.5))
+            .background { if down { Color.clear.glass(Capsule()).shadow(color: .accent.opacity(0.22), radius: 16, y: 6).padding(.vertical, -3).transition(.opacity.combined(with: .scale(0.92))) } }
+            .zIndex(down ? 1 : 0)
+            .animation(.spring(duration: 0.34, bounce: 0.32), value: down)
+            .onChange(of: down) { _, now in if now { Touch.tap() } }
     }
 }
 

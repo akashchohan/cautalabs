@@ -179,8 +179,11 @@ Not built: iPhone (its apps do not tell what you use; a Shortcuts automation cou
 
 - Green, like the light of the G2 glasses. Colours in `core/web/style.css`, `phone/Shared/Talk.swift` (`Color.brand`, `Color.soft`) and `mac/app/`: change all three.
 - Only the name is drawn (`brand/`, one program makes every size and format). Everything else uses Apple's round font with the one-storey a (`ss07`); on the Pi, URW Gothic.
-- Charts: `core/web/charts.js` and `phone/Cauta/Charts.swift` draw the same ` ```chart ` blocks (line, bar, donut, stats, steps); ` ```next ` holds the suggestions. The rules for the models are `SHOWING` and `RESEARCH` in `core/backends/__init__.py`. Four colours, checked for colour blindness, light and dark.
+- Charts: `core/web/charts.js` and `phone/Cauta/Charts.swift` draw the same ` ```chart ` blocks (line, bar, donut, stats, steps, map, quiz, try); ` ```next ` holds the suggestions. The rules for the models are `SHOWING` and `RESEARCH` in `core/backends/__init__.py`. Four colours, checked for colour blindness, light and dark.
 - Research starts with Reddit, Quora, forums and comments. Tried with the real Sonnet on 2026-12-23: it searched there first, but could not open Reddit itself (it blocks programs) and said so.
+
+- **Calm look (2026-12-24):** soft fog behind glass (5 pictures a second), one lit edge at the message box, a logo that rests when nothing happens. Reasons: people judge a page in 50 ms and like simple, familiar ones (https://research.google/pubs/pub38315/); saturated, bright colours excite, soft ones calm (https://pubmed.ncbi.nlm.nih.gov/28612080/). Graphics chip: the web fog costs about 2%; the simulator fell from 24 to 26% to 15% with the resting rings.
+- **The magnifier** (`.drop`, end of `core/web/app.js`): a larger copy of the menu inside a glass that glides. Bending the picture with an SVG filter showed every word twice, because the side panel is glass itself.
 
 ## Long talks
 
@@ -252,6 +255,8 @@ A home-screen app and a tab need https for the microphone. While talking the scr
 | Voice: first sound, measured on the Pi | 0.31 to 0.75 s; 1.3 to 1.5 s for the first sentence of a newly chosen speaker |
 | Voice: speed | 1.4 times real time, no gaps |
 | Mac memory | hearing about 3.5 GB, always on; voice 0.25 GB when unused, 2.7 to 3.6 GB with a small one, about 24 GB with Drama 3 |
+
+**2026-12-24, night:** real Sonnet, single tries. First words in the author's last 14 questions: 0.7 to 1.9 s, middle 1.25 s; Cauta's own part is 1 to 22 ms. Lessons begin after 2.8 to 5.7 s with medium thinking, 2.3 to 3.7 s with low (three pairs); medium stays. System prompt 5,908 to about 3,250 tokens, own system prompt instead of Claude Code's. Voice: all voices at about -16 LUFS, pauses inside a sentence at most 0.6 s plus breath; 12 drawing steps were slower without a gain, so 8 stay. Speed 1.4 to 1.9 times real time.
 
 ## Privacy
 

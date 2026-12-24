@@ -34,6 +34,7 @@ extension View { func glass(_ corner: CGFloat = 20, tint: Color? = nil) -> some 
 struct Ring: View {
     var on = true
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var seen = true // nothing is drawn while the window is closed or covered
     private static let colours: [[Color]] = [[emerald, teal], [lime, emerald], [.white, mint]]
     private func wave(_ number: Int, _ t: Double, _ size: CGSize) -> Path {
         var line = Path()
@@ -49,7 +50,7 @@ struct Ring: View {
         return line
     }
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !on || still)) { time in
+        TimelineView(.animation(minimumInterval: 1 / 15, paused: !on || still || !seen)) { time in
             Canvas { drawing, size in
                 let t: Double = on && !still ? time.date.timeIntervalSinceReferenceDate : 0
                 for number in 0..<3 {
@@ -65,6 +66,7 @@ struct Ring: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeOcclusionStateNotification)) { _ in seen = NSApp.occlusionState.contains(.visible) }
         .accessibilityHidden(true)
     }
 }

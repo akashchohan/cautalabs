@@ -213,7 +213,7 @@ class Store:
         found = []
         for row in rows:
             title = row["title"] or self.db.execute("SELECT text FROM commands WHERE id = ?", (row["first"],)).fetchone()[0]
-            found.append({"id": row["id"], "title": title[:80], "touched_at": row["touched_at"], "turns": row["turns"], "summary": json.loads(row["state"]).get("summary", "")})
+            found.append({"id": row["id"], "title": title.removeprefix("(From my own computer) ")[:80], "touched_at": row["touched_at"], "turns": row["turns"], "summary": json.loads(row["state"]).get("summary", "")})
         return found
 
     def is_conversation(self, number: int) -> bool:

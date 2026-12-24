@@ -227,7 +227,7 @@ struct TalksView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Aurora(mood: talks.going ? .listening : .off)
+                Plain()
                 if talks.going { now } else { start }
             }
             .animation(.silk, value: talks.going)
@@ -241,7 +241,7 @@ struct TalksView: View {
         .sheet(item: $reading) { page in
             NavigationStack {
                 ScrollView { Text(tidy(page.words)).font(.read).lineSpacing(6).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(22) }
-                    .background { Aurora() }.navigationTitle(day(page.id)).navigationBarTitleDisplayMode(.inline)
+                    .background { Plain() }.navigationTitle(day(page.id)).navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { ShareLink(item: page.words) } }
             }.presentationCornerRadius(34)
         }

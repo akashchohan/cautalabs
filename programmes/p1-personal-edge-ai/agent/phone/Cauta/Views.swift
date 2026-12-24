@@ -21,27 +21,54 @@ private struct FadeAtEnd: ViewModifier {
     }
 }
 
-/// Soft light behind everything. It changes only with the mood, so it costs no battery.
-struct Aurora: View {
-    var mood = Cauta.Mood.off
+/// Behind everything: one plain, quiet colour.
+struct Plain: View {
+    var beam = false // one light from the corner, on the start page. It stands still, so it costs no battery
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
-        let dark = scheme == .dark, (one, two, three) = lights
         ZStack {
-            dark ? Color(red: 0.008, green: 0.02, blue: 0.018) : Color(red: 0.955, green: 0.975, blue: 0.965)
-            RadialGradient(colors: [one.opacity(dark ? 0.3 : 0.2), .clear], center: UnitPoint(x: 0, y: 0), startRadius: 0, endRadius: 480)
-            RadialGradient(colors: [two.opacity(dark ? 0.26 : 0.17), .clear], center: UnitPoint(x: 1.1, y: 0.42), startRadius: 0, endRadius: 440)
-            RadialGradient(colors: [three.opacity(dark ? 0.2 : 0.15), .clear], center: UnitPoint(x: 0.1, y: 1.05), startRadius: 0, endRadius: 420)
-        }.ignoresSafeArea().animation(.smooth(duration: 1.2), value: mood)
+            Color.page
+            // Soft lights behind the glass. They drift only on the start page and while you talk, five pictures a second.
+            TimelineView(.animation(minimumInterval: 1 / 5, paused: !beam || still || ProcessInfo.processInfo.isLowPowerModeEnabled)) { now in
+                let at = now.date.timeIntervalSinceReferenceDate / 60 * .pi, strong = scheme == .dark ? 0.17 : 0.13
+                Canvas { pen, size in
+                    for (n, (x, y, colour)) in [(0.05, 0.12, Color.brand[1]), (0.95, 0.62, Color.brand[2]), (0.3, 0.98, Color.brand[0])].enumerated() {
+                        let r = size.width * 0.85, turn = at + Double(n) * 2.1
+                        let c = CGPoint(x: size.width * (x + 0.22 * sin(turn)), y: size.height * (y + 0.1 * cos(turn * 0.8)))
+                        pen.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .radialGradient(Gradient(colors: [colour.opacity(strong), colour.opacity(0)]), center: c, startRadius: 0, endRadius: r))
+                    }
+                }
+            }
+            AngularGradient(stops: [(85, 0), (98, 0.5), (107, 0.05), (119, 1), (131, 0.08), (143, 0.6), (160, 0)].map { .init(color: Color.brand[1].opacity($0.1 * (scheme == .dark ? 0.6 : 0.36)), location: $0.0 / 360) }, center: UnitPoint(x: 1.02, y: -0.03))
+                .blur(radius: 16).mask { RadialGradient(colors: [.black, .black.opacity(0.4), .clear], center: .topTrailing, startRadius: 0, endRadius: 620) }
+                .opacity(beam ? 1 : 0).animation(.smooth(duration: 0.8), value: beam)
+        }.ignoresSafeArea()
     }
-    private var lights: (Color, Color, Color) {
-        let emerald = Color(red: 0.05, green: 0.72, blue: 0.45), teal = Color(red: 0.03, green: 0.52, blue: 0.58), mint = Color(red: 0.3, green: 0.95, blue: 0.66), lime = Color(red: 0.6, green: 0.9, blue: 0.3)
-        return switch mood {
-        case .cloud: (teal, mint, teal)
-        case .speaking: (emerald, lime, teal)
-        case .listening, .home: (mint, emerald, teal)
-        default: (teal, emerald, emerald)
+}
+
+/// Something that breathes, ten pictures a second: as smooth to the eye as sixty when it is this slow, and the glass above
+/// it is blurred again only that often. An endless animation of SwiftUI runs at the full speed of the screen.
+struct Breath<Content: View>: View {
+    var seconds = 5.2
+    @ViewBuilder let content: (Double) -> Content // 0 to 1
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 10, paused: still || ProcessInfo.processInfo.isLowPowerModeEnabled)) { now in
+            content(still ? 0.7 : 0.5 - 0.5 * cos(now.date.timeIntervalSinceReferenceDate * 2 * .pi / seconds))
         }
+    }
+}
+
+/// The message box is lit from the left, softly, and the light comes and goes.
+struct Lit: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 29, style: .continuous), green = Color.brand[1]
+        content
+            .overlay(shape.strokeBorder(LinearGradient(stops: [.init(color: green, location: 0), .init(color: green.opacity(0.3), location: 0.3), .init(color: .clear, location: 0.6), .init(color: green.opacity(0.2), location: 1)], startPoint: .leading, endPoint: .trailing), lineWidth: 1.3).allowsHitTesting(false))
+            .background(alignment: .bottomLeading) {
+                Breath { on in EllipticalGradient(colors: [green, green.opacity(0.45), green.opacity(0)], center: .center).frame(width: 290, height: 100).opacity(0.14 + 0.24 * on) }.offset(x: -30, y: 42)
+            }
     }
 }
 
@@ -58,7 +85,7 @@ struct SignIn: View {
 
     var body: some View {
         ZStack {
-            Aurora()
+            Plain()
             ScrollView {
                 VStack(spacing: 22) {
                     Ring(mood: busy ? .cloud : .waiting).frame(width: 210).padding(.top, 40)
@@ -72,7 +99,7 @@ struct SignIn: View {
                         .foregroundStyle(line?.good == true ? Color.brand[1] : line == nil ? Color.soft : .orange).multilineTextAlignment(.center).contentTransition(.opacity).animation(.smooth, value: line?.words)
                     if !trouble.isEmpty { Text(trouble).foregroundStyle(.red).font(.small).multilineTextAlignment(.center) }
                     Button(action: go) { Text(busy ? "Signing in" : "Sign in").font(.grand(20)).frame(maxWidth: .infinity).padding(.vertical, 17) }
-                        .foregroundStyle(Color(red: 0.01, green: 0.12, blue: 0.09)).background(LinearGradient(colors: [Color.brand[3], Color.brand[0], Color.brand[1]], startPoint: .leading, endPoint: .trailing), in: Capsule())
+                        .foregroundStyle(Color.page).background(Color.accent, in: Capsule())
                         .disabled(busy || password.isEmpty).opacity(password.isEmpty ? 0.5 : 1)
                     Text("Your password goes only to your Pi and is not kept on this phone.").font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft).multilineTextAlignment(.center)
                 }.padding(26)
@@ -114,14 +141,16 @@ struct Home: View {
     @State private var text = ""
     @State private var place: Spot?
     @State private var panel = false
+    @State private var shown = 12 // so many turns are on the page
     @State private var talks = Talks.shared
+    @State private var work = Work.shared
     @FocusState private var typing: Bool
     @Namespace private var space
 
     var body: some View {
         @Bindable var cauta = cauta
         ZStack {
-            Aurora(mood: cauta.mood)
+            Plain(beam: fresh || cauta.talking)
             if cauta.talking { TalkView(space: space).transition(.opacity) } else {
                 Drawer(open: $panel, go: go) {
                     VStack(spacing: 0) {
@@ -140,12 +169,15 @@ struct Home: View {
                 switch place {
                 case .room: WebCorner(corner: .camera)
                 case .write: TalksView()
+                case .learn: LearnView()
+                case .work: WorkView()
                 case .memory: MemoryView()
                 case .light: LightView()
                 default: SettingsView()
                 }
             }.environment(cauta)
         }
+        .opensFiles()
         .onChange(of: panel) { typing = false }
         .onChange(of: cauta.mood) { old, new in feel(old, new) }
         .onChange(of: cauta.question?.id) { _, new in if new != nil { Touch.ask() } }
@@ -168,8 +200,7 @@ struct Home: View {
             Button { withAnimation(.panel) { panel = true } } label: { Image(systemName: "line.3.horizontal").font(.title3.weight(.medium)).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel("Side panel")
             Button { typing = false; Task { await cauta.pressRing() } } label: {
                 HStack(spacing: 9) {
-                    Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: fresh ? "small" : "ring", in: space).frame(width: 46, height: 46)
-                        .background { Circle().fill(RadialGradient(colors: [glow.opacity(cauta.mood == .off ? 0.28 : 0.6), .clear], center: .center, startRadius: 6, endRadius: 40)).frame(width: 84, height: 84).scaleEffect(1 + CGFloat(cauta.loud) * 0.35).animation(.smooth(duration: 0.25), value: cauta.loud) }
+                    Ring(mood: cauta.mood, loud: cauta.loud, rests: fresh).matchedGeometryEffect(id: fresh ? "small" : "ring", in: space).frame(width: 46, height: 46)
                     VStack(alignment: .leading, spacing: 5) {
                         Wordmark(high: quiet ? 22 : 17)
                         if !quiet { Text(cauta.trouble.isEmpty ? cauta.state : cauta.trouble).font(.cauta(.footnote)).foregroundStyle(cauta.trouble.isEmpty ? Color.soft : .orange).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity).transition(.opacity) }
@@ -182,7 +213,6 @@ struct Home: View {
         }
         .buttonStyle(Soft()).padding(.horizontal, 16).padding(.vertical, 8).animation(.silk, value: quiet)
     }
-    private var glow: Color { cauta.mood == .off || cauta.mood == .waiting ? Color.brand[1] : Color.mood(cauta.mood.rawValue) }
     /// Nothing to report: then the name stands alone.
     private var quiet: Bool { cauta.trouble.isEmpty && cauta.mood == .off && cauta.state == "Ready" }
 
@@ -201,9 +231,14 @@ struct Home: View {
     }
 
     private var talk: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                let turns = cauta.turns // the same list for every row: one that leaves the page must not look into a newer, shorter one
+        ScrollViewReader { page in ScrollView {
+            // The last ones, all really there: a lazy list went blank when a picture arrived late and it had to stay at its end.
+            VStack(alignment: .leading, spacing: 24) {
+                let turns = Array(cauta.turns.suffix(shown))
+                if cauta.turns.count > shown {
+                    Button { let first = turns.first?.id; shown += 12; Task { page.scrollTo(first, anchor: .top) } } label: { Text("Earlier").font(.small).foregroundStyle(Color.soft).padding(.horizontal, 18).padding(.vertical, 9).background(Color.tile, in: Capsule()) }
+                        .buttonStyle(Soft()).frame(maxWidth: .infinity)
+                }
                 ForEach(Array(turns.enumerated()), id: \.element.id) { number, turn in
                     if number == 0 || !Calendar.current.isDate(turn.time, inSameDayAs: turns[number - 1].time) { Text(day(turn.time)).font(.cauta(.footnote)).foregroundStyle(Color.soft).padding(.horizontal, 14).padding(.vertical, 7).background(.primary.opacity(0.06), in: Capsule()).frame(maxWidth: .infinity) }
                     TurnView(turn: turn, newest: turn.id == cauta.turns.last?.id).equatable()
@@ -212,6 +247,7 @@ struct Home: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: cauta.turns.first?.id) { shown = 12 } } // another chat
         .mask { VStack(spacing: 0) { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 22); Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 16) }.padding(.horizontal, -30) }
     }
     private func day(_ time: Date) -> String {
@@ -221,16 +257,17 @@ struct Home: View {
     private var bottom: some View {
         VStack(spacing: 12) {
             if let question = cauta.question { Ask(question: question) }
+            if let job = work.now { WorkStrip(job: job) { typing = false; place = .work }.transition(.opacity.combined(with: .move(edge: .bottom))) }
             if cauta.listens { Hearing().transition(.opacity) }
             HStack(alignment: .bottom, spacing: 2) {
                 Button { typing = false; cauta.looking = true } label: { Image(systemName: "camera.fill").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(Soft()).foregroundStyle(Color.soft).padding(.vertical, 7).padding(.leading, 7).accessibilityLabel("Live camera")
                 TextField("Ask Cauta", text: $text, prompt: Text("Ask Cauta").foregroundStyle(Color.soft), axis: .vertical).font(.read).lineLimit(1...6).focused($typing).padding(.vertical, 15)
                 Button(action: act) {
                     Image(systemName: icon).font(.title3.weight(.bold)).contentTransition(.symbolEffect(.replace)).frame(width: 44, height: 44)
-                        .foregroundStyle(.black.opacity(0.85)).background(LinearGradient(colors: [Color.brand[0], Color.brand[1]], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
+                        .foregroundStyle(Color.page).background(Color.accent, in: Circle())
                 }.buttonStyle(Soft()).padding(7).accessibilityLabel(icon == "stop.fill" ? "Stop" : icon == "waveform" ? "Talk" : "Send")
-            }.glass(RoundedRectangle(cornerRadius: 29, style: .continuous))
-        }.padding(.horizontal, 14).padding(.bottom, 8).padding(.top, 6)
+            }.glass(RoundedRectangle(cornerRadius: 29, style: .continuous)).modifier(Lit())
+        }.padding(.horizontal, 14).padding(.bottom, 8).padding(.top, 6).animation(.silk, value: work.now)
     }
     private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// One button: send what you wrote, stop an answer, or talk.
@@ -243,7 +280,7 @@ struct Home: View {
 }
 
 /// A picture as wide as its bubble, with corners that fit it. Tall ones are cut to fit the chat; a tap shows all of it.
-private struct Photo: View {
+struct Photo: View {
     let data: Data
     @State private var image: UIImage?
     @State private var whole = false
@@ -276,17 +313,24 @@ struct TurnView: View, Equatable {
     var body: some View {
         let parts = Rules.split(turn.answer)
         VStack(alignment: .leading, spacing: 16) {
-            mine
+            if let job = turn.job { Label(job, systemImage: "desktopcomputer").font(.small).foregroundStyle(Color.soft).padding(.leading, 6) } else { mine }
             VStack(alignment: .leading, spacing: 7) {
                 VStack(alignment: .leading, spacing: 14) {
                     if let photo = turn.photo, turn.fromCauta { Photo(data: photo).padding(.horizontal, -11).padding(.top, -8) }
                     if turn.answer.isEmpty, turn.writing { Dots().padding(.vertical, 7) }
-                    Prose(text: Rules.readable(parts.words), writing: turn.writing)
+                    if let work = turn.work { // what it found, how its screen looked, then the details
+                        let whole = Rules.readable(parts.words).components(separatedBy: "\n---")
+                        Prose(text: whole[0], writing: false)
+                        LastScreen(job: work)
+                        if whole.count > 1 { Prose(text: whole.dropFirst().joined(separator: "\n---"), writing: false) }
+                    } else { Prose(text: Rules.readable(parts.words), writing: turn.writing) }
                 }
                 .padding(.horizontal, 17).padding(.vertical, 14)
                 .background(Color.card, in: bubble(left: true)).overlay(bubble(left: true).stroke(.primary.opacity(0.07)))
                 .contextMenu {
                     Button("Copy answer", systemImage: "doc.on.doc") { UIPasteboard.general.string = Rules.readable(parts.words); Touch.good() }
+                    Button("Show on my glasses", systemImage: "eyeglasses") { cauta.pass(parts.words, to: "glasses") }
+                    Button("Put on my Mac", systemImage: "laptopcomputer") { cauta.pass(parts.words, to: "mac") }
                     ShareLink(item: Rules.readable(parts.words))
                 }
                 if !turn.writing, let done = turn.done { stamp(done).padding(.leading, 14) }
@@ -309,7 +353,7 @@ struct TurnView: View, Equatable {
                 }.scrollIndicators(.hidden).scrollClipDisabled()
             }
             if newest, !turn.writing, !parts.next.isEmpty {
-                Wrap { ForEach(parts.next, id: \.self) { words in Button { cauta.ask(words) } label: { Text(words).font(.cauta(.body, .regular)).multilineTextAlignment(.leading).padding(.horizontal, 17).padding(.vertical, 11).background(Color.brand[1].opacity(0.16), in: RoundedRectangle(cornerRadius: 23, style: .continuous)) }.buttonStyle(Soft()) } }
+                Wrap { ForEach(parts.next, id: \.self) { words in Button { cauta.ask(words) } label: { Text(words).font(.cauta(.body, .regular)).multilineTextAlignment(.leading).padding(.horizontal, 17).padding(.vertical, 11).background(Color.card, in: RoundedRectangle(cornerRadius: 23, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).stroke(.primary.opacity(0.08))) }.buttonStyle(Soft()) } }
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
@@ -323,7 +367,7 @@ struct TurnView: View, Equatable {
                 Text(turn.question).font(.read).lineLimit(whole ? nil : 9).padding(.horizontal, 17).padding(.vertical, 12)
             }
             .frame(maxWidth: turn.photo != nil && !turn.fromCauta ? 270 : nil, alignment: .leading)
-            .background(Color.brand[1].opacity(0.24), in: bubble(left: false)).onTapGesture { withAnimation(.silk) { whole.toggle() } }
+            .background(Color.bubble, in: bubble(left: false)).onTapGesture { withAnimation(.silk) { whole.toggle() } }
             stamp(turn.time).padding(.trailing, 14)
         }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 46)
     }
@@ -343,7 +387,7 @@ struct Prose: View {
     private func paragraphs(_ text: String) -> [String] {
         var found: [String] = [], code = false, table = false
         for line in text.components(separatedBy: "\n") {
-            if line.hasPrefix("```") { code.toggle(); if code { found.append(line.hasPrefix("```chart") ? "```chart" : "```") }; continue }
+            if line.hasPrefix("```") { code.toggle(); if code { found.append(line.contains(/^```(chart|map|quiz|try|steps|stats|line|bar|donut)\s*$/) ? "```chart" : "```") }; continue }
             if code { found[found.count - 1] += "\n\(line)"; continue }
             let row = line.hasPrefix("|")
             defer { table = row }

@@ -39,15 +39,23 @@ extension Notification.Name {
 }
 
 extension Color {
-    static let brand = [Color(red: 0.36, green: 0.96, blue: 0.66), Color(red: 0.08, green: 0.76, blue: 0.5), Color(red: 0.03, green: 0.58, blue: 0.55), Color(red: 0.72, green: 1, blue: 0.5)] // mint, emerald, teal, lime: the light of the G2 glasses
+    /// One colour for the light and one for the dark look, the same numbers as in the page (core/web/style.css).
+    static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(UIColor { looks in
+            let hex = looks.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
+    static let accent = pair(0x0F6B43, 0x83D6AB)
+    static let brand = [pair(0x3FAE7C, 0x9BE3BF), pair(0x12804F, 0x5FCE98), pair(0x0F6B43, 0x3E9C73), pair(0x7CC9A3, 0xBFEBD3)] // greens only: light, usual, deep, pale
     /// For words that matter less. Lighter than Apple's grey, so they stay readable on dark glass.
-    static let soft = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.72, green: 0.8, blue: 0.76, alpha: 1) : UIColor(red: 0.3, green: 0.38, blue: 0.34, alpha: 1) })
+    static let soft = pair(0x5F6964, 0x9BA4A0)
     /// Green: on, and at home. Blue: in the cloud. Grey: only waiting for its name.
     static func mood(_ mood: String) -> Color {
         switch mood {
-        case "listening", "home": Color(red: 0.3, green: 0.95, blue: 0.55)
-        case "cloud": Color(red: 0.24, green: 0.84, blue: 0.86)
-        case "speaking": Color(red: 0.72, green: 1, blue: 0.5)
+        case "listening", "home": brand[1]
+        case "cloud": pair(0x2F6DB5, 0x84B6EE)
+        case "speaking": brand[0]
         default: .gray
         }
     }

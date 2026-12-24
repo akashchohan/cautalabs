@@ -5,8 +5,21 @@ import SwiftUI
 struct Drawing: Decodable {
     struct Series: Decodable { var name: String?; var y: [Loose?] }
     struct Item: Decodable { var name: Loose?; var value: Loose?; var note: Loose?; var text: Loose?; var when: Loose? }
-    var kind: String, title: String?, unit: String?, note: String?
-    var x: [Loose]?, series: [Series]?, items: [Item]?
+    var kind: String, title: String?, unit: String?, note: String?, center: Loose?
+    var x: [Loose]?, series: [Series]?, items: [Item]?, inputs: [Input]?, output: Output?
+    struct Input: Decodable { var id: Loose; var name: Loose; var unit: Loose?; var from: Loose; var to: Loose; var value: Loose }
+    struct Output: Decodable { var name: Loose; var unit: Loose?; var formula: Loose }
+
+    /// A drawing with sliders, when all of it can be understood.
+    var play: PlayView? {
+        guard kind == "try", let output, let inputs, !inputs.isEmpty else { return nil }
+        let all = inputs.prefix(4).compactMap { one -> PlayView.Input? in
+            guard let from = one.from.number, let to = one.to.number, let value = one.value.number, from < to else { return nil }
+            return .init(id: one.id.text, name: one.name.text, unit: one.unit?.text ?? "", from: from, to: to, value: min(max(value, from), to))
+        }
+        guard all.count == min(4, inputs.count), Set(all.map(\.id)).count == all.count, let formula = Formula(output.formula.text, names: Set(all.map(\.id))) else { return nil }
+        return PlayView(inputs: all, name: output.name.text, unit: output.unit?.text ?? "", formula: formula) { value, unit in var one = self; one.unit = unit; return one.tell(value) }
+    }
 
     /// Models write 12, "12" and "£1,200". All of it is understood.
     struct Loose: Decodable {
@@ -22,7 +35,8 @@ struct Drawing: Decodable {
 
     static func read(_ text: String) -> Drawing? {
         guard let found = try? JSONDecoder().decode(Drawing.self, from: Data(text.utf8)) else { return nil }
-        if ["stats", "steps"].contains(found.kind) { return found.items?.isEmpty == false ? found : nil }
+        if found.kind == "try" { return found.play == nil ? nil : found }
+        if ["stats", "steps", "map", "quiz"].contains(found.kind) { return found.items?.isEmpty == false ? found : nil }
         return ["line", "bar", "donut"].contains(found.kind) && !found.points.isEmpty ? found : nil
     }
     var names: [String] { (series ?? []).prefix(4).map { $0.name ?? "" } }
@@ -67,6 +81,9 @@ struct DrawingView: View {
                 case "bar": bars(drawing)
                 case "donut": donut(drawing)
                 case "stats": stats(drawing)
+                case "map": map(drawing)
+                case "try": drawing.play
+                case "quiz": VStack(spacing: 10) { ForEach(Array((drawing.items ?? []).prefix(8).enumerated()), id: \.offset) { _, item in Recall(question: item.name?.text ?? "", answer: item.text?.text ?? "") } }
                 default: steps(drawing)
                 }
                 if let note = drawing.note, !note.isEmpty { Text(note).font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft) }
@@ -169,6 +186,25 @@ struct DrawingView: View {
         }
     }
 
+    /// One thing, and what belongs to it.
+    private func map(_ drawing: Drawing) -> some View {
+        VStack(spacing: 0) {
+            Text(drawing.center?.text ?? "").font(.cauta(.body)).foregroundStyle(.white).multilineTextAlignment(.center).padding(.horizontal, 20).padding(.vertical, 10).background(Color(red: 0.04, green: 0.49, blue: 0.3), in: Capsule())
+            Capsule().fill(colour(0).opacity(0.5)).frame(width: 1.5, height: 20)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 10, alignment: .top)], spacing: 10) {
+                ForEach(Array((drawing.items ?? []).prefix(8).enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.name?.text ?? "").font(.cauta(.body))
+                        if let text = item.text?.text, !text.isEmpty { Text(text).font(.cauta(.subheadline, .regular)).foregroundStyle(Color.soft) }
+                    }.fixedSize(horizontal: false, vertical: true).padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(Color.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(alignment: .top) { Capsule().fill(colour(0)).frame(height: 2).padding(.horizontal, 16) }
+                        .accessibilityElement(children: .combine)
+                }
+            }
+        }.frame(maxWidth: .infinity)
+    }
+
     private func steps(_ drawing: Drawing) -> some View {
         let items = drawing.items ?? []
         return VStack(alignment: .leading, spacing: 0) {
@@ -197,6 +233,20 @@ struct DrawingView: View {
                 }
             }.font(.cauta(.subheadline, .regular))
         }.scrollIndicators(.hidden)
+    }
+}
+
+/// A question to test yourself. A tap shows the answer.
+private struct Recall: View {
+    let question: String, answer: String
+    @State private var open = false
+    var body: some View {
+        Button { Touch.tap(); withAnimation(.silk) { open.toggle() } } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .firstTextBaseline) { Text(question).font(.cauta(.body)); Spacer(minLength: 12); Text(open ? "Hide" : "Show").font(.cauta(.footnote, .regular)).foregroundStyle(Color.soft) }
+                if open { Text(answer).font(.cauta(.body, .regular)).transition(.opacity) }
+            }.multilineTextAlignment(.leading).foregroundStyle(.primary).padding(15).frame(maxWidth: .infinity, alignment: .leading).background(Color.tile, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }.buttonStyle(Soft()).accessibilityValue(open ? answer : "Answer hidden")
     }
 }
 

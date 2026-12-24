@@ -144,6 +144,15 @@ def notify(text: str) -> str:
     return "Shown."
 
 
+def keep(text: str) -> str:
+    """Something sent here from another device: on the clipboard, with a note. A web address opens."""
+    if re.fullmatch(r"https?://\S+", text.strip()):
+        return open_it(text.strip())
+    run("pbcopy", text=text)
+    notify("On your clipboard: " + " ".join(text.split())[:120])
+    return "It is on your Mac's clipboard."
+
+
 def shortcut(name: str, input: str = "") -> str:
     if name not in run("shortcuts", "list").splitlines():
         raise ValueError(f"There is no Shortcut called {name}")
@@ -159,6 +168,7 @@ ACTIONS = {
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",
     "notify": lambda job: notify(job["text"]),
+    "keep": lambda job: keep(str(job["text"])),
     "wants": lambda job: lender.wants(bool(job.get("known")), bool(job.get("lend"))),
     "call": lambda job: webcam.call(bool(job.get("app"))),  # which app you are in a call with
     "diary": lambda job: json.dumps(diary.look()),

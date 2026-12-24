@@ -32,6 +32,9 @@ OPTIONS = [
     "--allowedTools", "WebSearch,mcp__cauta",
     "--strict-mcp-config",
     "--setting-sources", "",
+    # Our own words take the place of Claude Code's, which are for programmers: 2,900 tokens less with every request (measured
+    # 2026-12-24). And newer words count in old conversations too.
+    "--system-prompt-snapshot", "off",
     # Not --disable-slash-commands: it also switches off /compact, so no conversation was ever shortened (found 2026-12-24).
     # What you say can never be such a command, because every question begins with the time in brackets.
 ]  # fmt: skip
@@ -56,8 +59,10 @@ class Claude:
         tools: list[str],
         instructions: str = INSTRUCTIONS,
         longest: int = 0,
+        search: bool = True,
     ):
         self.instructions, self.longest = instructions, longest
+        self.options = OPTIONS if search else [{"WebSearch": "", "WebSearch,mcp__cauta": "mcp__cauta"}.get(one, one) for one in OPTIONS]
         servers = {"cauta": {"command": tools[0], "args": tools[1:]}}
         self.tools = ["--mcp-config", json.dumps({"mcpServers": servers})]
         self.model = "sonnet"
@@ -80,7 +85,7 @@ class Claude:
             choices += ["--resume", self.session]
         try:
             self.process = await asyncio.create_subprocess_exec(
-                self.program, *OPTIONS, "--append-system-prompt", self.instructions, *self.tools, *choices,
+                self.program, *self.options, "--system-prompt", self.instructions, *self.tools, *choices,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
@@ -276,7 +281,7 @@ async def one_shot(program: Path, folder: Path, job: str, model: str = "haiku") 
         process = await asyncio.create_subprocess_exec(
             program, "-p", "--output-format", "json", "--model", model, "--effort", "low", "--tools", "",
             "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
-            "--no-session-persistence",
+            "--no-session-persistence", "--system-prompt", "Do the job below exactly as it says. Answer with the result only.",
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,

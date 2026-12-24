@@ -17,9 +17,9 @@ struct Mark: View {
     var size: CGFloat = 26
     var body: some View {
         ZStack {
-            Circle().fill(RadialGradient(colors: [Color.mood(mood).opacity(0.75), .clear], center: .center, startRadius: 0, endRadius: size * 0.5))
-            Thread(phase: 0).stroke(LinearGradient(colors: [Color(red: 0.74, green: 1, blue: 0.88), Color.brand[0], Color.brand[2]], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: size * 0.075)
-            Thread(phase: 1.9).stroke(LinearGradient(colors: [Color(red: 0.92, green: 1, blue: 0.7), Color.brand[3], Color.brand[1]], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: size * 0.06)
+            Circle().fill(RadialGradient(colors: [Color.mood(mood).opacity(0.35), .clear], center: .center, startRadius: 0, endRadius: size * 0.5))
+            Thread(phase: 0).stroke(LinearGradient(colors: [Color.brand[0], Color.brand[1], Color.brand[2]], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: size * 0.075)
+            Thread(phase: 1.9).stroke(LinearGradient(colors: [Color.brand[3], Color.brand[0], Color.brand[1]], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: size * 0.06)
             Thread(phase: 3.9).stroke(.white, lineWidth: size * 0.03)
         }.frame(width: size, height: size)
     }

@@ -18,6 +18,7 @@
   <script src="/web/app.js" defer></script>
 </head>
 <body data-state="idle" class="fresh">
+  <div class="fog" aria-hidden="true"><i></i><i></i><i></i></div>
   <svg hidden>
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.4"/></symbol>
@@ -55,9 +56,9 @@
     <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.600"/><path d="M11 17.800h2"/></symbol>
     <symbol id="i-mac" viewBox="0 0 24 24"><rect x="4.500" y="5" width="15" height="10.500" rx="2"/><path d="M2.500 19h19"/></symbol>
     <symbol id="i-pi" viewBox="0 0 24 24"><rect x="6.500" y="6.500" width="11" height="11" rx="2.200"/><path d="M10 3.500v3M14 3.500v3M10 17.500v3M14 17.500v3M3.500 10h3M3.500 14h3M17.500 10h3M17.500 14h3"/></symbol>
+    <symbol id="i-learn" viewBox="0 0 24 24"><path d="M12 6.500c-2-1.600-4.700-2-8-2v13c3.300 0 6 .4 8 2 2-1.600 4.700-2 8-2v-13c-3.300 0-6 .4-8 2zM12 6.500v13"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   </svg>
-  <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
 
   <nav class="rail" aria-label="Main menu">
     <div class="brand">
@@ -68,6 +69,7 @@
     <div class="places">
       <button id="open-chats"><svg><use href="#i-chats"/></svg><span>Chats</span></button>
       <button id="open-camera"><svg><use href="#i-camera"/></svg><span>Camera</span></button>
+      <button id="open-learning"><svg><use href="#i-learn"/></svg><span>Learn</span></button>
       <button id="open-memory"><svg><use href="#i-memory"/></svg><span>Memory</span></button>
       <button id="open-light" popovertarget="light-menu"><svg><use href="#i-light"/></svg><span>Light</span></button>
       <button id="open-own"><svg><use href="#i-mac"/></svg><span>Computer</span></button>
@@ -87,6 +89,8 @@
     <button id="sound-button" class="pill round" popovertarget="sound-menu" aria-label="Voice and sound"><svg><use href="#i-sound"/></svg></button>
     </div>
   </header>
+
+  <div id="pass-menu" class="glass" popover aria-label="Send to"></div>
 
   <div id="light-menu" class="menu glass" popover aria-label="Light">
     <label class="switch"><span>Light</span><input type="checkbox" id="light-on" role="switch"></label>
@@ -121,29 +125,32 @@
   <div id="sound-menu" class="menu glass" popover>
     <label class="switch"><span>Read answers aloud</span><input type="checkbox" id="speak" role="switch"></label>
     <label for="voice">Voice</label><select id="voice"></select>
-    <button id="compare-open" class="wide">Compare the voices</button>
+    <button id="compare-open" class="full">Hear and compare the voices</button>
     <label for="loud">Loudness <output id="loud-now"></output></label><input type="range" id="loud" min="0.4" max="2.5" step="0.1">
     <label for="pace">Pace <output id="pace-now"></output></label><input type="range" id="pace" min="0.7" max="1.5" step="0.05">
     <p id="voice-note"></p>
+    <label class="switch"><span>Wake when I say “Cauta”</span><input type="checkbox" id="auto-listen" role="switch"></label>
+    <details><summary>Microphone and speaker</summary>
     <label for="microphone">Microphone</label><select id="microphone"></select>
     <div id="reach-row">
       <label for="reach">The webcam's microphone hears</label>
       <select id="reach"><option value="near">Only close by (cuts noise)</option><option value="live">A bit further (live)</option><option value="room">The whole room</option></select>
-      <button id="learn-webcam" class="wide">Teach it my voice through the webcam</button>
+      <button id="learn-webcam" class="full">Teach it my voice through the webcam</button>
     </div>
     <label class="switch"><span>Lend the webcam to other Mac apps</span><input type="checkbox" id="lend" role="switch"></label>
     <p>It switches on only while an app uses “OBS Virtual Camera” or the microphone “BlackHole 16ch”.</p>
     <label for="speaker">Speaker</label><select id="speaker"></select>
     <p id="sound-note"></p>
-    <button id="sound-fix" class="wide" hidden></button>
-    <button id="try-sound" class="wide">Test the speaker</button>
-    <h2>Listening</h2>
-    <label class="switch"><span>Wake when I say “Cauta”</span><input type="checkbox" id="auto-listen" role="switch"></label>
+    <button id="sound-fix" class="full" hidden></button>
+    <button id="try-sound" class="full">Test the speaker</button>
+    </details>
+    <details><summary>How it knows my voice</summary>
     <label class="switch"><span>Keep recordings of my voice</span><input type="checkbox" id="keep-voice" role="switch"></label>
     <p id="keep-note"></p>
-    <button id="learn-voice" class="wide">Teach it my voice</button>
+    <button id="learn-voice" class="full">Teach it my voice</button>
     <p id="learn-note"></p>
-    <button id="open-test" class="wide">Test how well you hear me</button>
+    <button id="open-test" class="full">Test how well you hear me</button>
+    </details>
   </div>
 
   <section id="talk" class="glass" aria-label="Voice" hidden>
@@ -197,6 +204,10 @@
   </aside>
 
   <form id="form">
+    <section id="work" class="glass" aria-label="Cauta's computer now" hidden>
+      <button type="button" id="work-fold" aria-expanded="false"><img alt="" hidden><i></i><span><b></b><small></small></span><svg><use href="#i-down"/></svg></button>
+      <div class="seen"><img alt="What is on Cauta's own screen now" hidden><div><ol class="way"></ol><p><button type="button" id="work-open">Open</button><button type="button" id="work-stop">Stop</button></p></div></div>
+    </section>
     <button id="newest" class="icon" type="button" title="To the newest message" aria-label="To the newest message" hidden><svg><use href="#i-down"/></svg></button>
     <div class="box glass">
       <button type="button" id="mic" title="Talk" aria-label="Talk to Cauta" aria-pressed="false"><canvas id="ring" width="10" height="10"></canvas></button>
@@ -252,6 +263,13 @@
     <div class="top"><h2>Chats</h2><button class="icon close" aria-label="Close the list"><svg><use href="#i-close"/></svg></button></div>
     <div id="chat-place"><input id="chat-words" type="search" placeholder="Search everything you said" aria-label="Search conversations">
     <div id="chat-list"></div></div>
+  </dialog>
+
+  <dialog id="school" class="glass" aria-label="Learn">
+    <div class="top"><h2>Learn</h2><small id="learn-count"></small><button class="icon close" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+    <form id="learn-form"><input id="learn-words" placeholder="What do you want to understand?" aria-label="What do you want to understand?" autocomplete="off"><button class="main">Teach me</button></form>
+    <div id="learn-card"></div>
+    <div id="learn-topics" aria-label="Your subjects"></div>
   </dialog>
 
   <dialog id="own" class="glass" aria-label="Cauta's own computer">
@@ -329,6 +347,7 @@
       <p id="screen-detail">Checking…</p>
       <div class="actions"><button id="screen-ask" hidden>Ask macOS for permission</button></div>
     </article>
+    <details class="more"><summary>Accounts and password</summary>
     <article>
       <h3>Claude</h3>
       <p id="claude-detail"></p>
@@ -348,6 +367,7 @@
       <details><summary>Change it</summary><p>Run this on your Mac and type the new one:</p>
         <div class="copy"><code>ssh -t cauta@rasp5 'cd cauta && .venv/bin/python -m core.password'</code><button>Copy</button></div></details>
     </article>
+    </details>
   </dialog>
 </body>
 </html>

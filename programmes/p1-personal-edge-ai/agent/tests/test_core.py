@@ -19,7 +19,7 @@ from core import lamps
 from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
-from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app, manner
+from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, LEARNING, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app, manner, open_tabs
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -775,6 +775,52 @@ class CoreTest(AioHTTPTestCase):
         self.assertIn("no next", (await ask("next song", "phone-1"))["text"])
         self.assertEqual((await ask("pause the music", "a-computer"))["node"], "mac")
         self.assertEqual(pressed, [1, 0])
+
+    async def test_an_answer_goes_to_another_device(self):
+        await self.log_in()
+        ours, app = {"Origin": str(self.client.make_url("/")).rstrip("/")}, self.client.app
+
+        async def send(device, words="Milk, bread", headers=ours):
+            reply = await self.client.post(f"/send/{device}", json={"words": words}, headers=headers)
+            return reply.status, await reply.text()
+
+        self.assertEqual(await send("glasses"), (409, "The glasses are not on. Open Cauta in the Even app"))
+        self.assertEqual((await send("iphone"))[0], 409)
+        app[SHOW].seen = time.monotonic()
+        self.assertEqual((await send("glasses"))[0], 200)
+        self.assertEqual((app[SHOW].mood, app[SHOW].answer), ("done", "Milk, bread"))
+        with patch.object(app[MAC], "ask", AsyncMock(return_value={"text": "It is on your Mac's clipboard."})) as mac:
+            self.assertEqual((await send("mac"))[0], 200)
+        mac.assert_awaited_once_with({"do": "keep", "text": "Milk, bread"})
+        self.assertEqual((await send("mac", " "))[0], 409)
+        self.assertEqual((await send("mac", headers={"Origin": "https://evil.example"}))[0], 403)
+        self.assertEqual((await send("fridge"))[0], 404)
+        mine = {one["name"]: one for one in await (await self.client.get("/devices")).json()}
+        self.assertEqual((mine["Glasses"]["here"], mine["iPhone"]["here"], mine["iPhone"]["help"]), (True, False, "Open the Cauta app on it"))
+
+    async def test_cards_to_learn_with(self):
+        await self.log_in()
+        ours, app = {"Origin": str(self.client.make_url("/")).rstrip("/")}, self.client.app
+        app[LEARNING].keep('```chart\n{"kind":"quiz","title":"Light","items":[{"name":"What bends light?","text":"A lens."}]}\n```', "", datetime(2026, 1, 1))
+        state = await (await self.client.get("/learn")).json()
+        self.assertEqual((len(state["due"]), state["topics"][0]["name"]), (1, "Light"))
+        number = state["due"][0]["id"]
+        self.assertEqual((await self.client.post(f"/learn/{number}/knew", headers={"Origin": "https://evil.example"})).status, 403)
+        self.assertEqual((await (await self.client.post(f"/learn/{number}/knew", headers=ours)).json())["due"], [])
+        self.assertEqual((await self.client.post("/learn/999/again", headers=ours)).status, 404)
+        self.assertEqual((await (await self.client.post("/learn/forget", json={"topic": "Light"}, headers=ours)).json())["topics"], [])
+
+    async def test_the_macs_windows_are_told_once(self):
+        store, app = self.client.app[STORE], self.client.app
+        with patch.object(type(app[MAC]), "connected", True), patch("core.app.look_at_mac", AsyncMock(return_value="Safari: News")) as seen:
+            self.assertIn("Safari: News", await open_tabs(app, "claude"))
+            self.assertEqual(await open_tabs(app, "claude"), "(The Mac's windows and tabs are as in the last list.) ")
+            self.assertIn("Safari: News", await open_tabs(app, "gemini"))  # the other model has not seen it
+            seen.return_value = "Safari: Mail"
+            self.assertIn("Safari: Mail", await open_tabs(app, "claude"))
+            for _ in range(8):
+                store.add_command("something")
+            self.assertIn("Safari: Mail", await open_tabs(app, "claude"))  # now and then again, so it is never far back
 
     async def test_the_iphone(self):
         await self.log_in()
