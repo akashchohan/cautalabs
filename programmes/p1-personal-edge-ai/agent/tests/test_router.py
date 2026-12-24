@@ -17,6 +17,12 @@ class RouterTest(unittest.TestCase):
     def test_capitals_and_spaces_do_not_matter(self):
         self.assertEqual(route("  Uptime ").node, "pi")
 
+    def test_the_pi_tells_the_time_itself(self):
+        for said, action in {"What's the time?": "time", "Hey Cauta, what time is it now?": "time", "What's the date today?": "date", "Tell me what day it is": "date"}.items():
+            self.assertEqual((route(said).node, route(said).action), ("pi", action), said)
+        for said in ("What time is it in Delhi?", "What's the time difference to Delhi?", "What day is my exam?"):
+            self.assertEqual(route(said).node, "model", said)
+
     def test_anything_else_is_only_a_question(self):
         for text in ["make me a sandwich", "uptime; rm -rf ~", "uptime && hello mac"]:
             with self.subTest(text=text):

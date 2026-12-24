@@ -195,6 +195,11 @@ class Route:
     reason: str  # one short sentence for the log: why this decision?
 
 
+# "What's the time?", but not "what time is it in Delhi"
+CLOCK = re.compile(r"(?:(?:can|could) you )?(?:tell me |say )?(?:what(?:'s| is) the time|what time (?:is it|it is)|the time)(?: right)?(?: now)?(?: please)?")
+DAY = re.compile(r"(?:(?:can|could) you )?(?:tell me )?(?:what(?:'s| is) (?:the date|today's date|the day)|what (?:day|date) (?:is it|is today|it is))(?: today| now)?(?: please)?")
+
+
 def route(text: str, lamps: tuple[str, ...] = ()) -> Route:
     """Look at what was typed and decide who does it."""
     # "  Hey Cauta, uptime! " becomes "uptime"
@@ -203,6 +208,8 @@ def route(text: str, lamps: tuple[str, ...] = ()) -> Route:
     if tidy in KNOWN:
         node, action = KNOWN[tidy]
         return Route(node, action, f"'{tidy}' is a known command for the {node}")
+    if CLOCK.fullmatch(tidy) or DAY.fullmatch(tidy):
+        return Route("pi", "time" if CLOCK.fullmatch(tidy) else "date", "The Pi has a clock")
     if turn := TURN.fullmatch(digits(tidy)):
         return Route("camera", f"{turn[1]} {turn[2]}", "The words give a direction and an angle")
     if quick(tidy):

@@ -43,7 +43,7 @@ from core.remote import Remote, RemoteProblem
 from core.router import Route, route
 from core.status import claude_sign_in, gemini_sign_in, pi_heat
 from core.store import Store
-from core.room import WEBCAM, RoomError, RoomMicrophone, loudness, nearest
+from core.room import EAR, WEBCAM, RoomError, RoomMicrophone, loudness, nearest
 from core.talks import Talks
 from core.tools import Tools, clock, play
 from core.way import WayProblem, way
@@ -79,6 +79,7 @@ OPEN = web.AppKey("open", set)  # the lines that never end by themselves: microp
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 SHOW = web.AppKey("show", glasses.Show)
 TALKS = web.AppKey("talks", Talks)  # long talks that are written down, such as a meeting
+CALLED = web.AppKey("called", dict)  # when the Mac app last heard something for it
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, phone, waits or talks
 SPOKEN = web.AppKey("spoken", list)  # sentences said in the last seconds: when, on which page, the words
 MAC_VIEW = web.AppKey("mac_view", dict)  # the last look at the Mac's windows: when, and the task
@@ -1125,10 +1126,13 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
 async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
     recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
+    through_ear = request.query.get("mic") == "ear"
     webcam, page, worn = request.query.get("mic") in ("pi", "ear"), request.query.get("page", ""), bool(request.get("glasses"))
 
+    through, talk = {"now": ""}, {"on": request.query.get("waits") != "1"}  # which microphone, and are you talking with it here?
+
     def owner() -> dict:
-        near = recordings.owner(room=True) if webcam else recordings.worn() if worn else None
+        near = (through_ear and recordings.ear()) or recordings.owner(room=True) if webcam else recordings.worn() if worn else None
         return {"owner": recordings.owner(), "near": near, "used": recordings.used(), "worn": worn}
 
     try:
@@ -1139,9 +1143,24 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
         await line.close()
         return line
 
+    async def is_for_the_mac(message: dict) -> bool:
+        """The phone only waits for its name while Cauta on the Mac listens too. If both hear it, the Mac answers, and the
+        phone stays silent. If the Mac did not, for example because you are in another room, the phone wakes half a second later."""
+        if lines[line] != "phone" or talk["on"] or "app" not in lines.values() or not ("partial" in message or "final" in message):
+            return False
+        for _ in range(12 if message.get("final") else 0):
+            if time.monotonic() - request.app[CALLED].get("at", -60) < 2:
+                return True
+            await asyncio.sleep(0.05)
+        return "final" not in message
+
     async def pass_on() -> None:
         while True:
             message = await words.get()
+            if await is_for_the_mac(message):
+                continue
+            if lines[line] == "app" and "final" in message and (talk["on"] or "cauta" in message["final"].lower()):
+                request.app[CALLED]["at"] = time.monotonic()
             if "voice" in message:  # it is learning the owner's voice
                 voices.append(message.pop("voice"))
                 message = {"learned": len(voices), "enough": len(voices) >= ENOUGH}
@@ -1159,6 +1178,8 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     recordings.learn_worn(voice)
                 if (voice := message.pop("print", None)) and recordings.owner():
                     recordings.learn_more(voice)
+                    if through["now"] == EAR:
+                        recordings.learn_more(voice, ear=True)
                 said = request.app[LAST_SAID]
                 said.update(text=message["final"], sound=sound.cut(message.pop("from", 0), message.pop("to", 0)))
             await line.send_json({name: value for name, value in message.items() if name != "id"})
@@ -1187,7 +1208,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 deaf["call"] = bool(call)
                 await line.send_json({"call": call})
 
-    deaf, talk = {"muted": False, "call": False}, {"on": False}
+    deaf = {"muted": False, "call": False}
 
     async def only_webcam() -> AsyncIterator[tuple[str, bytes]]:
         async with aclosing(request.app[ROOM].listen()) as pieces:
@@ -1196,12 +1217,12 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
 
     async def from_the_room() -> None:
         """The webcam's microphone is on the Pi and the Cauta Ear on the Mac's cable, so no sound travels through the page."""
-        told = WEBCAM if request.query["mic"] == "pi" else ""  # with the Cauta Ear it can change, so the page is told
+        through["now"] = WEBCAM if request.query["mic"] == "pi" else ""  # with the Cauta Ear it can change, so the page is told
         try:
             async with aclosing(nearest(request.app[MAC], request.app[ROOM]) if request.query["mic"] == "ear" else only_webcam()) as pieces:
                 async for who, piece in pieces:
-                    if who != told:
-                        told = who
+                    if who != through["now"]:
+                        through["now"] = who
                         await line.send_json({"through": who})
                     if not any(deaf.values()) and has_floor(request.app, page):
                         sound.add(piece)
@@ -1648,7 +1669,8 @@ async def shorten(app: web.Application) -> None:
     """In a quiet moment, look how full the conversation is and summarise a long one."""
     app[CONTEXT].update(await app[CLAUDE].context())
     if app[CONTEXT].get("used", 0) > LONG_CONVERSATION:
-        await app[CLAUDE].compact()
+        if await app[CLAUDE].compact():
+            app[STORE].save_fact("claude_memory", "")  # the summary may have lost it, so it goes along with the next question
         app[CONTEXT].update(await app[CLAUDE].context())
     last = app[STORE].recent(1)
     usage = last[0]["usage"] if last else None
@@ -1715,6 +1737,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[LINES] = {}
     app[SHOW] = glasses.Show()
     app[SPOKEN] = []
+    app[CALLED] = {}
     app[FLOOR] = {"page": "", "until": 0.0}
     app[MAC_VIEW] = {}
     app[LENDING] = {}

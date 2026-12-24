@@ -43,6 +43,10 @@ for line in sys.stdin:
         continue
     content = message["message"]["content"]
     if isinstance(content, str):  # /compact
+        if "--disable-slash-commands" in sys.argv:  # as the real one does
+            say(type="result", result="/compact isn't available in this environment.")
+            continue
+        say(type="system", subtype="compact_boundary")
         say(type="result", result="")
         continue
     whole = content[-1]["text"]

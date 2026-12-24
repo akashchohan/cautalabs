@@ -124,6 +124,13 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**2026-12-24, 02:55, after the author's words "not fluent, not smooth, sometimes iPhone, sometimes Mac" (on the Pi and the Mac; the iPhone app did not change; tested by programs, not yet by the author):**
+- **One device answers:** while Cauta on the Mac listens, a phone that only waits for its name leaves the call to the Mac. If the Mac heard nothing within 0.6 s, the phone wakes (`is_for_the_mac()` in `core/app.py`). A talk started on the phone with the ring stays there.
+- **Long chats get shorter at last:** `--disable-slash-commands` had also switched off `/compact`, so this never worked, and the stand-in for the tests hid it. The author's chat went from 89,000 to 12,000 tokens. A question that comes meanwhile goes first. Not measured yet: how much sooner the first words come after a long pause (it was 6.1 s once, after 2.5 h).
+- **Accent:** Cauta learns the author's voice through the Cauta Ear by itself (`voice-print-ear.json`), because matches there were only just good enough (0.29 to 0.36, the limit is 0.3). "Takeout" counts as its name when said alone or after "hey".
+- **Time and date** are answered by the Pi without a model. The voice stays loaded for an hour instead of 5 minutes (loading takes 3 to 6 s).
+- **Open:** the iPhone's battery use while waiting is not measured; the app's settings show it after half an hour unplugged.
+
 **2026-12-24, 00:30:** the author's three Philips WiZ lamps work in Cauta (`core/lamps.py`): all or one by name, brightness, any colour, warm to cold, 33 WiZ scenes (fireplace, candlelight, party...) with speed, and 20 looks of Cauta's own over all lamps, made for where the author's lamps stand: one up to the ceiling, one behind the desk in a shade, one close to the desk. By voice, in the web page's Light menu, in the iPhone app (installed) and for the models. The colours were measured with the room camera on 2026-12-24 (14 against a screen, then all 20 looks from two sides), so Cauta's green is green. All scenes were tried on the real lamps: 0.1 to 0.2 s each. Glasses 0.4.6 has a Scenes menu: in the private beta since 2026-12-24, tried with the stand-in only; the author must install it in the Even app. Not built: lamps at a set time (a wake-up light). `test_steering_like_a_joystick` fails on the Mac when it is very busy (it needs exact timing) and passes on the Pi.
 
 **2026-12-23, 22:45:** in the iPhone's camera a tap on a thing or a label gives an answer. Cauta's voice is now an Indian woman with hmm, umm and feelings (`natural-vox-5`), the author's choice of four; the other three are gone. Her recording exists only on the Mac (`voices/vox-5*.wav`): copy it when moving to another Mac.

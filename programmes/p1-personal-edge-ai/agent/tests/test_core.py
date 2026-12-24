@@ -525,6 +525,23 @@ class CoreTest(AioHTTPTestCase):
                 self.assertEqual((await line.receive(timeout=5)).type, WSMsgType.CLOSE)  # the page connects again
         self.assertTrue(sent[0]["waits"])
 
+    async def test_a_long_conversation_is_really_made_shorter(self):
+        self.assertTrue(await self.client.app[CLAUDE].compact())
+
+    async def test_the_mac_answers_first_and_the_phone_if_the_mac_heard_nothing(self):
+        await self.log_in()
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        async with self.helper(EARS, lambda message: [{"final": "Hey Cauta."}] if "audio" in message else []):
+            mac = await self.client.ws_connect("/listen?app=1&waits=1&page=mac", headers=ours)
+            phone = await self.client.ws_connect("/listen?phone=1&waits=1&page=phone", headers=ours)
+            await phone.send_bytes(b"\0" * 3200)  # only the phone hears it
+            self.assertEqual(await phone.receive_json(timeout=2), {"final": "Hey Cauta."})
+            await mac.send_bytes(b"\0" * 3200)
+            self.assertEqual(await mac.receive_json(timeout=2), {"final": "Hey Cauta."})
+            await phone.send_bytes(b"\0" * 3200)  # both hear it
+            with self.assertRaises(TimeoutError):
+                await phone.receive_json(timeout=1)
+
     async def test_phone_and_mac_never_answer_together(self):
         await self.log_in()
         ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}

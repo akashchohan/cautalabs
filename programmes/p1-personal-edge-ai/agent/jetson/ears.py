@@ -78,10 +78,10 @@ SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough
 # It has never heard of Cauta and writes something close to it. These were collected from six voices.
 # Without "hey" in front, a word that also means something else counts only if a request follows.
 SOUNDS_LIKE = "cauter|couter|kauter|kouter|cowter|kaota|kata|cata|cauda|cauta|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kota|couda|cautia|gouda"
-WORDS_LIKE = "head ?quarters?|kodak|coda|carter|karter|cotter|kotta|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
+WORDS_LIKE = "take ?out|head ?quarters?|kodak|coda|carter|karter|cotter|kotta|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
 ASKS = "what|who|where|when|why|how|look|play|open|stop|can|could|will|would|turn|show|tell|find|search|is (?:it|there|my|the)|are (?:you|there)|do (?:you|i)|does|did|please|go|set|send|read|remind|pause|let's|i"
 KIN = r"[ck]h?(?:au|ou|ow|oo|ao|aw|ay|ai|a|e|o|u)[uw]?[np]?(?:tt?|d)h?(?:a|er|ah|u|o|ar|or|ia|ua)"  # Kota, Coda, Cooter, Kauter, Kayta, Counta ...
-PARTS = r"(?:cut|count|cart|caught) (?:a|on|her)(?=[,.!?]|$)|claude|cloud"  # only right after "hey"
+PARTS = r"(?:cut|count|cart|caught) (?:a|on|her)(?=[,.!?]|$)|take ?out|claude|cloud"  # only right after "hey"
 NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE}|{KIN}|{PARTS})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE}|{KIN})(?=[,.]? (?:{ASKS})(?:s|ed)?\b|[.,!?]*$))\b", re.IGNORECASE)
 # Further on in a sentence the name counts only where you would call somebody: after "hey", or between pauses.
 OTHERS = "counter|carter|quota|cola|coder|dakota|aikota|cauchy|kaua"

@@ -31,13 +31,15 @@ class NameTest(unittest.TestCase):
             ("Hey Claude, what time is it?", "Hey Cauta, what time is it?"),
             ("Hey, count on.", "Hey Cauta."),
             ("Cater.", "Cauta."),
+            ("Takeout.", "Cauta."),
+            ("Hey, take out.", "Hey Cauta."),
             ("Coto plays some music.", "Cauta plays some music."),
         ):
             self.assertEqual(ears.with_name(said), meant)
 
     def test_other_words_stay(self):
         for said in ("Call Dan, Carter, and Mia.", "Put it on the counter.", "My friend Carter called.", "The quota is full.",
-                     "A sink, a counter, and a fridge.", "Catalogue all of it.", "He is in Dakota.", "Hey, count on it.", "Hey, can you help?", "Ask Claude about it.", "Hey, could you wait?"):  # fmt: skip
+                     "A sink, a counter, and a fridge.", "Catalogue all of it.", "He is in Dakota.", "Hey, count on it.", "Hey, can you help?", "Ask Claude about it.", "Hey, could you wait?", "Take out the bins.", "I want a takeout."):  # fmt: skip
             self.assertEqual(ears.with_name(said), said)
 
     def test_a_short_call_needs_less_of_a_match_but_only_with_the_name(self):

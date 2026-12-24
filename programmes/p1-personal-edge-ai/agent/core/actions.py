@@ -1,13 +1,20 @@
 """The things the Pi itself can do. Each one is a fixed command written here."""
 
 import asyncio
+from datetime import datetime
 
 # Lists, not sentences: no terminal reads them, so typed text can never add to them.
 PI_ACTIONS = {"uptime": ["uptime", "-p"]}
 LONGEST_SECONDS = 10
 
 
+def clock(action: str, now: datetime) -> str:
+    return f"It's {now:%-I:%M %p}." if action == "time" else f"It's {now:%A}, {now.day} {now:%B}."
+
+
 async def run_on_pi(action: str) -> str:
+    if action in ("time", "date"):
+        return clock(action, datetime.now())
     try:
         process = await asyncio.create_subprocess_exec(
             *PI_ACTIONS[action],

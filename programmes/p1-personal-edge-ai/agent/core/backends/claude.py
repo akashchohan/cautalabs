@@ -6,6 +6,7 @@ Claude Code signs in by itself. Cauta never reads its login file.
 import asyncio
 import base64
 import json
+import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -32,7 +33,8 @@ OPTIONS = [
     "--allowedTools", "WebSearch,mcp__cauta",
     "--strict-mcp-config",
     "--setting-sources", "",
-    "--disable-slash-commands",
+    # Not --disable-slash-commands: it also switches off /compact, so no conversation was ever shortened (found 2026-12-24).
+    # What you say can never be such a command, because every question begins with the time in brackets.
 ]  # fmt: skip
 
 # "sonnet" and "opus" alone would give the versions that were newest when this Claude Code was made (checked 2026-12-22).
@@ -64,6 +66,7 @@ class Claude:
         self.folder = folder  # an empty folder for it to run in
         self.process: asyncio.subprocess.Process | None = None
         self.one_at_a_time = asyncio.Lock()
+        self.shortening: asyncio.Task | None = None  # at work on a long conversation just now
         self.interrupted = False
 
     async def start(self) -> None:
@@ -107,16 +110,31 @@ class Claude:
         used = sum(part["tokens"] for part in parts if part.get("kind") == "used")
         return {"used": used, "room": used + sum(part["tokens"] for part in parts if part.get("kind") != "used")}
 
-    async def compact(self) -> None:
-        """Replace the older part of a long conversation with a summary. Claude Code writes it."""
+    async def compact(self) -> bool:
+        """Replace the older part of a long conversation with a summary. Claude Code writes it. Did it work?"""
         async with self.one_at_a_time:
             await self.start()
             keep = "/compact Keep decisions, open plans, names, numbers, files and what the user prefers."
             await self._say({"type": "user", "message": {"role": "user", "content": keep}})
-            async with asyncio.timeout(LONGEST_SECONDS):
-                async for line in self.process.stdout:
-                    if json.loads(line).get("type") == "result":
-                        return
+            self.shortening, done = asyncio.current_task(), False
+            try:
+                async with asyncio.timeout(LONGEST_SECONDS):
+                    async for line in self.process.stdout:
+                        event = json.loads(line)
+                        done = done or event.get("subtype") == "compact_boundary"
+                        if event.get("type") == "result":
+                            break
+                if not done:
+                    logging.warning("The conversation could not be made shorter: %s", str(event.get("result"))[:200])
+                return done
+            except TimeoutError:
+                await self.stop()
+                raise BackendError("Shortening the conversation took too long") from None
+            except asyncio.CancelledError:
+                await self.stop()  # you asked something: that comes first, and the long conversation is still there
+                raise
+            finally:
+                self.shortening = None
 
     async def _answer_to(self, question: str, seconds: float) -> dict:
         if not self.process or self.process.returncode is not None:
@@ -140,6 +158,8 @@ class Claude:
     async def ask(
         self, text: str, model: str, effort: str, tell: Tell, photo: bytes | None = None
     ) -> Answer:
+        if self.shortening:
+            self.shortening.cancel()
         async with self.one_at_a_time:
             try:
                 async with asyncio.timeout(LONGEST_SECONDS):

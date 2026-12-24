@@ -44,7 +44,7 @@ SPEAKERS = Path(os.environ.get("CAUTA_SPEAKERS") or Path.home() / "Library/Appli
 OWNER = "me"  # the owner's own voice, from their recordings. It stays on this Mac, and only the owner may put it there
 USUAL = "relaxed, warm, talking to a friend"
 REST = 0.26  # seconds of quiet between two sentences
-LEAVES = 5 * 60  # seconds without use, then the voice leaves the memory. The next talk loads it again
+LEAVES = 60 * 60  # seconds without use, then the voice leaves the memory. Loading it again takes 3 to 6 seconds
 AWAKE_SECONDS = 40  # until then: macOS puts a model's memory to sleep after a few quiet minutes
 
 
