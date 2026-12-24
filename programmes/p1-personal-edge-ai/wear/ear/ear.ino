@@ -138,9 +138,10 @@ void sending(void *) {
 }
 
 String news() { // short words, so that it fits into one packet
-  char words[180];
-  snprintf(words, sizeof words, "v=1 array=%s rate=%d side=%d peak=%d angle=%d speech=%d on=%d rests=%d gain=%d lost=%lu press=%lu",
-           *version ? version : "-", clockRate, side, peak, angle, speech, listening, saves, gain, (unsigned long)dropped, (unsigned long)presses);
+  char words[200];
+  const int signal = phone == 0xFFFF ? 0 : server.getConnInfo(phone).getRSSI(); // -50 is strong, -90 is about to break
+  snprintf(words, sizeof words, "v=1 array=%s rate=%d side=%d peak=%d angle=%d speech=%d on=%d rests=%d gain=%d lost=%lu press=%lu signal=%d",
+           *version ? version : "-", clockRate, side, peak, angle, speech, listening, saves, gain, (unsigned long)dropped, (unsigned long)presses, signal);
   return words;
 }
 
@@ -150,7 +151,7 @@ void listen(bool on) {
   dropped = sent = 0;
   listening = on; wantsNews = true;
   digitalWrite(LAMP, on ? LOW : HIGH); // everybody can see that it listens
-  const BLEConnParams quick = {12, 24, 0, 400}, calm = {80, 160, 2, 600}; // 15 to 30 ms; else 100 to 200 ms, which saves battery
+  const BLEConnParams quick = {12, 24, 0, 600}, calm = {80, 160, 2, 600}; // 15 to 30 ms; else 100 to 200 ms, which saves battery
   if (phone != 0xFFFF) server.updateConnParams(phone, on ? quick : calm);
 }
 
@@ -171,6 +172,7 @@ void obey(const uint8_t *order, size_t size) {
 
 void openAir() {
   BLE.begin("Cauta Ear");
+  BLE.setPower(9); // the most it can: 9 dBm
   BLE.setMTU(247);
   BLESecurity safe = BLE.getSecurity();
   safe.setIOCapability(BLEIOCapability::DisplayOnly);
@@ -184,10 +186,11 @@ void openAir() {
   });
   server = BLE.createServer();
   server.onConnect([](BLEServer s, const BLEConnInfo &who) {
-    s.setPhy(who.getHandle(), BLEPhy::PHY_2M, BLEPhy::PHY_2M); // half the time on the air, so half the battery
+    // The usual speed, not the double one: that saves battery, but reaches less far
     s.setDataLen(who.getHandle(), 251, 2120);
   });
-  server.onDisconnect([](BLEServer, const BLEConnInfo &who, uint8_t) {
+  server.onDisconnect([](BLEServer, const BLEConnInfo &who, uint8_t why) {
+    Serial.printf("\nDropped: reason 0x%02x\n", why); // 0x08: the radio lost it. 0x13: the phone hung up
     if (who.getHandle() == phone) { listen(false); phone = 0xFFFF; }
     BLE.startAdvertising();
   });

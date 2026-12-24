@@ -6,7 +6,7 @@ Only a phone paired with six digits can hear it. The digits appear on the USB li
 
 ## First time
 
-1. Power off. Push the flat cable of the microphones in, contacts towards the metal side, and close the latch. Sound holes face you.
+1. Power off. Push the flat cable of the microphones in, contacts towards the metal side, and close the latch. Sound holes face you. Press the small antenna onto the round gold socket of the XIAO until it clicks: without it the signal is about -85 even on the same desk, and the phone loses the board every few seconds.
 2. USB-C of the **XIAO** (the small module, not the one next to RST) to the Mac.
 3. `./flash.sh` builds the program and puts it on the board.
 4. `python3 try_board.py` records 3 seconds and says in words whether clock, level and microphones are right.
@@ -21,6 +21,7 @@ After that any USB power works, also a power bank. The board has no battery conn
 | No board found | Another cable (many only charge). Or hold B, press R, let go of B |
 | No sound clock | The XVF3800 has its USB program. Seeed's I2S program for the linear array goes on with `dfu-util` through the USB-C next to RST; see the wiki of the reSpeaker Flex. Not needed if the board came with the XIAO |
 | Silence | The flat cable |
+| Connected, then “Looking for it”, again and again | `python3 try_board.py watch` shows `signal=` and `Dropped: reason`. Below about -80 with 0x08: the antenna is missing or loose |
 | The iPhone refuses to pair | Forget "Cauta Ear" in iOS Settings > Bluetooth, hold BOOT on the XIAO for 3 seconds, pair again |
 
 ## Orders (USB line or Bluetooth)
