@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
+from core import lamps
 from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
@@ -39,7 +40,7 @@ class CoreTest(AioHTTPTestCase):
         await self.client.post("/login", data={"password": GOOD})
 
     async def test_nothing_works_without_the_token(self):
-        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("GET", "/glance"), ("GET", "/light"), ("PUT", "/light"), ("GET", "/conversations"), ("POST", "/conversations"), ("POST", "/stop"), ("DELETE", "/voice-print"), ("GET", "/news"), ("GET", "/reminders"), ("DELETE", "/diary"), ("DELETE", "/reminders/1"), ("GET", "/web/app.js")]:
+        for method, path in [("GET", "/ping"), ("GET", "/commands"), ("POST", "/commands"), ("GET", "/status"), ("PUT", "/choice/model/opus"), ("POST", "/camera/up"), ("GET", "/camera/live"), ("GET", "/glance"), ("GET", "/light"), ("PUT", "/light"), ("GET", "/light/scenes"), ("POST", "/light/find"), ("GET", "/glasses/light/scenes"), ("GET", "/conversations"), ("POST", "/conversations"), ("POST", "/stop"), ("DELETE", "/voice-print"), ("GET", "/news"), ("GET", "/reminders"), ("DELETE", "/diary"), ("DELETE", "/reminders/1"), ("GET", "/web/app.js")]:
             reply = await self.client.request(method, path)
             self.assertEqual(reply.status, 401, path)
         reply = await self.client.post("/login", data={"password": "wrong"})
@@ -1284,18 +1285,36 @@ class CoreTest(AioHTTPTestCase):
         wishes = []
 
         class Lamp:
-            async def change(self, on=None, brightness=None, by=0, colour=""):
-                wishes.append((on, brightness, colour))
+            async def change(self, on=None, brightness=None, by=0, colour="", scene="", speed=None, lamp=""):
+                wishes.append((on, brightness, colour, scene, speed, lamp))
 
-            async def look(self):
+            async def look(self, search=False):
                 return {"on": True, "brightness": 30, "colour": "blue"}
 
         with patch.dict(self.client.app._state, {LIGHT: Lamp()}):
             reply = await self.client.put("/light", json={"colour": "blue", "brightness": 30})
             self.assertEqual((await reply.json())["colour"], "blue")
-            for wrong in ({}, {"on": "yes"}, {"brightness": True}, {"colour": 5}, []):
+            await self.client.put("/light", json={"scene": "fireplace", "speed": 60, "lamp": "Lamp 1"})
+            for wrong in ({}, {"on": "yes"}, {"brightness": True}, {"colour": 5}, {"lamp": "Lamp 1"}, {"speed": "fast"}, []):
                 self.assertEqual((await self.client.put("/light", json=wrong)).status, 400, wrong)
-        self.assertEqual(wishes, [(None, 30, "blue")])
+        self.assertEqual(wishes, [(None, 30, "blue", "", None, ""), (None, None, "", "fireplace", 60, "Lamp 1")])
+
+    async def test_finding_the_lamps_with_the_file_from_the_wiz_app(self):
+        await self.log_in()
+        self.assertIn("fireplace", [scene["name"] for scene in await (await self.client.get("/light/scenes")).json()])
+        key, bulb = "00112233445566778899aabbccddeeff", {"mac": "a00000000001", "state": True, "temp": 2700, "dimming": 80}
+        answer = {"method": "getPilot", "env": "pro", "result": bulb, "hmac": lamps.signature(bulb, key)}
+
+        async def call():
+            return {bulb["mac"]: ("192.168.0.1", answer)}
+
+        with patch.object(lamps, "call", call):
+            wrong = await self.client.post("/light/find", json={"file": "ab" * 16})
+            self.assertEqual((wrong.status, "ab" * 16 in await wrong.text()), (409, False))
+            found = await self.client.post("/light/find", json={"file": f'{{"udp_signing_key": "{key}"}}'})
+            self.assertEqual(await found.json(), {"names": ["Lamp 1"]})
+        self.assertEqual((await (await self.client.post("/light/name", json={"lamp": "Lamp 1", "name": "Window"})).json())["names"], ["Window"])
+        self.assertEqual((await self.client.post("/light/name", json={"lamp": 5})).status, 400)
 
     async def test_the_picture_for_obs_asks_for_the_password_first(self):
         reply = await self.client.get("/camera/picture", allow_redirects=False)

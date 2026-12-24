@@ -15,7 +15,7 @@ const stand = pretend && await import("./pretend.js"); // first, because Even's 
 const sdk = await import("./sdk.js").catch(error => { if (stand) return stand; throw error; });
 const byId = id => document.getElementById(id), rest = ms => new Promise(done => setTimeout(done, ms));
 const PAGE = `glasses-${Math.random().toString(36).slice(2, 10)}`;
-const VERSION = "0.4.5"; // the same as in glasses/app.json
+const VERSION = "0.4.6"; // the same as in glasses/app.json
 const QUIET_MS = 20000, NO_WORDS_MS = 9000, NOBODY_MS = 180000, LOW = 30;
 const HEAD = 1, BODY = 2, FOOT = 3, RING = 4, SIGN = 5, MARK = 6, HANDS = 7;
 
@@ -548,14 +548,21 @@ const places = () => open("Take me somewhere", [
   ...settings.places.map(({ name, how }) => ({ name, note: how, act: () => guide(name, how) })),
 ]);
 async function lamp(change) {
-  try { facts.lamp = await got("/light", "PUT", change); const { at } = menus.at(-1) ?? {}; if (menus.at(-1)?.title === "Light") { menus.pop(); await lightMenu(); menus.at(-1).at = at; } draw(); } catch (error) { trouble(error); }
+  try { facts.lamp = await got("/light", "PUT", change); const menu = menus.find(menu => menu.title === "Light"); if (menu) menu.items = lights(); draw(); } catch (error) { trouble(error); }
 }
-async function lightMenu() {
-  const { on, brightness } = facts.lamp ?? {}, to = by => ({ brightness: Math.max(1, Math.min(100, (brightness ?? 50) + by)) });
-  open("Light", [
-    { name: on ? "Off" : "On", note: on ? `${brightness} %` : "", act: () => lamp({ on: !on }) }, { name: "Brighter", act: () => lamp(to(25)) }, { name: "Darker", act: () => lamp(to(-25)) },
-    ...["warm white", "white", "green", "blue", "orange", "pink"].map(colour => ({ name: colour[0].toUpperCase() + colour.slice(1), act: () => lamp({ colour }) })),
-  ]);
+const lightMenu = () => open("Light", lights());
+function lights() {
+  const { on, brightness, scene, lamps = [] } = facts.lamp ?? {}, name = word => word[0].toUpperCase() + word.slice(1), to = by => ({ brightness: Math.max(1, Math.min(100, (brightness ?? 50) + by)) });
+  return [
+    { name: on ? "Off" : "On", note: on ? [scene && name(scene), `${brightness} %`].filter(Boolean).join(", ") : "", act: () => lamp({ on: !on }) },
+    ...lamps.length ? [{ name: "Scenes", note: "fire, sunset, party", act: sceneMenu }] : [], { name: "Brighter", act: () => lamp(to(25)) }, { name: "Darker", act: () => lamp(to(-25)) },
+    ...["warm white", "white", "green", "blue", "orange", "pink"].map(colour => ({ name: name(colour), act: () => lamp({ colour }) })),
+    ...lamps.length > 1 ? lamps.map(one => ({ name: name(one.name), note: !one.there ? "no answer" : one.on ? "on, press for off" : "off, press for on", act: () => lamp({ on: !one.on, lamp: one.name }) })) : [],
+  ];
+}
+async function sceneMenu() {
+  const all = await got("/light/scenes");
+  open("Scenes", all.map(({ name, group }) => ({ name: name[0].toUpperCase() + name.slice(1), note: group, act: () => lamp({ scene: name }) })));
 }
 const musicMenu = () => open("Music on the Mac", [["Pause", "pause"], ["Play", "play"], ["Next", "next"], ["Previous", "previous"], ["Mute", "mute"], ["Sound on", "unmute"]].map(([name, action]) => ({ name, act: () => got(`/music/${action}`, "POST").catch(trouble) })));
 // Whatever plays on the iPhone, in Safari or any other app: one screen that shows it. Press: pause. Turn: next or back.

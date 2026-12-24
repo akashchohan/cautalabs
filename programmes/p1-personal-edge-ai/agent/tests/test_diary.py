@@ -73,7 +73,7 @@ class DiaryTest(unittest.IsolatedAsyncioTestCase):
 
     def test_the_last_hour_can_be_forgotten(self):
         self.watch(VIDEO, 5, datetime.now() - timedelta(minutes=10))
-        self.assertEqual(self.diary.forget(1), 1)
+        self.assertIn(self.diary.forget(1), (1, 2))  # just after midnight it is noted on two days
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM seen").fetchone()[0], 0)
 
     async def test_models_see_it_only_when_shared(self):

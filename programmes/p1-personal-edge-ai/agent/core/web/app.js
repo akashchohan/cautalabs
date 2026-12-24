@@ -1730,47 +1730,125 @@ for (const name of ["model", "sound"]) {
 const LAMPS = { "warm white": "#ffd9a0", white: "#fff4e0", "cold white": "#e3efff", red: "#ff3b30", orange: "#ff8a1f", yellow: "#ffd60a",
   green: "#30d158", turquoise: "#2ee6b8", cyan: "#3fd8ff", blue: "#3b5bff", purple: "#9b4dff", pink: "#ff6fb5" };
 let lampAsked = 0; // only the newest answer counts, so the slider does not jump back
-function showLamp(lamp) {
+let lamps = {}, only = "", scenes = null; // how all of them shine, the one you chose ("" is all), and every scene
+function showLamp(all) {
+  lamps = all;
+  const each = all.lamps ?? [];
+  if (!each.some(one => one.name === only)) only = "";
+  const lamp = each.find(one => one.name === only) ?? all, lost = lamp.there === false;
+  byId("light-key").hidden = !all.locked;
+  byId("light-lamps").hidden = each.length < 2;
+  byId("light-lamps").replaceChildren(...(each.length > 1 ? [{ name: "", look: "", on: all.on }, ...each] : []).map(one => {
+    const button = make("button", one.there === false ? "lost" : "", one.name || "All");
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", one.name === only);
+    button.prepend(make("i"));
+    button.style.setProperty("--lamp", !one.on ? "transparent" : one.look || `conic-gradient(${[...each.filter(lit => lit.on), each.find(lit => lit.on)].map(lit => lit.look).join(", ")})`);
+    if (one.there === false) button.title = "Does not answer. Is it switched on at the wall?";
+    button.addEventListener("click", () => { only = one.name; showLamp(lamps); });
+    return button;
+  }));
+  byId("light-edit").hidden = !only;
+  byId("light-note").textContent = lost ? `${only} does not answer. Is it switched on at the wall?` : "";
+  byId("light-pace").hidden = !(lamp.on && lamp.scene && scenes?.find(one => one.name === lamp.scene)?.moves);
+  byId("light-speed").value = lamp.speed ?? 100;
+  byId("light-fast").textContent = `${lamp.speed ?? 100}%`;
+  if (lamp.kelvin) byId("light-warm").value = lamp.kelvin;
+  byId("light-more").hidden = !each.length;
+  for (const button of byId("light-scenes").querySelectorAll("button")) button.setAttribute("aria-checked", Boolean(lamp.on && button.dataset.scene === lamp.scene));
+  if (lost) return;
   byId("light-on").checked = lamp.on;
   byId("light-menu").classList.toggle("off", !lamp.on);
   byId("open-light").classList.toggle("on", lamp.on);
   byId("light-bright").value = lamp.brightness;
   byId("light-now").textContent = `${lamp.brightness}%`;
-  for (const button of byId("light-colours").children) button.setAttribute("aria-checked", button.title === title(lamp.colour));
+  for (const button of byId("light-colours").children) button.setAttribute("aria-checked", Boolean(lamp.colour) && button.title === title(lamp.colour));
 }
-async function lamp(wish) {
+async function showScenes() {
+  if (scenes) return;
+  scenes = await (await ask("/light/scenes")).json();
+  const groups = Object.groupBy(scenes, scene => scene.group);
+  byId("light-scenes").replaceChildren(...Object.entries(groups).flatMap(([name, group]) => {
+    const tiles = make("div", "scenes");
+    tiles.setAttribute("role", "radiogroup");
+    tiles.setAttribute("aria-label", name);
+    tiles.append(...group.map(scene => {
+      const button = make("button", scene.moves ? "moves" : "", title(scene.name));
+      button.dataset.scene = scene.name;
+      button.setAttribute("role", "radio");
+      button.style.setProperty("--a", scene.looks[0]);
+      button.style.setProperty("--b", scene.looks[1]);
+      button.style.setProperty("--c", scene.looks[2] ?? scene.looks[0]);
+      button.prepend(make("i"));
+      button.addEventListener("click", () => lamp({ scene: scene.name }, name === "For all lamps"));
+      return button;
+    }));
+    return [make("h2", "", name), tiles];
+  }));
+}
+async function lamp(wish, everywhere = false) {
+  if (wish && everywhere) only = "";
+  if (wish && only) wish.lamp = only;
   const mine = ++lampAsked;
   try {
     const options = wish && { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) };
     const now = await (await ask("/light", options)).json();
     if (mine !== lampAsked) return;
     showLamp(now);
-    byId("light-note").textContent = "";
   } catch (error) {
     if (mine === lampAsked) byId("light-note").textContent = error.message;
   }
 }
 byId("light-colours").append(...Object.entries(LAMPS).map(([name, look]) => {
   const button = make("button");
-  Object.assign(button, { title: title(name), onclick: () => lamp({ colour: name, brightness: Number(byId("light-bright").value) }) });
+  Object.assign(button, { title: title(name), onclick: () => lamp({ colour: name }) });
   button.style.setProperty("--lamp", look);
   button.setAttribute("role", "radio");
   button.setAttribute("aria-label", title(name));
   return button;
 }));
+const anyColour = make("label", "any");
+anyColour.title = "Any colour";
+anyColour.innerHTML = `<input type="color" value="#14ff78" aria-label="Any colour">`;
+anyColour.firstChild.addEventListener("input", event => later(() => lamp({ colour: event.target.value })));
+byId("light-colours").append(anyColour);
 byId("light-on").addEventListener("change", event => lamp({ on: event.target.checked }));
 let dimming = 0;
+const later = act => { clearTimeout(dimming); dimming = setTimeout(act, 150); }; // while you drag, not at every step
 byId("light-bright").addEventListener("input", event => {
   byId("light-now").textContent = `${event.target.value}%`;
-  clearTimeout(dimming);
-  dimming = setTimeout(() => lamp({ brightness: Number(event.target.value) }), 150); // while you drag, not at every step
+  later(() => lamp({ brightness: Number(event.target.value) }));
+});
+byId("light-warm").addEventListener("input", event => later(() => lamp({ colour: `${event.target.value}K` })));
+byId("light-speed").addEventListener("input", event => {
+  byId("light-fast").textContent = `${event.target.value}%`;
+  later(() => lamp({ speed: Number(event.target.value) }));
+});
+async function setUpLamps(what, wish) {
+  try {
+    const { names } = await (await ask(`/light/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) })).json();
+    if (what !== "blink") await lamp();
+    return names;
+  } catch (error) { byId("light-note").textContent = error.message; }
+}
+const giveKey = async file => { if (await setUpLamps("find", { file })) byId("light-note").textContent = "Your lamps are ready."; };
+byId("light-file").addEventListener("click", () => byId("light-files").click());
+byId("light-files").addEventListener("change", async event => { const [file] = event.target.files; event.target.value = ""; if (file) giveKey(await file.text()); });
+byId("light-key").addEventListener("submit", event => { event.preventDefault(); const typed = byId("light-typed"); giveKey(typed.value); typed.value = ""; });
+byId("light-blink").addEventListener("click", () => setUpLamps("blink", { lamp: only }));
+byId("light-rename").addEventListener("click", async () => {
+  const name = prompt("What do you call this lamp?", only)?.trim();
+  if (!name || name === only) return;
+  const old = only;
+  only = name;
+  if (!await setUpLamps("name", { lamp: old, name })) only = old;
 });
 byId("light-menu").addEventListener("beforetoggle", event => {
   if (event.newState !== "open") return;
   const button = byId("open-light").getBoundingClientRect(); // beside the button; on a phone style.css puts it above the menu
   event.target.style.left = `${button.right + 18}px`;
-  event.target.style.top = `${Math.max(48, Math.min(button.top - 20, innerHeight - 300))}px`;
-  lamp();
+  event.target.style.top = `${Math.max(48, Math.min(button.top - 20, innerHeight - 720))}px`;
+  showScenes().catch(() => {}).then(() => lamp());
 });
 
 byId("open-live").addEventListener("click", () => showLive(!document.body.classList.contains("live")));
@@ -2079,8 +2157,8 @@ function drawGlance({ weather, lamp: light, reminder, diary, idea, batteries = [
   };
   if (weather) add(/rain|drizzle|shower|thunder/.test(weather.sky) ? "i-rain" : /clear/.test(weather.sky) ? "i-sun" : "i-cloudy", `${weather.now}°`, `${title(weather.sky)}, up to ${weather.high}°`, () => busy || sendNext("What will the weather be like today?"));
   if (light) {
-    const fact = add("i-light", light.on ? title(light.colour || "On") : "Light off", light.on ? `${light.brightness}%` : "Tap to switch on", async () => { await lamp({ on: !light.on }); showGlance(); });
-    fact.style.setProperty("--lamp", light.on ? LAMPS[light.colour] ?? "#ffd9a0" : "transparent");
+    const fact = add("i-light", light.on ? title(light.scene || light.colour || "Lights on") : "Light off", light.on ? `${light.brightness}%` : "Tap to switch on", async () => { only = ""; await lamp({ on: !light.on }); showGlance(); });
+    fact.style.setProperty("--lamp", light.on ? light.look ?? LAMPS[light.colour] ?? "#ffd9a0" : "transparent");
   }
   for (const one of batteries) add(`i-${one.kind}`, `${one.percent}%`, [one.name, howIs(one)].filter(Boolean).join(", "), () => byId("open-settings").click());
   if (reminder) add("i-clock", new Date(reminder.due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), reminder.text, () => showLive(true));

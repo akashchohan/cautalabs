@@ -16,9 +16,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from core.backends import Tell
-from core.bulb import COLOURS, WHITES, BulbError, Light
+from core.bulb import COLOURS, WHITES, BulbError
 from core.camera import PARTS, Camera, CameraError
 from core.devices import in_words
+from core.lamps import SCENES, TOGETHER, Lamps
 from core.link import Link, LinkError
 from core.memory import SECTIONS, Memory, MemoryProblem
 from core.faces import FaceProblem, Faces
@@ -56,9 +57,12 @@ TOOLS = {
         ["on"],
     ),
     "light": (
-        "The smart bulb in the user's room: switch it on or off, set its brightness or colour. Without details it tells whether it is on. "
-        "For a mood such as cosy, focus or movie, choose a fitting colour and brightness yourself.",
-        {"on": ("boolean", ""), "brightness": ("number", "percent, 1 to 100"), "colour": ("string", "one of: " + ", ".join([*COLOURS, *WHITES]))},
+        "The smart lamps in the user's room: switch them on or off, set brightness, colour or a scene. Without details it lists the lamps and how they shine. "
+        "Scenes move by themselves in the lamp, such as fireplace for a flame. For a mood choose a scene, or give each lamp its own colour, one call each.",
+        {"on": ("boolean", ""), "brightness": ("number", "percent, 1 to 100"),
+         "colour": ("string", "one of: " + ", ".join([*COLOURS, *WHITES]) + "; or any other as #ff8800, or a white as 2200K to 6500K"),
+         "scene": ("string", "instead of a colour, one of: " + ", ".join([*TOGETHER, *SCENES])),
+         "speed": ("number", "how fast a scene moves, 10 to 200, usually 100"), "lamp": ("string", "the name of one lamp; leave out for all")},
         [],
     ),
     "set_reminder": (
@@ -284,7 +288,7 @@ class Tools:
     faces: Faces | None = None
     seen: bytes = b""  # the newest picture from the phone, only in memory
 
-    def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path, light: Light):
+    def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path, light: Lamps):
         self.light = light
         self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
         self.reminders: Reminders | None = None
@@ -472,9 +476,9 @@ class Tools:
         found = await asyncio.to_thread(self.faces.who, self.seen)
         return ", ".join(face["name"] or "somebody you do not know" for face in found) or "No face in it."
 
-    async def _light(self, on: bool | None = None, brightness: float | None = None, colour: str = "") -> str:
+    async def _light(self, on: bool | None = None, brightness: float | None = None, colour: str = "", scene: str = "", speed: float | None = None, lamp: str = "") -> str:
         await self._working("The light")
-        return await self.light.change(on, brightness, colour=colour)
+        return await self.light.change(on, brightness, colour=colour, scene=scene, speed=speed, lamp=lamp)
 
     async def _weather(self, place: str, country: str = "") -> str:
         await self._working(f"The weather in {place}")

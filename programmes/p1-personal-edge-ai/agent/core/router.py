@@ -2,7 +2,9 @@
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
+from core.lamps import OTHER_WORDS, SCENES, TOGETHER, scene_named
 from core.reminders import quick
 
 # Fixed commands. They run without any model. Anything else is a question for a model.
@@ -88,20 +90,48 @@ TAB = re.compile(r"(?:please )?(?:(?P<new>(?:open )?(?:a )?new tab)|(?:go to |sw
 
 
 # The light: "turn on the light", "light off", "dim the light to 30%", "make the light blue", "set the lights to warm white".
-LAMP = r"(?:the |my |that |this )?(?:room |desk |bedroom )?(?:lights?|lamp|bulb|light ?bulb)"
+# With several lamps: "turn off the small lamp", "fireplace effect", "set the lights to sunset", "make the flames slower".
 HUE = r"(?P<hue>red|orange|yellow|green|turquoise|cyan|blue|purple|pink|(?:warm |cold |cool )?white)"
-LIGHT = re.compile(
-    rf"(?:please )?(?:(?:turn|switch|put) (?P<a>on|off) {LAMP}|(?:turn |switch |put )?{LAMP} (?P<b>on|off)"
-    rf"|(?:set |dim |turn |make |put )?{LAMP}(?: brightness)?(?: (?:up|down))?(?: to| at)? (?P<level>\d{{1,3}}|half|full)(?: ?%| ?percent)?(?: brightness)?"
-    rf"|(?P<dim>dim) {LAMP}|(?:make |turn )?{LAMP} (?P<way>brighter|darker|dimmer|up|down)|turn (?P<way2>up|down) {LAMP}"
-    rf"|(?:(?:make |turn |set |change |put )?{LAMP}(?: colou?r)?|(?:set|change|switch) (?:the |its )?colou?r)(?: to)? {HUE})(?: in (?:the|my) room)?(?:,? please)?"
-)
 
 
-def lamp(tidy: str) -> str:
-    """What to do with the light, such as "on", "level 30", "by -25" or "colour blue"; or nothing."""
-    if not (said := LIGHT.fullmatch(digits(tidy))):
-        return ""
+@lru_cache(4)
+def _light(names: tuple[str, ...]) -> tuple[re.Pattern, re.Pattern, re.Pattern]:
+    """The sentences about lamps with these names: for a lamp, for a scene, and for how fast a scene moves."""
+    own = "".join(rf"{re.escape(name)}(?: lamp| light| bulb)?|" for name in names)
+    LAMP = rf"(?:all |both )?(?:the |my |that |this |of )*(?:{own}(?:room |desk |bedroom )?(?:lights?|lamps?|bulbs?|light ?bulbs?))"
+    scene = "|".join(re.escape(name) for name in sorted([*SCENES, *TOGETHER, *OTHER_WORDS], key=len, reverse=True))
+    verb = r"(?:(?:turn|switch|put|set|start|play|show|make|give|change|do)(?: me| us)?(?: on)? )"
+    to = r"(?:to |on to |onto |into |on |in |like )(?:the |a |an )?"
+    kind = r"(?: (?:scene|effect|lighting|look|colou?rs?|mode))"
+    return re.compile(
+        rf"(?:please )?(?:(?:turn|switch|put) (?P<a>on|off) {LAMP}|(?:turn |switch |put )?{LAMP} (?P<b>on|off)"
+        rf"|(?:set |dim |turn |make |put )?{LAMP}(?: brightness)?(?: (?:up|down))?(?: to| at)? (?P<level>\d{{1,3}}|half|full)(?: ?%| ?percent)?(?: brightness)?"
+        rf"|(?P<dim>dim) {LAMP}|(?:make |turn )?{LAMP} (?P<way>brighter|darker|dimmer|up|down)|turn (?P<way2>up|down) {LAMP}"
+        rf"|(?:(?:make |turn |set |change |put )?{LAMP}(?: colou?r)?|(?:set|change|switch) (?:the |its )?colou?r)(?: to)? {HUE})(?: in (?:the|my) room)?(?:,? please)?"
+    ), re.compile(
+        rf"(?:please )?(?:{verb}?(?:the |a |an |my )?(?P<a>{scene})(?: (?:scene|effect|lighting))(?: (?:on|in|for) {LAMP})?(?: on)?"
+        rf"|{verb}(?:the |a |an |my )?(?P<b>{scene})(?: lights?|{kind})?(?: on)? (?:on|in|for|with) {LAMP}"
+        rf"|{verb}?{LAMP} {to}(?P<c>{scene}){kind}?|(?:turn|switch|put) on (?:the |a |an |my )?(?P<d>{scene}) lights?)(?: in (?:the|my) room)?(?:,? please)?"
+    ), re.compile(rf"(?:please )?(?:make |let |turn )?(?:{LAMP}|(?:the |my )?(?:flames?|fire|candles?|light effect|light scene))(?: go| move| flicker| burn)? (?P<way>faster|slower|calmer|wilder)(?: please)?")
+
+
+def lamp(tidy: str, names: tuple[str, ...] = ()) -> str:
+    """What to do with the lights, such as "on", "level 30", "by -25", "colour blue", "scene sunset" or "pace 40"; or nothing.
+    "@small" at the end means only that one."""
+    names = tuple(sorted((re.sub(r"(?<=\w) (lamp|light|bulb)$", "", name.lower()) for name in names), key=len, reverse=True))
+    light, scene, pace = _light(names)
+    tidy = digits(tidy)  # "lamp two" is "lamp 2"
+    which = lambda words: next((f" @{name}" for name in names if re.search(rf"\b{re.escape(name)}\b", words)), "")
+    if said := scene.fullmatch(tidy):
+        found = next(group for group in "abcd" if said[group])  # a lamp may be called "candle" too, so its name is looked for beside the scene
+        return f"scene {scene_named(said[found])}{which(tidy[:said.start(found)] + ' , ' + tidy[said.end(found):])}"
+    only = which(tidy)
+    if said := pace.fullmatch(tidy):
+        return f"pace {40 if said['way'] in ('faster', 'wilder') else -40}{only}"
+    return f"{_lit(said)}{only}" if (said := light.fullmatch(tidy)) else ""
+
+
+def _lit(said: re.Match) -> str:
     if switch := said["a"] or said["b"]:
         return switch
     if level := said["level"]:
@@ -165,7 +195,7 @@ class Route:
     reason: str  # one short sentence for the log: why this decision?
 
 
-def route(text: str) -> Route:
+def route(text: str, lamps: tuple[str, ...] = ()) -> Route:
     """Look at what was typed and decide who does it."""
     # "  Hey Cauta, uptime! " becomes "uptime"
     tidy = re.sub(r"^((hey|ok|okay),? )?(cauta|kauta|carta|cowta)[,.!]? ", "", text.strip().lower().rstrip("?.!"))
@@ -187,7 +217,7 @@ def route(text: str) -> Route:
         return Route("mac", screen, "A quick window command for the Mac")
     if model := MODEL.fullmatch(tidy):
         return Route("choice", model["model"].replace("automatic", "auto"), "You chose the model")
-    if light := lamp(tidy):
+    if light := lamp(tidy, lamps):
         return Route("light", light, "A quick command for the light")
     if app := OPEN.fullmatch(tidy):
         return Route("mac", f"open {app[1]}", "You asked to open something on the Mac")

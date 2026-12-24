@@ -1,7 +1,7 @@
 # Cauta: progress and handover
 
 New session or another Claude account: read only this file, then continue. Details by topic (listening, control, screen, voice, lessons, measurements, privacy) are in `NOTES.md`; open it when a task touches one. Update it after every step.
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## State
 
@@ -124,9 +124,11 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**2026-12-24, 00:30:** the author's three Philips WiZ lamps work in Cauta (`core/lamps.py`): all or one by name, brightness, any colour, warm to cold, 33 WiZ scenes (fireplace, candlelight, party...) with speed, and 7 looks of Cauta's own over all lamps. By voice, in the web page's Light menu, in the iPhone app (installed) and for the models. All 40 scenes were tried on the real lamps: 0.1 to 0.2 s each. Glasses 0.4.6 has a Scenes menu and is tried with the stand-in only; **it is not uploaded to Even yet**. Not built: lamps at a set time (a wake-up light). `test_steering_like_a_joystick` fails on the Mac when it is very busy (it needs exact timing) and passes on the Pi.
+
 **2026-12-23, 22:45:** in the iPhone's camera a tap on a thing or a label gives an answer. Cauta's voice is now an Indian woman with hmm, umm and feelings (`natural-vox-5`), the author's choice of four; the other three are gone. Her recording exists only on the Mac (`voices/vox-5*.wav`): copy it when moving to another Mac.
 
-**2026-12-23, 22:10, after a day of real use (logs read, fixed, on the Pi, the Mac and the iPhone; glasses 0.4.5 is in the beta and must be installed in the Even app):** chats switch at once, no more answers to a phone call, camera answers stay, the Mac does not answer the iPhone's voice, glasses spare battery and note why they closed. Not yet seen in real use: a real call, the new camera card on the real iPhone, 0.4.5 on the real glasses. Unknown: why the plugin closed at 18:39 and what showed "no internet connection" (no such words in Cauta). Three Philips WiZ colour bulbs (two E27, one E14) are planned: `core/bulb.py` knows one Tuya bulb only.
+**2026-12-23, 22:10, after a day of real use (logs read, fixed, on the Pi, the Mac and the iPhone; glasses 0.4.5 is in the beta and must be installed in the Even app):** chats switch at once, no more answers to a phone call, camera answers stay, the Mac does not answer the iPhone's voice, glasses spare battery and note why they closed. Not yet seen in real use: a real call, the new camera card on the real iPhone, 0.4.5 on the real glasses. Unknown: why the plugin closed at 18:39 and what showed "no internet connection" (no such words in Cauta).
 
 **2026-12-23, night (the author slept; all of this is installed on the Pi, the Mac and the Jetson, tested by programs, not yet in the real room):**
 - **The loop is gone.** Cauta heard its own copy of the author's voice as commands. Now it takes its own sound out of the microphone (`jetson/echo.py`), and while it speaks only "stop / wait / pause", its name, or somebody clearly talking over it count. Rehearsed through the whole chain with a pretend room: 8 of 8 interruptions caught after about 0.6 s, none by itself in 105 s. **First thing to try with the author:** interrupt it in the real room.

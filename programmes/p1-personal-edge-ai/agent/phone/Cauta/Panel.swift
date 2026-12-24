@@ -119,7 +119,7 @@ private struct Panel: View {
         }
     }
     private func tint(_ place: Spot) -> Color {
-        if place == .light, let lamp, lamp.on { return scheme == .light ? Lamp.look(lamp.colour).mix(with: .orange, by: 0.55).mix(with: .black, by: 0.2) : Lamp.look(lamp.colour) }
+        if place == .light, let lamp, lamp.on { return scheme == .light ? lamp.tint.mix(with: .orange, by: 0.55).mix(with: .black, by: 0.2) : lamp.tint }
         return place == .write && talks.going ? .red : Color.icon
     }
 

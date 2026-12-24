@@ -31,6 +31,7 @@ from core.chooser import EFFORTS, MODELS, OFFERED, Choice, choose, usual
 from core.diary import CHOICES, Diary
 from core.gimbal import HEARING, GimbalError
 from core.keeper import Keeper
+from core.lamps import Lamps, catalogue
 from core.link import Link, LinkError
 from core.memory import Memory, MemoryProblem, names_in
 from core.password import SHORTEST, Guard, is_right_password, save_password
@@ -57,7 +58,7 @@ STORE = web.AppKey("store", Store)
 CLAUDE = web.AppKey("claude", Claude)
 GEMINI = web.AppKey("gemini", Gemini)
 CAMERA = web.AppKey("camera", Camera)
-LIGHT = web.AppKey("light", Light)
+LIGHT = web.AppKey("light", Lamps)
 TOOLS = web.AppKey("tools", Tools)
 VOICE = web.AppKey("voice", Link)
 EARS = web.AppKey("ears", Link)  # on the Jetson
@@ -440,7 +441,7 @@ async def add_command(request: web.Request) -> web.Response:
         raise web.HTTPConflict(text="Only the newest answer can be made again")
     start = time.perf_counter()  # a stopwatch: unlike the clock, it never jumps
     command_id = store.add_command(text)
-    decision = Route("model", "", "You asked for another answer") if again else route(text)
+    decision = Route("model", "", "You asked for another answer") if again else route(text, request.app[LIGHT].names)
     if (key := phone_key(decision, text)) and is_worn_or_phone(page) and request.app[REMOTE].state["paired"] and not picture and not MAC_MEANT.search(text):
         decision = Route("iphone", key, "What plays on your iPhone")
     elif picture or (is_phone(page) and decision.node == "mac" and re.match(r"(open|play|media) ", decision.action) and not MAC_MEANT.search(text)):
@@ -557,32 +558,61 @@ async def use_mac(mac: Link, action: str) -> str:
     return (await mac.ask(job, 45))["text"]
 
 
-async def use_light(light: Light, action: str) -> str:
-    """The quick commands, such as "on", "level 30" or "colour blue"."""
+async def use_light(lamps: Lamps, action: str) -> str:
+    """The quick commands, such as "on", "level 30", "scene sunset" or "colour blue @small"."""
+    action, _, lamp = action.partition(" @")
     what, _, detail = action.partition(" ")
     if what in ("on", "off"):
-        return await light.change(on=what == "on")
-    if what == "colour":
-        return await light.change(colour=detail)
-    return await (light.change(by=int(detail)) if what == "by" else light.change(brightness=float(detail)))
+        return await lamps.change(on=what == "on", lamp=lamp)
+    if what in ("colour", "scene"):
+        return await lamps.change(**{what: detail}, lamp=lamp)
+    if what in ("by", "pace"):
+        return await lamps.change(**{what: int(detail)}, lamp=lamp)
+    return await lamps.change(brightness=float(detail), lamp=lamp)
 
 
 async def light_panel(request: web.Request) -> web.Response:
-    """The Light button on the page: GET tells how it shines, PUT changes it."""
-    light = request.app[LIGHT]
+    """The Light button on the page: GET tells how the lamps shine, PUT changes all of them or one."""
+    lamps = request.app[LIGHT]
     try:
         if request.method == "PUT":
             wish = await request.json()
-            on, brightness, colour = wish.get("on"), wish.get("brightness"), wish.get("colour", "")
-            fits = isinstance(on, bool | None) and isinstance(brightness, int | float | None) and isinstance(colour, str)
-            if not fits or isinstance(brightness, bool) or (on, brightness, colour) == (None, None, ""):
-                raise web.HTTPBadRequest(text="Send on, brightness or colour")
-            await light.change(on, brightness, colour=colour)
-        return web.json_response(await light.look())
+            numbers, words = [wish.get(name) for name in ("brightness", "speed")], [wish.get(name, "") for name in ("colour", "scene", "lamp")]
+            fits = isinstance(on := wish.get("on"), bool | None) and all(isinstance(word, str) for word in words)
+            fits = fits and all(isinstance(number, int | float | None) and not isinstance(number, bool) for number in numbers)
+            if not fits or (on, *numbers, *words[:2]) == (None, None, None, "", ""):
+                raise web.HTTPBadRequest(text="Send on, brightness, colour, scene or speed")
+            await lamps.change(on, numbers[0], colour=words[0], scene=words[1], speed=numbers[1], lamp=words[2])
+        return web.json_response(await lamps.look(search=True))
     except BulbError as error:
         raise web.HTTPServiceUnavailable(text=str(error)) from None
     except (ValueError, AttributeError):
-        raise web.HTTPBadRequest(text="Send on, brightness or colour") from None
+        raise web.HTTPBadRequest(text="Send on, brightness, colour, scene or speed") from None
+
+
+async def light_scenes(request: web.Request) -> web.Response:
+    return web.json_response(catalogue())
+
+
+async def light_lamps(request: web.Request) -> web.Response:
+    """Look for the lamps, with the file from the WiZ app or without; give one a name; or let one blink. The key is never shown or logged."""
+    lamps, do = request.app[LIGHT], request.match_info["do"]
+    try:
+        wish = await request.json()
+        file, lamp, name = (wish.get(word, "") for word in ("file", "lamp", "name"))
+        if not all(isinstance(word, str) for word in (file, lamp, name)):
+            raise ValueError
+        if do == "find":
+            await lamps.learn(file)
+        elif do == "name":
+            lamps.rename(lamp, name)
+        else:
+            await lamps.blink(lamp)
+        return web.json_response({"names": lamps.names})
+    except BulbError as error:
+        raise web.HTTPConflict(text=str(error)) from None
+    except (ValueError, AttributeError):
+        raise web.HTTPBadRequest(text="Send file, or lamp and name") from None
 
 
 async def glance(request: web.Request) -> web.Response:
@@ -1673,7 +1703,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     )  # fmt: skip
     app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper", lambda: shorten(app))
     app[CONTEXT] = {}
-    app[LIGHT] = Light(home / "bulbs.json")
+    app[LIGHT] = Lamps(home / "lamps.json", Light(home / "bulbs.json"))
     app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock", app[LIGHT])
     app[TOOLS].show = app[SHOW]
     app[OPEN], app[PAGES] = set(), {}
@@ -1716,6 +1746,8 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/devices", show_devices)
     app.router.add_get("/light", light_panel)
     app.router.add_put("/light", light_panel)
+    app.router.add_get("/light/scenes", light_scenes)
+    app.router.add_post("/light/{do:find|name|blink}", light_lamps)
     app.router.add_post("/camera/aim", aim_camera)
     app.router.add_post("/camera/{direction}", move_camera)
     app.router.add_get("/camera/live", lasting(live_view))
@@ -1758,6 +1790,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_put("/glasses/eyes/{which:phone|room}", glasses_eyes)
     app.router.add_get("/glasses/light", light_panel)
     app.router.add_put("/glasses/light", light_panel)
+    app.router.add_get("/glasses/light/scenes", light_scenes)
     app.router.add_post("/glasses/music/{action:play|pause|next|previous|mute|unmute}", glasses_music)
     app.router.add_get("/glasses/phone-music", glasses_phone_state)
     app.router.add_post("/glasses/note", glasses_note)

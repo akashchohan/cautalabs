@@ -98,6 +98,18 @@ final class Pi: @unchecked Sendable {
         return (try? JSONSerialization.jsonObject(with: data)) ?? [:]
     }
 
+    /// Like tell, but with the answer, and what goes wrong in the Pi's own words.
+    @discardableResult
+    func send(_ path: String, _ method: String, _ wish: [String: Any]) async throws -> Any {
+        var ask = request(path, method)
+        ask.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        ask.httpBody = try JSONSerialization.data(withJSONObject: wish)
+        let (data, answer) = try await web.data(for: ask)
+        if [409, 503].contains((answer as? HTTPURLResponse)?.statusCode), let words = String(data: data, encoding: .utf8), !words.isEmpty { throw Problem(words: words) }
+        try Pi.check(answer)
+        return (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+    }
+
     func tell(_ path: String, _ method: String, _ wish: [String: Any]) async throws {
         var ask = request(path, method)
         ask.setValue("application/json", forHTTPHeaderField: "Content-Type")
