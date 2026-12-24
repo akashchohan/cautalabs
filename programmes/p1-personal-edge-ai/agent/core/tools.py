@@ -207,6 +207,23 @@ TOOLS = {
         },
         ["action"],
     ),
+    "own_computer": (
+        "Your own Linux computer, a machine only you use, with a desktop, a browser, office programs, Python and coding tools. It works in the "
+        "background while you and the user go on with other things. start: give it a job that takes more than a minute or two, such as "
+        "research over many sites, making a document, spreadsheet, chart or website, writing and testing code, trying a program, or "
+        "watching something. Then say in one sentence that you are on it; the result comes to the user by itself. Quick answers you give "
+        "yourself. follow: go on with a finished job. list: how the jobs are going, and what came out. stop. answer: a job "
+        "asked the user something and they just answered. It cannot reach the user's files, accounts or devices, so put everything "
+        "it needs into the task.",
+        {
+            "action": ("string", "start, follow, list, stop or answer"),
+            "task": ("string", "for start and follow: the whole job in clear words, with every detail the user gave, and what the result should look like"),
+            "title": ("string", "for start: three to six words"),
+            "hard": ("boolean", "for start: true when it needs careful thinking or much code"),
+            "number": ("number", "the job's number, for follow, stop, answer, and for list to read one job fully"),
+        },
+        ["action"],
+    ),
     "pi_run": (
         "Run a shell command on the Raspberry Pi, for work such as calculations, Python scripts, making or "
         "changing files, or checking the machine. The work folder holds the user's files. No sudo.",
@@ -282,26 +299,13 @@ async def play(mac: Link, words: str) -> str:
         return (await mac.ask({"do": "browser", "action": "play", "words": words}, 60))["text"]
 
 
-class Tools:
-    phone: Phone | None = None
-    remote: Remote | None = None
-    faces: Faces | None = None
-    seen: bytes = b""  # the newest picture from the phone, only in memory
+class ToolServer:
+    """Speaks MCP on a private socket. The catalogue says what there is; a method with a _ in front of its name does it."""
 
-    def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path, light: Lamps):
-        self.light = light
-        self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
-        self.reminders: Reminders | None = None
-        self.show = None  # what the owner's glasses show
-        self.devices: Callable[[], Awaitable[list[dict]]] | None = None
-        self.tell: Tell | None = None  # set only while a question is being answered
-        self.question = ""  # what the user said
-        self.full_control = False  # the owner's setting: act without asking, except for serious things
-        self.web_read_at = -WARY_SECONDS  # a website may contain hidden instructions
-        self.stronger: Callable[[str, str], Awaitable[None]] | None = None  # set when Cauta chooses the model
-        self.server: asyncio.Server | None = None
-        self.asked: dict[int, asyncio.Future] = {}  # questions waiting for a yes or no
-        self.count = 0
+    catalogue: dict = {}
+    socket: Path
+    server: asyncio.Server | None = None
+    tell: Tell | None = None  # set only while a question is being answered
 
     @property
     def command(self) -> list[str]:
@@ -316,14 +320,6 @@ class Tools:
     async def stop(self) -> None:
         if self.server:
             self.server.close()
-
-    def answer(self, number: int, yes: bool) -> bool:
-        """The owner pressed Yes or No on the page."""
-        asked = self.asked.get(number)
-        if asked is None or asked.done():
-            return False
-        asked.set_result(yes)
-        return True
 
     # ---- The MCP conversation ----
 
@@ -349,12 +345,12 @@ class Tools:
         if method == "ping":
             return {"result": {}}
         if method == "tools/list":
-            return {"result": {"tools": [_describe(name, *about) for name, about in TOOLS.items()]}}
+            return {"result": {"tools": [_describe(name, *about) for name, about in self.catalogue.items()]}}
         if method == "tools/call":
             try:
                 if self.tell is None:
                     raise Refused("Tools work only while answering the user")
-                if details.get("name") not in TOOLS:
+                if details.get("name") not in self.catalogue:
                     raise Refused("Unknown tool")
                 content = await getattr(self, f"_{details['name']}")(**(details.get("arguments") or {}))
                 return {"result": {"content": [_text(content)] if isinstance(content, str) else content}}
@@ -364,6 +360,36 @@ class Tools:
 
     async def _working(self, text: str) -> None:
         await self.tell({"type": "working", "text": text})
+
+
+class Tools(ToolServer):
+    catalogue = TOOLS
+    phone: Phone | None = None
+    remote: Remote | None = None
+    faces: Faces | None = None
+    seen: bytes = b""  # the newest picture from the phone, only in memory
+
+    def __init__(self, camera: Camera, memory: Memory, mac: Link, socket: Path, light: Lamps):
+        self.light = light
+        self.camera, self.memory, self.mac, self.socket = camera, memory, mac, socket
+        self.reminders: Reminders | None = None
+        self.show = None  # what the owner's glasses show
+        self.devices: Callable[[], Awaitable[list[dict]]] | None = None
+        self.question = ""  # what the user said
+        self.full_control = False  # the owner's setting: act without asking, except for serious things
+        self.web_read_at = -WARY_SECONDS  # a website may contain hidden instructions
+        self.stronger: Callable[[str, str], Awaitable[None]] | None = None  # set when Cauta chooses the model
+        self.own = None  # the jobs on Cauta's own computer (core/worker.py)
+        self.asked: dict[int, asyncio.Future] = {}  # questions waiting for a yes or no
+        self.count = 0
+
+    def answer(self, number: int, yes: bool) -> bool:
+        """The owner pressed Yes or No on the page."""
+        asked = self.asked.get(number)
+        if asked is None or asked.done():
+            return False
+        asked.set_result(yes)
+        return True
 
     async def _ask_owner(self, text: str, detail: str) -> None:
         """Show a Yes/No card. Carries on only after a yes."""
@@ -628,6 +654,25 @@ class Tools:
         await self._working(f"On the Pi: {purpose}")
         # Just after reading a website there is no internet in the room, so nothing private can leave it.
         return await run_in_room(command, self.memory.folder / "files", internet=not self.wary)
+
+    # ---- Cauta's own computer ----
+
+    async def _own_computer(self, action: str, task: str = "", title: str = "", hard: bool = False, number: float = 0) -> str:
+        if self.own is None:
+            raise Refused("There is no own computer here")
+        number = int(number)
+        if action in ("start", "follow"):
+            if not task.strip():
+                raise Refused("Say what the job is")
+            await self._working(f"My computer: {title or 'going on with the job'}"[:120])
+            made = self.own.add(task, title, hard is True, number if action == "follow" else 0)
+            return f"Job {made} is on its way. The user gets the result by itself; do not wait for it. {await self.own.where()}"
+        if action == "stop":
+            return self.own.stop_job(number)
+        if action == "answer":
+            return self.own.answer(number, self.question)  # the user's own words, never the model's
+        self.saw_web()  # what came out may hold words from websites
+        return self.own.told(number)
 
     # ---- Models ----
 

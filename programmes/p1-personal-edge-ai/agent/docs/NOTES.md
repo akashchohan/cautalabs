@@ -265,6 +265,18 @@ A home-screen app and a tab need https for the microphone. While talking the scr
 - When you switch between Claude and Gemini, the new one gets up to 6 recent questions and answers.
 - Speech is made on the Mac and never sent to the cloud.
 
+## Cauta's own computer
+
+- **What it is:** Debian 13 (arm64) in a virtual machine on the Mac, made with macOS's own Virtualization framework (`room/Room.swift`, no other program). 6 processors, 8 GB of memory while it runs, a disk of at most 30 GB. Everything lies in `~/Library/Application Support/Cauta/room/` (not in Time Machine); deleting that folder removes it. Made from `debian-13-generic-arm64.tar.xz` (301 MB, checked with SHA-512); its programs come from Debian's servers. The first setup takes about 8 minutes; later it answers 4 s after being switched on. Its console is in `console.log`.
+- **Why the Mac:** 64 GB and fast. The Pi has 8 GB and must keep Cauta running; the Jetson too, and its ownership is open. It works only while the Mac is awake; a job waits until the Mac is back.
+- **The wall:** no network card, shared folder or clipboard. One way out (`room/wall.py`): public websites on ports 80 and 443; names are looked up on the Mac, and any private, home, Tailscale or Mac address is refused. `visited.log` lists every site. One way in: `room/guest.py`. Files leave only through `~/outbox` (20 MB each) and reach the owner as downloads, never opened by themselves.
+- **The mind:** a Claude Code session of its own on the Pi with only the tools in `core/worker.py`, so a bad website cannot reach the owner's things through it. Sonnet, or Opus for hard jobs. At most 45 minutes and 150 steps for each job, one job at a time. It uses the author's Claude plan.
+- **It never** pays, posts, messages, makes accounts or solves “are you human” pages. The first four rest on its instructions and on having no accounts, money or passwords; captcha pages are also blocked in `room/web.py`.
+- **Copies:** “clean” (fresh) and one of the day before its first job; made in a moment (APFS). “Go back” brings one back. Skills, results and chats are on the Pi and stay.
+- **Learning:** short notes in `~/.local/share/cauta/skills/` on the Pi, written after a job that worked, and read before the next one. No training of a model.
+- **By hand:** `python3 mac/room.py state | start | stop | look | run '…' | keep <name> | back <name>`. It switches off after 30 minutes without a job.
+- **Pendant (plan, facts read on 2026-12-24):** the Waveshare ESP32-S3-Touch-AMOLED-1.75 has screen, touch, two microphones, a speaker connector (its speaker is 8 ohm, 2 W), a charger (AXP2101) with an MX1.25 connector for a 3.7 V battery, and a button that programs can use (PWR). So the 1100 mAh battery goes straight to it, after checking plus and minus. It has no camera connector. Camera: XIAO ESP32S3 Sense (21 x 17.8 x 15 mm, about 155 mA while streaming, says Seeed), pictures on demand. The Pi Zero 2 W is 65 x 30 mm and has no charger; the Pico 2 W has 520 KB of memory and no camera connector.
+
 ## Cauta Ear (the microphone board)
 
 - `Mix` in `phone/Cauta/Ear.swift` decides which microphone counts: the board, except while Cauta speaks (only the iPhone can take that voice out) and when nothing came from the board for a second.

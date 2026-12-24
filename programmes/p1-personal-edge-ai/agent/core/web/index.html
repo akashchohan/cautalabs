@@ -70,6 +70,7 @@
       <button id="open-camera"><svg><use href="#i-camera"/></svg><span>Camera</span></button>
       <button id="open-memory"><svg><use href="#i-memory"/></svg><span>Memory</span></button>
       <button id="open-light" popovertarget="light-menu"><svg><use href="#i-light"/></svg><span>Light</span></button>
+      <button id="open-own"><svg><use href="#i-mac"/></svg><span>Computer</span></button>
       <button id="open-live" aria-pressed="false"><svg><use href="#i-pulse"/></svg><span>Live</span></button>
       <button id="open-settings"><svg><use href="#i-tune"/></svg><span>Settings</span></button>
     </div>
@@ -142,6 +143,7 @@
     <p id="keep-note"></p>
     <button id="learn-voice" class="wide">Teach it my voice</button>
     <p id="learn-note"></p>
+    <button id="open-test" class="wide">Test how well you hear me</button>
   </div>
 
   <section id="talk" class="glass" aria-label="Voice" hidden>
@@ -231,6 +233,13 @@
     <ol id="learn-dots" aria-hidden="true"><li></li><li></li><li></li><li></li><li></li></ol>
   </dialog>
 
+  <dialog id="test" class="glass" aria-label="Voice test">
+    <div class="top"><h2>Voice test</h2><button class="icon close" aria-label="Stop the test"><svg><use href="#i-close"/></svg></button></div>
+    <p id="test-note">Two minutes: you call me ten times, then read eight sentences. Talk the way you always do. I keep these recordings on your Pi, to get better at your voice.</p>
+    <p id="test-line" role="status">Sit where you usually sit, then press Start.</p>
+    <progress id="test-bar" max="18" value="0" aria-label="How far the test is"></progress>
+    <div class="actions"><button id="test-go" class="main">Start</button></div>
+  </dialog>
   <dialog id="compare" class="glass" aria-label="Compare the voices">
     <div class="top"><h2>Compare the voices</h2><button class="icon close" aria-label="Close the voices"><svg><use href="#i-close"/></svg></button></div>
     <p>Play the same words with each one, then choose the most human. All of them are made on your Mac. The first try of a voice takes longer, because it has to load.</p>
@@ -243,6 +252,18 @@
     <div class="top"><h2>Chats</h2><button class="icon close" aria-label="Close the list"><svg><use href="#i-close"/></svg></button></div>
     <div id="chat-place"><input id="chat-words" type="search" placeholder="Search everything you said" aria-label="Search conversations">
     <div id="chat-list"></div></div>
+  </dialog>
+
+  <dialog id="own" class="glass" aria-label="Cauta's own computer">
+    <div class="top"><h2>Cauta's computer</h2><button class="icon close" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+    <div class="desk">
+      <section>
+        <figure><img id="own-picture" alt="What is on Cauta's own screen now" hidden><figcaption id="own-note">Looking…</figcaption></figure>
+        <div class="actions"><button id="own-on" class="main">Switch on</button><button id="own-off">Switch off</button><button id="own-back">Go back to a copy</button></div>
+        <form id="own-form"><input id="own-words" placeholder="Give it something to do" aria-label="A job for Cauta's own computer"><button class="main">Start</button></form>
+      </section>
+      <section id="own-jobs" aria-label="Jobs"></section>
+    </div>
   </dialog>
 
   <dialog id="memory" class="glass" aria-label="Memory and files">

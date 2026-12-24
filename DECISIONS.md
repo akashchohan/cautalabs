@@ -172,3 +172,4 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 - **Learning:** after a task works, Cauta saves the steps as a tested skill and uses it next time. This is a growing skill library, not training of the model.
 - **Measure:** 30 tasks, three rounds from a clean snapshot: success, steps and time with and without saved skills.
 - **Order:** after the first silent-speech recordings.
+- **Changed on 2026-12-24 by the author:** built now, before the silent-speech recordings. Results for the author's own phone, page and chat come out without a yes. Paying, messaging, posting and making accounts are not allowed at all until it gets accounts of its own.

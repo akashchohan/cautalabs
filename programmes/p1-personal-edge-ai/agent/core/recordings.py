@@ -23,6 +23,7 @@ class Recordings:
         self.print = folder / "voice-print.json"
         self.print_room = folder / "voice-print-room.json"  # the same voice through the webcam, which changes it
         self.print_worn = folder / "voice-print-worn.json"  # and through the glasses
+        self.names = folder / "called.json"
         self.print_ear = folder / "voice-print-ear.json"  # and through the Cauta Ear on the Mac's cable
         self.print_used = folder / "voice-print-used.json"  # the same voice in everyday sentences, which helps most
 
@@ -55,6 +56,21 @@ class Recordings:
     def ear(self) -> list[float] | None:
         return json.loads(self.print_ear.read_text())["voice"] if self.print_ear.exists() else None
 
+    def learn_ear(self, voices: list[list[float]]) -> None:
+        """From the voice test: a whole print at once, instead of sentence by sentence."""
+        total = [sum(numbers) for numbers in zip(*voices, strict=True)]
+        size = sum(number * number for number in total) ** 0.5
+        self.print_ear.write_text(json.dumps({"voice": [round(n / size, 6) for n in total], "sentences": len(voices)}))
+        self.print_ear.chmod(0o600)
+
+    def called(self) -> list[str]:
+        """How the ears write the owner's own way of saying "Hey Cauta"."""
+        return json.loads(self.names.read_text()) if self.names.exists() else []
+
+    def learn_called(self, names: list[str]) -> None:
+        self.names.write_text(json.dumps(list(dict.fromkeys([*names, *self.called()]))[:12]))
+        self.names.chmod(0o600)
+
     def learn_more(self, voice: list[float], ear: bool = False) -> None:
         """Every sentence that is surely the owner's moves this print a little. The ears decide what is sure."""
         file = self.print_ear if ear else self.print_used
@@ -68,6 +84,7 @@ class Recordings:
     def forget(self) -> None:
         self.print_used.unlink(missing_ok=True)
         self.print_ear.unlink(missing_ok=True)
+        self.names.unlink(missing_ok=True)
         self.print.unlink(missing_ok=True)
         self.print_room.unlink(missing_ok=True)
 

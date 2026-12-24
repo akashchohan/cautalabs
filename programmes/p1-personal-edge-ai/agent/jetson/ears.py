@@ -276,6 +276,9 @@ class Models:
 class Listener:
     """One open microphone. hear() takes sound and returns what is worth telling the page."""
 
+    testing = False  # the voice test: tell everything that was heard, also what would be ignored
+    called: frozenset[str] = frozenset()  # how the owner's own way of saying its name is misheard, from the voice test
+
     def __init__(self, models: Models):
         self.models, self.detector = models, load_detector()
         self.owner = None  # the owner's voice in numbers; None: listen to everyone
@@ -616,6 +619,20 @@ class Listener:
         return self.models.english(text) if self.models.english and HINDI.search(text) else text
 
     def _finish(self) -> list[dict]:
+        if not self.testing or self.stream is None:
+            return self._decide()
+        sound, seconds, facts = self._sound(), self._speech(), {"from": self.began, "to": self.heard}
+        news = (self._decide() or [{}])[0]
+        if seconds < 0.25:
+            return []  # a click
+        voice = [round(float(n), 5) for n in self.models.voices.print_of(sound)]
+        return [{"tested": {"heard": news.get("final", ""), "stranger": "other" in news, "alike": news.get("alike"), "loudness": round(float(np.sqrt(np.mean(sound**2))), 4), "voice": voice}, **facts}]
+
+    def _own_call(self, text: str) -> bool:
+        """Only this, and nothing else, was said, and in the voice test it was the name."""
+        return " ".join(re.findall(r"[a-z0-9']+", text.lower())) in self.called
+
+    def _decide(self) -> list[dict]:
         start = time.perf_counter()
         self.stream.accept_waveform(RATE, FLUSH)
         self.stream.input_finished()
@@ -655,7 +672,7 @@ class Listener:
                 if wearer and float(voice @ self.owner) >= WORN_LEARNS and self._speech() > CHECK_SECONDS[0]:
                     self._learn_microphone(voice, True)
                     facts["worn"] = [round(float(n), 5) for n in self.near]  # the Pi keeps it for the next time
-            if unsure and not (facts["alike"] >= CALLED_VOICE and (self._is_called(text, sound) or self._name_in(sound))):
+            if unsure and not (facts["alike"] >= CALLED_VOICE and (self._own_call(text) or self._is_called(text, sound) or self._name_in(sound))):
                 where = f", glasses {self.roles}" if self.worn else ""
                 logging.info("Someone else spoke, alike %.2f, loudness %.4f%s", facts["alike"], np.sqrt(np.mean(sound**2)), where)
                 self._drop_reading()
@@ -672,7 +689,7 @@ class Listener:
                 logging.exception("The careful reader failed, so the quick text is used")
             self.reading = None
         if self.waits and not calls(text):
-            text = self._name_in(sound) or text
+            text = "Hey Cauta" if self._own_call(text) or self._own_call(quick) else self._name_in(sound) or text
             if not calls(text) and len(text.split()) <= 3:
                 logging.info("Short, and not its name: %s", text)  # only on this machine, to learn how the name is misheard
         took, loud = (time.perf_counter() - start) * 1000, np.sqrt(np.mean(sound**2))
@@ -728,6 +745,10 @@ def serve(models: Models) -> None:
                     listeners[number].speaks(message["speaking"], message.get("mine", False))
                 if "played" in message:
                     listeners[number].plays(message["at"], message["now"], as_sound(base64.b64decode(message["played"])))
+                if "testing" in message:
+                    listeners[number].testing = message["testing"]
+                if "called" in message:
+                    listeners[number].called = frozenset(message["called"])
                 if "learning" in message:
                     listeners[number].learning = message["learning"]
                 if "audio" not in message:

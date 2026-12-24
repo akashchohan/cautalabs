@@ -27,7 +27,6 @@ OPTIONS = [
     "--output-format", "stream-json",
     "--verbose",
     "--include-partial-messages",
-    "--append-system-prompt", INSTRUCTIONS,
     # Web search and Cauta's own camera tools. No outside servers, no settings from files.
     "--tools", "WebSearch",
     "--allowedTools", "WebSearch,mcp__cauta",
@@ -55,7 +54,10 @@ class Claude:
         session: str,
         save_session: Callable[[str], None],
         tools: list[str],
+        instructions: str = INSTRUCTIONS,
+        longest: int = 0,
     ):
+        self.instructions, self.longest = instructions, longest
         servers = {"cauta": {"command": tools[0], "args": tools[1:]}}
         self.tools = ["--mcp-config", json.dumps({"mcpServers": servers})]
         self.model = "sonnet"
@@ -78,7 +80,7 @@ class Claude:
             choices += ["--resume", self.session]
         try:
             self.process = await asyncio.create_subprocess_exec(
-                self.program, *OPTIONS, *self.tools, *choices,
+                self.program, *OPTIONS, "--append-system-prompt", self.instructions, *self.tools, *choices,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
@@ -162,7 +164,7 @@ class Claude:
             self.shortening.cancel()
         async with self.one_at_a_time:
             try:
-                async with asyncio.timeout(LONGEST_SECONDS):
+                async with asyncio.timeout(self.longest or LONGEST_SECONDS):
                     await self.change(model, effort)
                     await self.start()
                     try:
@@ -174,7 +176,7 @@ class Claude:
                         return await self._ask(text, tell, photo)
             except TimeoutError:
                 await self.stop()
-                raise BackendError(f"Claude took longer than {LONGEST_SECONDS} seconds") from None
+                raise BackendError(f"Claude took longer than {self.longest or LONGEST_SECONDS} seconds") from None
             except (OSError, ValueError) as error:
                 await self.stop()
                 raise BackendError("Lost the connection to Claude Code") from error

@@ -96,7 +96,7 @@ svg { width: 1.45rem; height: 1.45rem; fill: none; stroke: currentColor; stroke-
 .wide .places button { background: var(--tile); border-radius: 1.35rem; padding: .95rem .2rem .8rem; gap: .45rem; font-size: .95rem; margin: 0; }
 .wide .places button:hover { background: color-mix(in srgb, var(--tile), var(--icon) 14%); }
 .wide .places svg { width: 1.75rem; height: 1.75rem; }
-.wide #open-chats { display: none; } .wide #open-settings { grid-column: span 2; }
+.wide #open-chats { display: none; }
 .wide #side-chats { display: grid; min-height: 0; flex: 1; margin-top: .9rem; }
 #chat-place { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
 .wide #chat-words { background: var(--tile); border-color: transparent; padding: .75rem 1.1rem; }
@@ -442,9 +442,18 @@ summary { cursor: pointer; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .actions button, .actions a { background: var(--tone-2); border-radius: 1.5rem; padding: .55rem 1.2rem; color: inherit; text-decoration: none; }
 .actions button:hover, .actions a:hover { background: var(--line); }
-.actions .main, .actions .main:hover { background: var(--ink); color: var(--on-ink); }
+.actions .main, .actions .main:hover, .desk form .main, .desk form .main:hover { background: var(--ink); color: var(--on-ink); }
 .actions p { color: var(--soft); font-size: .86rem; flex-basis: 100%; }
 
+#own { width: min(70rem, 95vw); height: min(46rem, 92dvh); border-radius: 1.8rem; padding: 1.1rem 1.3rem 1.3rem; }
+#own[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.desk { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(15rem, 1fr); gap: 1.3rem; min-height: 0; }
+.desk section { overflow-y: auto; min-height: 0; }
+.desk figure { margin: 0 0 .9rem; } .desk img { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 1.1rem; } .desk figcaption { padding: .6rem .3rem 0; opacity: .75; overflow-wrap: anywhere; }
+.desk form button { border: 0; border-radius: 1.5rem; padding: .55rem 1.2rem; font: inherit; cursor: pointer; }
+.desk form { display: flex; gap: .6rem; margin-top: .9rem; } .desk form input { flex: 1; min-width: 0; font: inherit; color: inherit; background: var(--tile); border: 0; border-radius: 1rem; padding: .75rem 1rem; }
+.job, .skills { background: var(--tile); border-radius: 1.1rem; padding: .9rem 1rem; margin-bottom: .7rem; overflow-wrap: anywhere; } .job > div:first-child { display: grid; gap: .15rem; } .job p, .skills p { margin: .5rem 0 0; } .job small { opacity: .7; } .job > button, .job summary, .skills summary { margin-top: .6rem; cursor: pointer; }
+@media (max-width: 760px) { .desk { grid-template-columns: 1fr; overflow-y: auto; } .desk section { overflow: visible; } #own { height: calc(100dvh - 1.4rem - var(--top)); } #own[open] { grid-template-rows: auto auto minmax(0, 1fr); } }
 #memory { width: min(62rem, 95vw); height: min(46rem, 92dvh); border-radius: 1.8rem; padding: 1.1rem 1.3rem 1.3rem; }
 #memory[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 .shelf { display: grid; grid-template-columns: 14rem minmax(0, 1fr); gap: 1.1rem; min-height: 0; }
@@ -459,6 +468,9 @@ summary { cursor: pointer; }
 #file-text { max-height: none; background: var(--well); border: 1px solid var(--line); border-radius: 1.1rem; padding: .9rem 1.1rem; font-size: .95rem; overflow-y: auto; }
 #file-text:focus { border-color: var(--cloud); }
 
+#test { width: min(38rem, 94vw); border-radius: 1.8rem; padding: 1.1rem 1.4rem 1.6rem; }
+#test > p { color: var(--soft); } #test #test-line { color: var(--ink); font-size: 1.5rem; line-height: 1.4; min-height: 8.4rem; display: grid; align-items: center; margin: .8rem 0; }
+#test progress { width: 100%; height: 6px; accent-color: var(--home); margin-bottom: 1.1rem; }
 #learn { width: min(34rem, 94vw); border-radius: 1.8rem; padding: 1.1rem 1.4rem 1.6rem; }
 #learn > p { color: var(--soft); }
 #learn #learn-line { color: var(--ink); font-size: 1.5rem; line-height: 1.4; min-height: 6.3rem; display: grid; align-items: center; margin: .8rem 0; }

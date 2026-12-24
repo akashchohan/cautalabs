@@ -15,13 +15,13 @@ from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from hashlib import sha256
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from aiohttp import web
 
-from core import devices, glasses
+from core import devices, glasses, worker
 from core.actions import run_on_pi
-from core.backends import MANNER, BackendError, unmarked
+from core.backends import MANNER, Answer, BackendError, unmarked
 from core.backends.claude import Claude
 from core.backends.gemini import Gemini
 from core.backup import Backup
@@ -47,7 +47,9 @@ from core.room import EAR, WEBCAM, RoomError, RoomMicrophone, loudness, nearest
 from core.talks import Talks
 from core.tools import Tools, clock, play
 from core.way import WayProblem, way
+from core.voicetest import SENTENCES, VoiceTest
 from core.weather import sky_over
+from core.worker import FROM_THERE, Worker
 
 WEB = Path(__file__).parent / "web"
 COOKIE = "cauta_token"
@@ -79,6 +81,7 @@ OPEN = web.AppKey("open", set)  # the lines that never end by themselves: microp
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 SHOW = web.AppKey("show", glasses.Show)
 TALKS = web.AppKey("talks", Talks)  # long talks that are written down, such as a meeting
+WORKER = web.AppKey("worker", Worker)
 CALLED = web.AppKey("called", dict)  # when the Mac app last heard something for it
 LINES = web.AppKey("lines", dict)  # every open microphone line, and what it is: app, phone, waits or talks
 SPOKEN = web.AppKey("spoken", list)  # sentences said in the last seconds: when, on which page, the words
@@ -713,7 +716,10 @@ async def ask_model(
                     store.add_step(command_id, "pi", "faces", (time.perf_counter() - start) * 1000)
                 except FaceProblem:
                     pass  # the picture itself still goes to the model
-        question = catch_up(store, who) + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{text}"
+        before = catch_up(store, who)
+        if FROM_THERE in before:
+            tools.saw_web()  # it may hold words from websites
+        question = before + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{text}"
         if known != version:
             days = "" if known else app[DIARY].recent()
             question = memory.briefing(new_conversation=not known, before=ending_before(store), days=days) + question
@@ -1133,7 +1139,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
 
     def owner() -> dict:
         near = (through_ear and recordings.ear()) or recordings.owner(room=True) if webcam else recordings.worn() if worn else None
-        return {"owner": recordings.owner(), "near": near, "used": recordings.used(), "worn": worn}
+        return {"owner": recordings.owner(), "near": near, "used": recordings.used(), "worn": worn, "called": recordings.called()}
 
     try:
         number, words = ears.open()
@@ -1161,6 +1167,11 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 continue
             if lines[line] == "app" and "final" in message and (talk["on"] or "cauta" in message["final"].lower()):
                 request.app[CALLED]["at"] = time.monotonic()
+            if "tested" in message:
+                found = message.pop("tested")
+                if not test or not (one := test["now"].heard(found, sound.cut(message.pop("from"), message.pop("to")))):
+                    continue
+                message = {"tested": {name: one[name] for name in ("heard", "woke", "right", "stranger")}}
             if "voice" in message:  # it is learning the owner's voice
                 voices.append(message.pop("voice"))
                 message = {"learned": len(voices), "enough": len(voices) >= ENOUGH}
@@ -1233,6 +1244,32 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
         except (LinkError, ConnectionError):
             pass
 
+    test: dict = {}  # {"now": the voice test}, while one goes on
+
+    async def tested(what: str) -> None:
+        """What the page's voice test says: "near", "far" or "sentence 3" before you speak, "missed", and at the end "over" or "stop"."""
+        if what in ("stop", "over"):
+            old = test.pop("now", None)
+            ears.send(number, {"testing": False, "waits": not talk["on"]})
+            if old and what == "over":
+                facts = old.report()
+                if len(old.voices) >= ENOUGH and through["now"] == EAR:
+                    recordings.learn_ear(old.voices)
+                if facts["learned"]:
+                    recordings.learn_called(facts["learned"])
+                ears.send(number, owner())
+                await line.send_json({"report": facts})
+            return
+        now = test.setdefault("now", VoiceTest(recordings.folder, through["now"] or "this page's microphone"))
+        if what == "missed":
+            return now.missed()
+        where, _, which = what.partition(" ")
+        if where in ("near", "far"):
+            now.ask(where, "Hey Cauta")
+        elif where == "sentence" and which.isdigit() and int(which) < len(SENTENCES):
+            now.ask(where, SENTENCES[int(which)])
+        ears.send(number, {"testing": True, "waits": where != "sentence"})
+
     passing = [asyncio.create_task(pass_on())]
     if lines[line] != "phone":  # a call on the Mac says nothing about the phone
         passing.append(asyncio.create_task(watch_calls()))
@@ -1267,6 +1304,9 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     continue
                 if message.data == "mine":  # you pressed the button here
                     take_floor(request.app, page, FLOOR_SECONDS)
+                    continue
+                if message.data.startswith("test "):
+                    await tested(message.data[5:])
                     continue
                 if message.data == "woke":  # its name was called here. If another device heard it too, only one goes on
                     if has_floor(request.app, page):
@@ -1521,6 +1561,74 @@ def lasting(handler):
     return run
 
 
+async def job_news(app: web.Application, job: dict, answer: Answer | None) -> None:
+    """A job on Cauta's own computer is over, or it has a question. The result goes into the open conversation, so both models know it too."""
+    if job["state"] == "asks":
+        app[REMINDERS].add(f"My computer asks: {job['doing']}", datetime.now())
+        return
+    store = app[STORE]
+    number = store.add_command(f"{FROM_THERE}{job['title']}")
+    began, ended = (datetime.fromisoformat(job[when]) for when in ("began", "ended"))
+    store.add_step(number, "computer", f"{job['steps']} steps", (ended - began).total_seconds() * 1000)
+    if answer:
+        store.add_usage(number, "claude", f"{answer.model} (own computer)", answer.tokens_in, answer.tokens_out)
+    store.add_result(number, "computer", f"Job {job['id']} on Cauta's own computer", job["result"])
+    for page in list(app[PAGES]):
+        page.put_nowait({"chat": True})
+    app[REMINDERS].add(f"{job['title']}: {'done, it is in our chat' if job['state'] == 'done' else 'that did not work, I wrote why in our chat'}", datetime.now())
+
+
+async def own_computer(request: web.Request) -> web.Response:
+    """How Cauta's own computer is, its jobs and what it has learned."""
+    own = request.app[WORKER]
+    try:
+        about = await own.room("state", 8)
+    except LinkError as error:
+        about = {"text": "away", "note": str(error)}
+    return web.json_response({**about, "jobs": own.jobs(), "skills": own.skills.all()})
+
+
+async def own_picture(request: web.Request) -> web.Response:
+    try:
+        answer = await request.app[WORKER].room("guest", 15, job={"do": "look", "quality": 55, "seconds": 5})
+    except LinkError as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
+    return web.Response(body=base64.b64decode(answer["picture"]), content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+async def own_switch(request: web.Request) -> web.Response:
+    """On, off, or back to how it was on another day."""
+    own, what = request.app[WORKER], request.match_info["do"]
+    if what != "start" and own.job:
+        raise web.HTTPConflict(text="A job is running. Stop it first")
+    try:
+        name = {"name": str((await request.json()).get("name"))} if what == "back" else {}
+        answer = await own.room(what, 420, **name)
+        own.on, own.used = what != "stop", time.monotonic()
+    except LinkError as error:
+        raise web.HTTPServiceUnavailable(text=str(error))
+    return web.json_response(answer)
+
+
+async def own_job(request: web.Request) -> web.Response:
+    """Give a job from the page, stop one, or answer its question."""
+    own, number, words = request.app[WORKER], int(request.match_info.get("number", "0")), await request.json()
+    what, text = request.match_info.get("do", "add"), str(words.get("text") or "").strip()
+    if what != "stop" and not text:
+        raise web.HTTPBadRequest(text="Write something first")
+    said = own.stop_job(number) if what == "stop" else own.answer(number, text) if what == "answer" else own.add(text)
+    return web.json_response({"said": said})
+
+
+async def own_file(request: web.Request) -> web.StreamResponse:
+    """What a job handed over. Always as a download, so nothing made there ever runs inside this page."""
+    folder = request.app[WORKER].files.resolve()
+    file = (folder / request.match_info["number"] / request.match_info["name"]).resolve()
+    if folder not in file.parents or not file.is_file():
+        raise web.HTTPNotFound(text="There is no such file")
+    return web.FileResponse(file, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(file.name)}", "Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff"})
+
+
 async def announce(app: web.Application, reminder: dict) -> bool:
     open_pages = [mine for mine, request in app[PAGES].items() if request.transport and not request.transport.is_closing()]
     for page in open_pages:
@@ -1695,6 +1803,8 @@ async def warm_up(app: web.Application) -> None:
     app[BACKUP].task = asyncio.create_task(app[BACKUP].run())
     app[TALKS].start()
     app[REMOTE].start()
+    await app[WORKER].start()
+    app[WORKER].task = asyncio.create_task(app[WORKER].run())
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
     if app[STORE].setting("lend", "no") == "yes":
         app[LENDING]["task"] = asyncio.create_task(lend_webcam(app))
@@ -1708,6 +1818,11 @@ async def close_all(app: web.Application) -> None:
     app[DIARY].task.cancel()
     app[BACKUP].task.cancel()
     app[TALKS].stop()
+    app[WORKER].task.cancel()
+    if app[WORKER].work:
+        app[WORKER].work.cancel()
+    await app[WORKER].mind.stop()
+    await app[WORKER].stop()
     await app[REMOTE].stop()
     if lending := app[LENDING].get("task"):
         lending.cancel()
@@ -1762,6 +1877,9 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[PHONE] = app[TOOLS].phone = Phone(lambda job: tell_phone(app, job))
     app[REMOTE] = app[TOOLS].remote = Remote()
     app[TOOLS].devices = lambda: my_devices(app)
+    app[WORKER] = app[TOOLS].own = Worker(app[STORE].db, home, app[MAC], lambda job, answer: job_news(app, job, answer))
+    app[WORKER].mind = Claude(claude, folder=home / "worker", session="", save_session=lambda session: None, tools=app[WORKER].command, instructions=worker.INSTRUCTIONS, longest=worker.LONGEST_JOB)
+    app[WORKER].keep_text = lambda name, words: app[MEMORY].write(f"files/{name}", words)
     app[BACKUP] = Backup(app[STORE], app[MEMORY], app[MAC], home / "backup")
     app[DIARY] = Diary(app[STORE], home / "memory" / "diary", app[MAC], lambda news: announce(app, news), lambda day, page: think_about_day(app, day, page))
     app[GUARD] = Guard()
@@ -1831,6 +1949,12 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_get("/reminders", list_reminders)
     app.router.add_delete("/diary", forget_diary)
     app.router.add_delete(r"/reminders/{number:\d+}", remove_reminder)
+    app.router.add_get("/own", own_computer)
+    app.router.add_get("/own/picture", own_picture)
+    app.router.add_post("/own/{do:start|stop|back}", own_switch)
+    app.router.add_post("/own/jobs", own_job)
+    app.router.add_post(r"/own/jobs/{number:\d+}/{do:stop|answer}", own_job)
+    app.router.add_get(r"/own/file/{number:\d+}/{name}", own_file)
     app.router.add_static("/web", WEB)
     app.router.add_get("/glasses", glasses_look)
     app.router.add_post("/glasses/key", glasses_key)

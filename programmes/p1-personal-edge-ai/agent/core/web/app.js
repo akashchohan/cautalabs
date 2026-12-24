@@ -119,7 +119,7 @@ function addStep(words, isFirst = false) {
 
 /* ---- Showing the conversation ---- */
 
-const LINK = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/; // only web addresses become links
+const LINK = /^\[([^\]\n]+)\]\(((?:https?:\/\/|\/own\/file\/\d+\/)[^\s)]+)\)$/; // only web addresses and what Cauta's own computer handed over become links
 function link(words, address, className = "") {
   const element = make("a", className, words);
   Object.assign(element, { href: address, target: "_blank", rel: "noreferrer" });
@@ -213,7 +213,7 @@ function writeLines(element, part) {
   }
 }
 function writeWords(element, words) {
-  for (const piece of words.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/)) {
+  for (const piece of words.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*|(?<![\w*])\*[^*\s][^*\n]*\*(?![\w*])|\[[^\]\n]+\]\((?:https?:\/\/|\/own\/file\/\d+\/)[^\s)]+\))/)) {
     if (/^`[^`]+`$/.test(piece)) element.append(make("code", "", piece.slice(1, -1)));
     else if (/^\*\*[^*]+\*\*$/.test(piece)) element.append(make("strong", "", piece.slice(2, -2)));
     else if (/^\*[^*]+\*$/.test(piece)) element.append(make("em", "", piece.slice(1, -1)));
@@ -1064,8 +1064,9 @@ async function startListening(quietly = false) { // quietly: only wait for the n
       byId("hear").textContent = "";
       return setState("idle", onCall ? `You're in a call (${onCall}), so I'm not listening` : hint());
     }
+    if (news.tested || news.report) return void testing?.(news);
     if (news.learned) return learned(news);
-    if (byId("learn").open) return;
+    if (byId("learn").open || byId("test").open) return;
     heard(partial ?? "", final, (news.alike ?? 1) >= 0.3); // a yes needs a voice that fits; the name alone is not enough
   });
   line.addEventListener("open", () => { if (byId("learn").open) line.send("learn"); else if (!waiting) { line.send("mine"); wakeVoice(); } mood(); });
@@ -2271,3 +2272,132 @@ document.querySelectorAll("dialog").forEach(dialog => {
   showGlance().catch(() => {});
   waitForName();
 })();
+
+/* ---- The voice test ---- */
+
+const TEST = [
+  "What's the weather like tomorrow morning?", "Turn the lights down and make them a warm orange.", "Open my last document and read me the first page.",
+  "Remind me to charge my glasses before I go to bed.", "Can you find a good and cheap place to eat near here?", "Play something calm, but not too loud.",
+  "I think we should start with the easy part first.", "Write this down: the meeting moved from Tuesday to Friday.",
+]; // the same as in core/voicetest.py
+let testing = null; // gets what the ears heard, while a test goes on
+const rest = ms => new Promise(done => setTimeout(done, ms));
+function heardIn(ms) { // what was heard, or null after that time
+  return new Promise(done => { const over = setTimeout(() => done(null), ms); testing = news => { clearTimeout(over); done(news); }; });
+}
+async function runTest() {
+  const line = byId("test-line"), go = byId("test-go"), steps = [];
+  for (let i = 0; i < 5; i++) steps.push(["near", "Hey Cauta"]);
+  for (let i = 0; i < 5; i++) steps.push(["far", "Hey Cauta"]);
+  TEST.forEach((words, i) => steps.push([`sentence ${i}`, words]));
+  go.hidden = true;
+  hush();
+  stopListening();
+  await startListening();
+  await rest(1500);
+  const wire = listening?.line, tell = words => wire?.readyState === WebSocket.OPEN && wire.send(`test ${words}`);
+  if (!wire) { line.textContent = byId("state").textContent; go.hidden = false; return; }
+  for (const [at, [where, words]] of steps.entries()) {
+    if (!byId("test").open) return void tell("stop");
+    if (at === 5 || at === 10) {
+      line.textContent = at === 5 ? "Now go to your bed, or where you were when I did not hear you. Ten seconds." : "Good. Stay there or come back, and read these aloud. Five seconds.";
+      await rest(at === 5 ? 10000 : 5000);
+    }
+    line.textContent = "…";
+    await rest(700 + Math.random() * 600); // not in a rhythm, as in real life
+    tell(where);
+    line.textContent = where.startsWith("sentence") ? words : `Say “${words}”`;
+    const news = await heardIn(where.startsWith("sentence") ? 12000 : 5000);
+    if (!news) tell("missed");
+    byId("test-bar").value = at + 1;
+    line.textContent = !news ? "I heard nothing." : where.startsWith("sentence") ? (news.tested.right > 0.85 ? "Got it." : `I heard: ${news.tested.heard || "no words"}`) : news.tested.woke ? "Heard you." : `Not as my name${news.tested.heard ? `: “${news.tested.heard}”` : ""}.`;
+    await rest(900);
+  }
+  const ends = heardIn(5000);
+  tell("over");
+  const { report } = (await ends) ?? {};
+  testing = null;
+  go.hidden = false;
+  go.textContent = "Again";
+  if (!report) return void (line.textContent = "The test is over, but its result got lost.");
+  line.textContent = `You called ${report.calls} times and I woke ${report.woke} times: ${report.near[0]} of ${report.near[1]} here, ${report.far[0]} of ${report.far[1]} from over there. Of the sentences I got ${report.words}% of the words.`;
+  byId("test-note").textContent = report.learned.length ? `I learned ${report.learned.length} new way${report.learned.length > 1 ? "s" : ""} your “Hey Cauta” sounds to me. Try the test again.` : "Saved on your Pi, so my hearing can be tuned with it.";
+}
+byId("open-test").addEventListener("click", () => { byId("sound-menu").hidePopover(); byId("test").showModal(); });
+byId("test-go").addEventListener("click", runTest);
+byId("test").addEventListener("close", () => { testing?.(null); testing = null; byId("test-go").hidden = false; if (listening?.line.readyState === WebSocket.OPEN) listening.line.send("test stop"); });
+
+/* ---- Cauta's own computer ---- */
+
+const STATES = { waiting: "Waiting", working: "Working", asks: "Asks you", done: "Done", failed: "Did not work", stopped: "Stopped" };
+let own = null, looking = 0;
+const post = (path, words = {}) => ask(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(words) }).then(reply => reply.json());
+
+async function showOwn() {
+  clearTimeout(looking);
+  if (!byId("own").open) return;
+  own = await ask("/own").then(reply => reply.json()).catch(() => own);
+  if (own) {
+    const on = own.text === "running", busy = own.jobs.some(job => ["working", "asks"].includes(job.state));
+    byId("own-note").textContent = !on ? (own.text === "away" ? "Your Mac is not connected, and the computer lives there." : "It is off. It switches on by itself for a job.")
+      : own.ready ? "This is its screen now." : `Setting itself up: ${own.note}`;
+    byId("own-on").hidden = on || own.text === "away"; byId("own-off").hidden = !on; byId("own-off").disabled = byId("own-back").disabled = busy;
+    byId("own-back").hidden = !own.copies?.length;
+    if (on && own.ready) await seeOwn(); else byId("own-picture").hidden = true;
+    const typed = byId("own-jobs").contains(document.activeElement);
+    if (!typed) byId("own-jobs").replaceChildren(...own.jobs.map(ownJob), ...(own.skills.length ? [ownSkills(own.skills)] : []));
+  }
+  looking = setTimeout(showOwn, 2500);
+}
+async function seeOwn() {
+  const picture = await ask("/own/picture").then(reply => reply.blob()).catch(() => null), image = byId("own-picture");
+  if (!picture) return;
+  const old = image.src;
+  image.src = URL.createObjectURL(picture);
+  image.hidden = false;
+  if (old) URL.revokeObjectURL(old);
+}
+function ownJob(job) {
+  const row = make("article", `job ${job.state}`), top = make("div", "", ""), stop = make("button", "", "Stop");
+  top.append(make("b", "", job.title), make("small", "", `${STATES[job.state]}${job.steps ? `, ${job.steps} steps` : ""}`));
+  row.append(top);
+  if (job.doing) row.append(make("p", "", job.doing));
+  if (job.state === "asks") {
+    const form = make("form"), box = make("input");
+    box.placeholder = "Your answer";
+    box.setAttribute("aria-label", `Answer for ${job.title}`);
+    form.append(box, make("button", "main", "Send"));
+    form.addEventListener("submit", event => { event.preventDefault(); if (box.value.trim()) { box.blur(); post(`/own/jobs/${job.id}/answer`, { text: box.value }).finally(showOwn); } });
+    row.append(form);
+  }
+  if (["waiting", "working", "asks"].includes(job.state)) {
+    stop.addEventListener("click", () => post(`/own/jobs/${job.id}/stop`).finally(showOwn));
+    row.append(stop);
+  } else if (job.result) {
+    const more = make("details"), words = make("div", "prose");
+    more.append(make("summary", "", "Result"), words);
+    draw(words, job.result);
+    row.append(more);
+  }
+  return row;
+}
+function ownSkills(skills) {
+  const box = make("details", "skills");
+  box.append(make("summary", "", `What it has learned (${skills.length})`), ...skills.map(([name, when]) => { const line = make("p"); line.append(make("b", "", name.replaceAll("-", " ")), ` ${when}`); return line; }));
+  return box;
+}
+byId("open-own").addEventListener("click", () => { byId("own").showModal(); showOwn(); });
+byId("own-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const box = byId("own-words"), text = box.value.trim();
+  if (text) { box.value = ""; post("/own/jobs", { text }).catch(() => { box.value = text; }).finally(showOwn); }
+});
+byId("own-on").addEventListener("click", () => { byId("own-note").textContent = "Switching on…"; post("/own/start").catch(error => { byId("own-note").textContent = error.message; }).finally(showOwn); });
+byId("own-off").addEventListener("click", () => { byId("own-note").textContent = "Switching off…"; post("/own/stop").catch(() => {}).finally(showOwn); });
+byId("own-back").addEventListener("click", () => {
+  const name = own.copies.at(-1);
+  if (confirm(`Put Cauta's computer back to its copy “${name}”? What it made there since then is gone. Your chats, its skills and the files it gave you stay.`)) {
+    byId("own-note").textContent = "Going back…";
+    post("/own/back", { name }).catch(error => { byId("own-note").textContent = error.message; }).finally(showOwn);
+  }
+});

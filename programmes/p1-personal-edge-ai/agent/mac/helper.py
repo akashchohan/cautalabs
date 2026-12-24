@@ -17,6 +17,7 @@ import threading
 import time
 
 import diary
+import room
 import sound
 import talks
 import webcam
@@ -162,6 +163,7 @@ ACTIONS = {
     "call": lambda job: webcam.call(bool(job.get("app"))),  # which app you are in a call with
     "diary": lambda job: json.dumps(diary.look()),
     "to_drive": lambda job: diary.to_drive(str(job["name"]), str(job["words"])),
+    "room": room.do,  # Cauta's own computer
     "talk": talks.keep,  # a recorded talk, piece by piece
     "browser": chrome.do,  # gives text, and sometimes a picture
     "screen": screen.do,  # the same, for every other app
@@ -202,9 +204,11 @@ def main() -> None:
                 answer = {"needs_yes": str(question), "always": question.always}
             except subprocess.TimeoutExpired:
                 answer = {"error": "The Mac took too long"}
+            except subprocess.CalledProcessError as error:
+                answer = {"error": f"{str(error.cmd[0])[:40]} did not work on the Mac"}
             except (KeyError, TypeError, ValueError, OSError) as error:
                 answer = {"error": str(error) or "It did not work"}
-            if job.get("do") not in ("call", "now", "may", "wants", "diary", "to_drive", "talk"):  # asked all the time
+            if job.get("do") not in ("call", "now", "may", "wants", "diary", "to_drive", "talk", "room"):  # asked all the time
                 logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
             tell(job["id"], answer)
 
