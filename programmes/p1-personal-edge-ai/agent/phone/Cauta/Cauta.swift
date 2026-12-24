@@ -103,6 +103,7 @@ final class Cauta {
 
     private init() {
         _ = Ear.shared // it connects by itself when it is near
+        _ = Pendant.shared
         signedIn = pi.isSignedIn
         UIDevice.current.isBatteryMonitoringEnabled = true
         stays = UserDefaults.standard.object(forKey: "stays") as? Bool ?? true

@@ -23,6 +23,7 @@ import talks
 import webcam
 from browser import Browser, NeedsYes
 from ear import Ear
+from pendant import Cable
 from screen import Screen
 
 PI, PORT = os.environ.get("CAUTA_PI", "cauta@rasp5"), 8420
@@ -159,7 +160,7 @@ def shortcut(name: str, input: str = "") -> str:
     return run("shortcuts", "run", name, *(["--input-path", "-"] if input else []), text=input) or "Done."
 
 
-lender, ear = webcam.Lender(), Ear()
+lender, ear, cable = webcam.Lender(), Ear(), Cable()
 ACTIONS = {
     "open": lambda job: open_it(job["target"]),
     "media": lambda job: media(job["action"], job.get("percent"), str(job.get("words") or "")),
@@ -203,6 +204,7 @@ def main() -> None:
                     line.stdin.flush()
             except (OSError, ValueError):  # the line to the Pi is gone
                 ear.leave(number)
+                cable.leave(number)
 
         def work(job: dict) -> None:
             start = time.perf_counter()
@@ -228,12 +230,18 @@ def main() -> None:
                 lender.play(base64.b64decode(job["room"]))
             elif job.get("do") == "ear":  # the reSpeaker on this Mac's cable, until "skip"
                 ear.listen(job["id"], lambda news, number=job["id"], tell=tell: tell(number, news))
+            elif job.get("do") == "pendant":  # the pendant on this Mac's cable, until "skip"
+                cable.listen(job["id"], lambda news, number=job["id"], tell=tell: tell(number, news))
+            elif "to_pendant" in job:
+                cable.write(base64.b64decode(job["to_pendant"]))
             elif job.get("skip"):
                 ear.leave(job["id"])
+                cable.leave(job["id"])
             elif "do" in job:
                 threading.Thread(target=work, args=(job,), daemon=True).start()
         lender.stop()
         ear.leave()
+        cable.leave()
         line.wait()
         time.sleep(3)
 

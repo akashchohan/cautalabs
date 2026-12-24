@@ -37,6 +37,7 @@ struct SettingsView: View {
                 Section {
                     ForEach([Device.phone] + devices) { DeviceRow(device: $0) }
                     EarRows()
+                    PendantRows()
                 } header: { head("Your devices") }
                 Section {
                     ForEach(Speaker.all) { speaker in

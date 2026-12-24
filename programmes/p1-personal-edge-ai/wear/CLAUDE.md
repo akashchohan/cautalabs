@@ -4,8 +4,9 @@ The pendant is a microphone, a small speaker and a screen for **Cauta**. It does
 
 ## How to work
 - Edit on the Mac, flash the board from the Mac by USB.
-- Teaching mode: explain each step in simple words, say what to do, wait, then check. Leave one important function per step for the author to write.
+- Build it, then explain it in simple words. No coding exercises.
 - Board: Waveshare ESP32-S3-Touch-AMOLED-1.75. Check Waveshare's current docs and pin map before writing code.
+- The pendant's program, pins and how to start it: `pendant/README.md`.
 - Never put Wi-Fi passwords or tokens in git. Keep them in a git-ignored `secrets.h`.
 
 ## Steps
@@ -19,21 +20,12 @@ The pendant is a microphone, a small speaker and a screen for **Cauta**. It does
 | W6 | Bone-conduction transducer replaces the speaker (check its power rating first) |
 | W7 | Works away from home through the phone |
 
-## Link between the pendant and Cauta (draft v0; the agent uses the same rules)
-- One WebSocket from the pendant to the Pi, with a token for that device.
-- The ESP32 cannot easily join Tailscale, so the Pi opens a separate port for it on the local network only. It accepts pendant messages and nothing else.
-- Audio up: 16 kHz, 16-bit, mono, 20 ms per frame (640 bytes), sent as binary.
-- Audio down: the same format, sent in pieces so playback starts before the reply is finished.
-- Everything else is JSON text:
+## Link between the pendant and Cauta
 
-```json
-{"type": "talk_start"}
-{"type": "talk_end"}
-{"type": "state", "value": "listening | thinking | speaking | needs_yes"}
-{"type": "show", "text": "Reminder set for 6 pm"}
-{"type": "answer", "id": "t42.2", "value": "yes"}
-```
+Built on 2026-12-24 (`pendant/`, `../agent/core/pendant.py`). It takes the place of draft v0: no Wi-Fi, so no password on the board. Two ways, the same words: the Mac's USB cable (`../agent/mac/pendant.py`), or Bluetooth LE to the iPhone app (`Pendant.swift`), which passes everything to `/pendant` on the Pi. The cable goes first.
 
-- Replies go to the device that asked, unless told otherwise.
-- v0 is half duplex: the mics are off while the pendant is speaking.
-- Changing this section means updating both the pendant and the agent.
+- **To the pendant:** one fact a line, `name words`; a new line inside is written `\n`, parts are divided by tabs. `clock, mood, heard, doing, answer, note, ask, weather, today, light, music, job, devices, hush`. `clock` comes every 10 s and is the sign of life.
+- **From the pendant:** `v=1 pendant battery=80 …` says how it is. Lines with `> ` are wishes: `talk 1`, `talk 0`, `yes 7`, `no 7`, `stop`, `seen`, `voice on`, `light 60`, `light off`, `music next`.
+- **Sound, both ways:** 16 kHz, 16 bit, mono, 20 ms. On the cable: `F5 AF`, 640 bytes, a check. In the air: packets of 165 bytes (`ear/sound.h`).
+- The microphones are open only while a finger holds the screen or the BOOT key, or while it records to its card.
+- Changing this means changing `pendant/face.h`, `core/pendant.py` and, for the air, `Pendant.swift`.

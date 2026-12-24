@@ -32,6 +32,24 @@ def cut(rest: bytes) -> tuple[list[bytes], bytes]:
     return pieces, rest[at:] if at >= 0 else rest[-1:]
 
 
+kinds = {}  # which board is on which cable: "ear" or "pendant" (pendant.py). Learned from what it says about itself
+_open, _lock = set(), threading.Lock()
+
+
+def claim(port: str) -> bool:
+    """Two readers of one cable would steal each other's bytes."""
+    with _lock:
+        if port in _open:
+            return False
+        _open.add(port)
+        return True
+
+
+def let_go(port: str) -> None:
+    with _lock:
+        _open.discard(port)
+
+
 def ports() -> list[str]:
     """Cables that lead to a chip of this maker. No other board is opened, because some start again when that happens."""
     found = []
@@ -45,6 +63,8 @@ def ports() -> list[str]:
 
     if glob.glob("/dev/cu.usbmodem*"):
         walk(plistlib.loads(subprocess.run(["ioreg", "-a", "-r", "-c", "IOUSBHostDevice", "-l"], capture_output=True, timeout=10).stdout or b"<plist><array/></plist>"))
+    for port in set(kinds) - set(found):
+        kinds.pop(port, None)  # pulled out: the next board there may be another one
     return found
 
 
@@ -71,10 +91,14 @@ class Ear:
         try:
             while self.listeners:
                 for port in [] if busy() else ports():
+                    if kinds.get(port) == "pendant" or not claim(port):
+                        continue
                     try:
                         self._hear(port)
                     except OSError as error:  # the cable was pulled out
                         logging.info("The Cauta Ear is gone: %s", error)
+                    finally:
+                        let_go(port)
                 time.sleep(2)
         except Exception:
             logging.exception("The Cauta Ear failed")
@@ -101,7 +125,11 @@ class Ear:
                     continue
                 last, rest = now, rest + got
                 if not known:  # it says who it is every 5 seconds. Until then nothing is sent to it
+                    if b"v=1 pendant" in rest:
+                        kinds[port] = "pendant"
+                        return
                     if known := b"v=1 array=" in rest:
+                        kinds[port] = "ear"
                         logging.info("The Cauta Ear is on the cable")
                     rest = rest[-4000:]
                     continue

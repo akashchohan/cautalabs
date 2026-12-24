@@ -20,7 +20,7 @@ from urllib.parse import quote, urlsplit
 
 from aiohttp import web
 
-from core import devices, glasses, worker
+from core import devices, glasses, pendant, worker
 from core.actions import run_on_pi
 from core.backends import MANNER, Answer, BackendError, unmarked
 from core.backends.claude import Claude
@@ -83,6 +83,10 @@ FLOOR = web.AppKey("floor", dict)  # the page you are talking with just now; the
 OPEN = web.AppKey("open", set)  # the lines that never end by themselves: microphone, long talk, joystick, live picture
 PAGES = web.AppKey("pages", dict)  # every open page: its queue of news, and its request
 SHOW = web.AppKey("show", glasses.Show)
+HERE = web.AppKey("here", dict)  # Cauta's own address, for its pendant, which comes in through the same door as the glasses
+DESK = web.AppKey("desk", pendant.Desk)
+PENDANTS_SAW = web.AppKey("pendants_saw", dict)  # the task for the cable, and the list of devices they were shown last
+PENDANTS = web.AppKey("pendants", dict)  # the pendant on the Mac's cable, or through the iPhone
 TALKS = web.AppKey("talks", Talks)  # long talks that are written down, such as a meeting
 WORKER = web.AppKey("worker", Worker)
 CALLED = web.AppKey("called", dict)  # when the Mac app last heard something for it
@@ -200,7 +204,9 @@ async def my_devices(app: web.Application) -> list[dict]:
     mac = [words for words, there in (("acts for you", app[MAC].connected), ("listens", ears == "Mac"), ("speaks", app[VOICE].connected)) if there]
     # here: something can be sent to it now. help: the one thing that brings it back.
     worn, open_phone = app[SHOW].worn, bool(open_phones(app))
+    hung = next((about for one in app[PENDANTS].values() if (about := one.about())), None)
     found = [
+        {"kind": "pendant", "name": "Pendant", **hung, "on": True, "about": "on the Mac's cable" if "cable" in app[PENDANTS] else "through the iPhone"} if hung else None,
         {"kind": "glasses", "name": "Glasses", **(glasses_now or {}), "here": worn, **({} if worn else {"help": "Open Cauta in the Even app"})} if glasses_now or worn else None,
         {"kind": "phone", "name": "iPhone", **(phone or {}), "here": open_phone, **({} if open_phone else {"help": "Open the Cauta app on it"})},
         {"kind": "ear", "name": "Cauta Ear", "about": app[PHONE].ear, "on": app[PHONE].ear == "connected"} if app[PHONE].ear else None,
@@ -659,8 +665,11 @@ async def light_lamps(request: web.Request) -> web.Response:
 
 
 async def glance(request: web.Request) -> web.Response:
+    return web.json_response(await facts_now(request.app))
+
+
+async def facts_now(app: web.Application) -> dict:
     """A few facts for the start page: the weather in the owner's town, the light, the next reminder. What fails is left out."""
-    app = request.app
 
     async def light() -> dict:
         async with asyncio.timeout(2):
@@ -672,7 +681,80 @@ async def glance(request: web.Request) -> web.Response:
     facts = {"learn": {"due": len(due)} if (due := app[LEARNING].now()["due"]) else None, "weather": sky, "lamp": lamp, "reminder": next(iter(app[REMINDERS].coming()), None), "diary": {"minutes": today} if today >= 5 else None}
     if idea := app[DIARY].idea():
         facts["idea"] = {"text": idea}
-    return web.json_response({name: fact for name, fact in facts.items() if isinstance(fact, dict)})
+    return {name: fact for name, fact in facts.items() if isinstance(fact, dict)}
+
+
+async def pendant_facts(app: web.Application) -> dict[str, str]:
+    """What the pages of the pendant show. Its devices are asked for only once a minute, to leave the iPhone's battery alone."""
+    now, parts = await facts_now(app), pendant.parts
+    today, music, seen = datetime.now().date(), app[REMOTE].state, app[PENDANTS_SAW]
+    if time.monotonic() - seen.get("at", -60) >= 60:
+        seen["at"] = time.monotonic()
+        rows = [one for one in await my_devices(app) if one["kind"] != "pendant"]
+        seen["devices"] = "\n".join(parts(one["name"], *(("", "") if one.get("percent") is None else (one["percent"], int(bool(one.get("charging"))))), "here" if one.get("here") or one.get("on") else "away") for one in rows)
+    coming = [(datetime.fromisoformat(one["due"]), one["text"]) for one in app[REMINDERS].coming()[:3]]
+    sky, lamp, job = now.get("weather"), now.get("lamp"), working(app).get("job")
+    return {
+        "weather": parts(sky["now"], sky["sky"].capitalize()) if sky else "",
+        "today": "\n".join(parts(f"{due:%H:%M}" if due.date() == today else f"{due:%a %H:%M}", text) for due, text in coming),
+        "light": parts(int(lamp["on"]), lamp["brightness"], (lamp.get("scene") or lamp.get("colour") or "").capitalize()) if lamp else "",
+        "music": parts(int(music["playing"]), music["title"] or music["app"], music["artist"]) if music["title"] or music["app"] else "",
+        "job": parts(job["title"], job["doing"], job["state"]) if job else "",
+        "devices": seen["devices"],
+    }
+
+
+async def pendant_does(app: web.Application, wish: str, about: str) -> None:
+    """A finger on the pendant."""
+    if wish == "light":
+        await (app[LIGHT].change(about == "on") if about in ("on", "off") else app[LIGHT].change(None, max(1, min(100, int(about)))))
+    elif wish == "music":
+        if about not in ("toggle", "next", "previous", "louder", "quieter"):
+            raise ValueError("I don't know that button")
+        try:
+            await app[REMOTE].press(about)
+        except RemoteProblem:  # the iPhone is not near the Pi: then what plays on the Mac
+            if about in ("louder", "quieter") or not app[MAC].connected:
+                raise
+            await use_mac(app[MAC], f"media {about.replace('toggle', 'play_pause')}")
+    elif wish in ("yes", "no"):
+        app[TOOLS].answer(int(about), wish == "yes")
+    elif wish == "stop":
+        await interrupt(app)
+
+
+async def pendant_voice(app: web.Application, text: str) -> AsyncIterator[tuple[int, bytes]]:
+    """Cauta's chosen voice, for a loudspeaker that is not a page."""
+    chosen = re.fullmatch(r"natural-(turbo|vox|orpheus|drama)-(\w{1,20})", app[STORE].setting("voice"))
+    async with aclosing(spoken(app[VOICE], text, *(chosen.groups() if chosen else ("", "")))) as pieces:
+        async for piece in pieces:
+            yield piece
+
+
+async def pendant_line(request: web.Request) -> web.WebSocketResponse:
+    """The pendant outside: the iPhone app passes its lines and its sound on."""
+    app = request.app
+    must_be_our_page(request)
+    line = web.WebSocketResponse(max_msg_size=SOUND_CHUNK, heartbeat=20)
+    await line.prepare(request)
+    one = pendant.Pendant(app[DESK], lambda what: line.send_bytes(what) if isinstance(what, bytes) else line.send_str(what), "phone")
+    app[PENDANTS]["phone"] = one
+    work = asyncio.create_task(one.run())
+    try:
+        async for message in line:
+            if message.type == web.WSMsgType.BINARY:
+                for at in range(0, len(message.data), pendant.PIECE):
+                    await one.take(message.data[at : at + pendant.PIECE])
+            elif message.type == web.WSMsgType.TEXT:
+                await one.take(message.data)
+    except ConnectionError:
+        pass
+    finally:
+        work.cancel()
+        await one.end()
+        if app[PENDANTS].get("phone") is one:
+            del app[PENDANTS]["phone"]
+    return line
 
 
 async def use_camera(camera: Camera, action: str, send: Send) -> str:
@@ -744,6 +826,8 @@ async def ask_model(
         tabs = "" if overheard is not None or (phone and not MAC_MEANT.search(text)) else await open_tabs(app, who)
         if phone:  # few words, because they go along with every question
             tabs += PHONE_SEES if picture else PHONE_NOTE
+        if page.startswith("pendant-"):
+            tabs += pendant.NOTE
         if page.startswith("glasses-"):
             tabs += glasses.NOTE + ("" if picture else glasses.EYES[store.setting("eyes", "phone")])
         if picture:
@@ -1081,36 +1165,44 @@ async def speak(request: web.Request) -> web.StreamResponse:
     voice, speaker = request.query.get("voice", ""), request.query.get("speaker", "")
     if voice not in ("", "turbo", "vox", "orpheus", "drama") or not re.fullmatch(r"\w{0,20}", speaker):
         raise web.HTTPBadRequest(text="Unknown voice")
-    link, reply, over = request.app[VOICE], None, False
+    reply, there = None, lambda: request.transport and not request.transport.is_closing()  # or nobody listens any more
     try:
-        number, pieces = link.open()
-        link.send(number, {"text": text, "voice": voice, "speaker": speaker, "later": "later" in request.query})
+        async with aclosing(spoken(request.app[VOICE], text, voice, speaker, "later" in request.query, there)) as pieces:
+            async for rate, sound in pieces:
+                if reply is None:
+                    reply = web.StreamResponse(headers={"X-Rate": str(rate), "Cache-Control": "no-store"})
+                    await reply.prepare(request)
+                await reply.write(sound)
     except LinkError as error:
         raise web.HTTPServiceUnavailable(text=str(error))
+    except ConnectionError:
+        pass  # the page stopped it
+    return reply or web.Response(status=204)
+
+
+async def spoken(link: Link, text: str, voice: str = "", speaker: str = "", later: bool = False, there: Callable[[], object] = lambda: True) -> AsyncIterator[tuple[int, bytes]]:
+    """The sound of a text while it is being made: samples a second, and a piece. Closing it stops the voice."""
+    number, pieces = link.open()
+    over, rate = False, 0
     try:
-        while request.transport and not request.transport.is_closing():  # or nobody listens any more
+        link.send(number, {"text": text, "voice": voice, "speaker": speaker, "later": later})
+        while there():
             try:
                 async with asyncio.timeout(0.5):
                     piece = await pieces.get()
             except TimeoutError:
                 continue
-            if "error" in piece and reply is None:
-                over = True
-                raise web.HTTPServiceUnavailable(text=str(piece["error"]))
             if "audio" not in piece:
                 over = True
+                if "error" in piece and not rate:
+                    raise LinkError(str(piece["error"]))
                 break
-            if reply is None:
-                reply = web.StreamResponse(headers={"X-Rate": str(piece["rate"]), "Cache-Control": "no-store"})
-                await reply.prepare(request)
-            await reply.write(base64.b64decode(piece["audio"]))
-    except ConnectionError:
-        pass  # the page stopped it
+            rate = piece.get("rate", rate)  # only the first piece says it
+            yield rate, base64.b64decode(piece["audio"])
     finally:
         link.close(number)
         if not over and link.connected:
             link.send(number, {"skip": True})
-    return reply or web.Response(status=204)
 
 
 async def list_voices(request: web.Request) -> web.Response:
@@ -1180,7 +1272,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
     ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
     recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
     through_ear = request.query.get("mic") == "ear"
-    webcam, page, worn = request.query.get("mic") in ("pi", "ear"), request.query.get("page", ""), bool(request.get("glasses"))
+    webcam, page, worn = request.query.get("mic") in ("pi", "ear"), request.query.get("page", ""), bool(request.get("glasses")) and request.query.get("mic") != "pendant"
 
     through, talk = {"now": ""}, {"on": request.query.get("waits") != "1"}  # which microphone, and are you talking with it here?
 
@@ -1547,7 +1639,7 @@ def is_phone(page: str) -> bool:
 
 
 def is_worn_or_phone(page: str) -> bool:
-    return page.startswith(("phone-", "glasses-"))
+    return page.startswith(("phone-", "glasses-", "pendant-"))
 
 
 def phone_key(decision: Route, text: str) -> str:
@@ -1839,14 +1931,17 @@ async def open_models(app: web.Application) -> web.Response:
 
 
 async def stop_answer(request: web.Request) -> web.Response:
+    await interrupt(request.app)
+    return web.json_response({})
+
+
+async def interrupt(app: web.Application) -> None:
     """The owner interrupts: whoever is answering stops at once."""
-    app = request.app
     for asked in app[TOOLS].asked.values():
         if not asked.done():
             asked.set_result(False)
     await app[CLAUDE].interrupt()
     await app[GEMINI].interrupt()
-    return web.json_response({})
 
 
 async def shorten(app: web.Application) -> None:
@@ -1880,6 +1975,7 @@ async def warm_up(app: web.Application) -> None:
     app[BACKUP].task = asyncio.create_task(app[BACKUP].run())
     app[TALKS].start()
     app[REMOTE].start()
+    app[PENDANTS_SAW]["task"] = asyncio.create_task(pendant.on_the_cable(app[MAC], app[DESK], app[PENDANTS]))
     await app[WORKER].start()
     app[WORKER].task = asyncio.create_task(app[WORKER].run())
     app[KEEPER].conversation_moved()  # note anything that was missed before a restart
@@ -1895,6 +1991,7 @@ async def close_all(app: web.Application) -> None:
     app[DIARY].task.cancel()
     app[BACKUP].task.cancel()
     app[TALKS].stop()
+    app[PENDANTS_SAW]["task"].cancel()
     app[WORKER].task.cancel()
     if app[WORKER].work:
         app[WORKER].work.cancel()
@@ -1948,6 +2045,10 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[TOOLS] = Tools(app[CAMERA], app[MEMORY], app[MAC], home / "tools.sock", app[LIGHT])
     app[TOOLS].show = app[SHOW]
     app[OPEN], app[PAGES] = set(), {}
+    app[HERE], app[PENDANTS], app[PENDANTS_SAW] = {"url": ""}, {}, {}
+    app[DESK] = pendant.Desk(
+        app[SHOW], lambda: pendant_facts(app), lambda wish, about: pendant_does(app, wish, about), lambda text: pendant_voice(app, text), lambda: app[HERE]["url"], glasses.key(token)
+    )  # fmt: skip
     app.on_shutdown.append(say_goodbye)
     app[LEARNING] = Learning(app[STORE].db)
     app[REMINDERS] = app[TOOLS].reminders = app[KEEPER].reminders = Reminders(app[STORE].db, lambda reminder: announce(app, reminder))
@@ -2006,6 +2107,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app.router.add_post("/voice", speak)
     app.router.add_get("/listen", lasting(listen))
     app.router.add_get("/talk", lasting(write_down))
+    app.router.add_get("/pendant", lasting(pendant_line))
     app.router.add_delete("/voice-print", forget_voice)
     app.router.add_post(r"/approve/{number:\d+}/{answer:yes|no}", approve)
     app.router.add_get("/faces", people)

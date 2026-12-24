@@ -7,7 +7,7 @@ struct Device: Identifiable {
     let on: Bool
     var here = true // something can be sent to it now
     var id: String { name }
-    var icon: String { ["glasses": "eyeglasses", "phone": "iphone", "ear": "mic.fill", "mac": "laptopcomputer", "pi": "cpu"][kind] ?? "circle" }
+    var icon: String { ["pendant": "circle.circle", "glasses": "eyeglasses", "phone": "iphone", "ear": "mic.fill", "mac": "laptopcomputer", "pi": "cpu"][kind] ?? "circle" }
 
     static func list(_ answer: Any?) -> [Device] {
         ((answer as? [[String: Any]]) ?? []).compactMap { one in

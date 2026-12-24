@@ -56,6 +56,8 @@ The author has a vibration motor module. It stands beside the battery (`case/`),
 
 ## Steps
 
+The program for N1 to N3 is written (`pendant/`) and waits for the board.
+
 | Step | Done when |
 | --- | --- |
 | N1 Bench | Screen, touch, button and motion work; current measured in rest, listening and answering |

@@ -177,6 +177,8 @@ final class Pi: @unchecked Sendable {
     }
 
     func listen(onlyName: Bool) -> URLSessionWebSocketTask { socket(request("listen", "GET", ["phone": "1", "page": page, "waits": onlyName ? "1" : "0"])) }
+    /// What the pendant shows, hears and says, passed on.
+    func pendant() -> URLSessionWebSocketTask { socket(request("pendant", "GET")) }
     /// Where a long talk goes.
     func talk() -> URLSessionWebSocketTask { socket(request("talk", "GET")) }
 

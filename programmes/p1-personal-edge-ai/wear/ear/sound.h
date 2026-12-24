@@ -53,6 +53,7 @@ class Packer {
   uint16_t number = 0;
 
 public:
+  static int step_of(int index) { return STEPS[index]; } // also for unpacking
   void pack(const int16_t *in, uint8_t *out) {
     out[0] = number; out[1] = number >> 8; number++;
     out[2] = value; out[3] = value >> 8; out[4] = index;
