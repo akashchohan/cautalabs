@@ -1133,7 +1133,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
 
     try:
         number, words = ears.open()
-        ears.send(number, {**owner(), "names": expected_words(request.app)})
+        ears.send(number, {**owner(), "waits": request.query.get("waits") == "1", "names": expected_words(request.app)})
     except LinkError as error:
         await line.send_json({"error": str(error)})
         await line.close()
@@ -1166,6 +1166,12 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 await line.close()
                 return
 
+    async def better_ears() -> None:
+        """After a restart this line may have got the Jetson, because the Mac was not back yet. It connects again, and gets the Mac."""
+        while not request.app[MAC_EARS].connected or talk["on"]:
+            await asyncio.sleep(2)
+        await line.close()
+
     async def watch_calls() -> None:
         """While you are in a call on the Mac, the page stops listening."""
         known = ""
@@ -1181,7 +1187,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 deaf["call"] = bool(call)
                 await line.send_json({"call": call})
 
-    deaf = {"muted": False, "call": False}
+    deaf, talk = {"muted": False, "call": False}, {"on": False}
 
     async def only_webcam() -> AsyncIterator[tuple[str, bytes]]:
         async with aclosing(request.app[ROOM].listen()) as pieces:
@@ -1209,6 +1215,8 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
     passing = [asyncio.create_task(pass_on())]
     if lines[line] != "phone":  # a call on the Mac says nothing about the phone
         passing.append(asyncio.create_task(watch_calls()))
+    if ears is not request.app[MAC_EARS] and request.query.get("waits") == "1":
+        passing.append(asyncio.create_task(better_ears()))
     if webcam:
         passing.append(asyncio.create_task(from_the_room()))
     try:
@@ -1244,10 +1252,14 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                         take_floor(request.app, page, FLOOR_SECONDS)
                     continue
                 if message.data == "free":  # the talk is over
+                    talk["on"] = False
+                    ears.send(number, {"waits": True})
                     if has_floor(request.app, page):
                         take_floor(request.app, page, 0)
                     continue
                 if message.data.startswith("awake "):  # a talk begins, so the chosen voice wakes up now
+                    talk["on"] = True
+                    ears.send(number, {"waits": False})
                     if (voice := request.app[VOICE]).connected:
                         waking, _ = voice.open()
                         voice.send(waking, {"wake": True, "voice": message.data[6:]})

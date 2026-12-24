@@ -80,12 +80,16 @@ SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough
 SOUNDS_LIKE = "cauter|couter|kauter|kouter|cowter|kaota|kata|cata|cauda|cauta|kauta|cowta|kowta|carta|cota|couta|kauda|cawta|kota|couda|cautia|gouda"
 WORDS_LIKE = "head ?quarters?|kodak|coda|carter|karter|cotter|kotta|cutter|porter|quarter|counter|culture|catcher|coucher|caution|capture|cotta"
 ASKS = "what|who|where|when|why|how|look|play|open|stop|can|could|will|would|turn|show|tell|find|search|is (?:it|there|my|the)|are (?:you|there)|do (?:you|i)|does|did|please|go|set|send|read|remind|pause|let's|i"
-KIN = r"[ck]h?(?:au|ou|ow|oo|ao|aw|a|o|u)[uw]?(?:tt?|d)h?(?:a|er|ah|u|o|ar|or|ia|ua)"  # Kota, Coda, Cooter, Kauter ...
-NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE}|{KIN})(?=[,.]? (?:{ASKS})(?:s|ed)?\b|[.,!?]*$))\b", re.IGNORECASE)
+KIN = r"[ck]h?(?:au|ou|ow|oo|ao|aw|ay|ai|a|e|o|u)[uw]?[np]?(?:tt?|d)h?(?:a|er|ah|u|o|ar|or|ia|ua)"  # Kota, Coda, Cooter, Kauter, Kayta, Counta ...
+PARTS = r"(?:cut|count|cart|caught) (?:a|on|her)(?=[,.!?]|$)|claude|cloud"  # only right after "hey"
+NAME = re.compile(rf"^(?:(hey|hay|hi|ok|okay|hello)[ ,.]+(?:{SOUNDS_LIKE}|{WORDS_LIKE}|{KIN}|{PARTS})|(?:he )?(?:{SOUNDS_LIKE})|(?:{WORDS_LIKE}|{KIN})(?=[,.]? (?:{ASKS})(?:s|ed)?\b|[.,!?]*$))\b", re.IGNORECASE)
 # Further on in a sentence the name counts only where you would call somebody: after "hey", or between pauses.
 OTHERS = "counter|carter|quota|cola|coder|dakota|aikota|cauchy|kaua"
 CALLS = re.compile(rf"(^|[.,!?] )(?:(?:hey|hay|hi|ok|okay|hello)[ ,.]+(?:{KIN}|{OTHERS})|a (?:{KIN}|{OTHERS})(?=\W*$))\b", re.IGNORECASE)
 AFTER_PAUSE = re.compile(rf"([,.!?] )(?:{KIN}|{OTHERS})(?=[.!?]*$|, (?!and\b|or\b))", re.IGNORECASE)
+# While it only waits for its name, a short sentence without it gets a second look with these words. From a bed, "Hey Cauta"
+# otherwise became "Hey", "Good day" or "Here comes". The ordinary words are there so that it does not hear its name in them.
+CALL_SECONDS, CALL_WORDS = 1.8, ["Hey Cauta", "good", "got it", "could", "hello", "count", "quarter", "Carol"]
 FLUSH = np.zeros(int(RATE * 0.8), dtype=np.float32)  # silence that pushes out the last words
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
       os.environ.get("CAUTA_PI", "cauta@rasp5"), "exec cauta/.venv/bin/python cauta/core/bridge.py "
@@ -277,6 +281,7 @@ class Listener:
         self.owner = None  # the owner's voice in numbers; None: listen to everyone
         self.names = ["Cauta"]  # words the careful reader should expect
         self.reading: Future | None = None  # the careful reader, at work on the sentence so far
+        self.waits = False  # Cauta waits only for its name
         self.learning = False  # give back each sentence's voice instead of checking it
         self.rest = np.zeros(0, dtype=np.float32)
         self.before = np.zeros(0, dtype=np.float32)
@@ -587,6 +592,16 @@ class Listener:
             return text  # half a second or more of the wearer's own voice, says the Even app
         return text if SHORT.fullmatch(text) else ""
 
+    def _name_in(self, sound: np.ndarray) -> str:
+        """A second look at something short: was it only the name?"""
+        if not self.waits or not self.models.reader or self.learning or self._speech() > CALL_SECONDS:
+            return ""
+        try:
+            text = with_name(self.models.reader.start(sound, CALL_WORDS).result(timeout=READER_SECONDS))
+        except Exception:  # too slow, or it failed
+            return ""
+        return text if calls(text) and len(text.split()) <= 3 else ""  # in noise it recites all the words
+
     def _is_called(self, text: str, sound: np.ndarray) -> bool:
         """Does it say "Cauta"? A short call says little about whose voice it is, so the name helps to decide."""
         if calls(text) or not self.models.reader:
@@ -613,7 +628,7 @@ class Listener:
             self._drop_reading()
             return [{"final": stop[0].strip(), "alike": 0.0}] if (stop := STOP.search(text) or CALLED.search(text)) else []
         quick = text
-        if not text and not (text := self._missed(sound)):
+        if not text and not (text := self._missed(sound) or self._name_in(sound)):
             self.reading = None
             if self.worn:
                 logging.info("No words in %.1f s, loudness %.4f, glasses %s", len(sound) / RATE, np.sqrt(np.mean(sound**2)), self.roles)
@@ -640,7 +655,7 @@ class Listener:
                 if wearer and float(voice @ self.owner) >= WORN_LEARNS and self._speech() > CHECK_SECONDS[0]:
                     self._learn_microphone(voice, True)
                     facts["worn"] = [round(float(n), 5) for n in self.near]  # the Pi keeps it for the next time
-            if unsure and not (facts["alike"] >= CALLED_VOICE and self._is_called(text, sound)):
+            if unsure and not (facts["alike"] >= CALLED_VOICE and (self._is_called(text, sound) or self._name_in(sound))):
                 where = f", glasses {self.roles}" if self.worn else ""
                 logging.info("Someone else spoke, alike %.2f, loudness %.4f%s", facts["alike"], np.sqrt(np.mean(sound**2)), where)
                 self._drop_reading()
@@ -656,6 +671,10 @@ class Listener:
             except Exception:
                 logging.exception("The careful reader failed, so the quick text is used")
             self.reading = None
+        if self.waits and not calls(text):
+            text = self._name_in(sound) or text
+            if not calls(text) and len(text.split()) <= 3:
+                logging.info("Short, and not its name: %s", text)  # only on this machine, to learn how the name is misheard
         took, loud = (time.perf_counter() - start) * 1000, np.sqrt(np.mean(sound**2))
         logging.info("Finished a sentence in %.0f ms, alike %s, loudness %.4f%s", took, facts.get("alike"), loud, f", glasses {self.roles}" if self.worn else "")
         return [{"final": text, **facts}]
@@ -690,6 +709,8 @@ def serve(models: Models) -> None:
                     listeners[number].near = np.array(message["near"]) if message.get("near") else None
                     listeners[number].used = np.array(message["used"]) if message.get("used") else None
                     listeners[number].worn = bool(message.get("worn"))
+                if "waits" in message:
+                    listeners[number].waits = message["waits"]
                 if message.get("pressed"):
                     listeners[number].pressed = True
                 if message.get("done"):

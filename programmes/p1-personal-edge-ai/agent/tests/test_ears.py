@@ -27,13 +27,17 @@ class NameTest(unittest.TestCase):
             ("Can you please, counter, turn off the light?", "Can you please, Cauta, turn off the light?"),
             ("So listen, hey Coda, open my email.", "So listen, Hey Cauta, open my email."),
             ("A quota.", "Hey Cauta."),
+            ("Hey, Counta.", "Hey Cauta."),
+            ("Hey Claude, what time is it?", "Hey Cauta, what time is it?"),
+            ("Hey, count on.", "Hey Cauta."),
+            ("Cater.", "Cauta."),
             ("Coto plays some music.", "Cauta plays some music."),
         ):
             self.assertEqual(ears.with_name(said), meant)
 
     def test_other_words_stay(self):
         for said in ("Call Dan, Carter, and Mia.", "Put it on the counter.", "My friend Carter called.", "The quota is full.",
-                     "A sink, a counter, and a fridge.", "Catalogue all of it.", "He is in Dakota."):  # fmt: skip
+                     "A sink, a counter, and a fridge.", "Catalogue all of it.", "He is in Dakota.", "Hey, count on it.", "Hey, can you help?", "Ask Claude about it.", "Hey, could you wait?"):  # fmt: skip
             self.assertEqual(ears.with_name(said), said)
 
     def test_a_short_call_needs_less_of_a_match_but_only_with_the_name(self):
@@ -42,6 +46,7 @@ class NameTest(unittest.TestCase):
             listener = ears.Listener.__new__(ears.Listener)
             listener.models = SimpleNamespace(voices=voices, reader=reader, english=None)
             listener.owner, listener.used, listener.near, listener.learning = np.array([1.0, 0.0]), None, None, False
+            listener.waits = glasses.get("waits", False)
             listener.stream, listener.pieces, listener.reading = MagicMock(), [np.zeros(ears.WINDOW, dtype=np.float32)] * glasses.get("long", 1), None
             listener.began, listener.heard, listener.quiet, listener.names, listener.closed = 0, 16000, 0.0, ["Cauta"], 0
             listener.later = None  # an ordinary talk, nothing is written down

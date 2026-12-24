@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from aiohttp import WSServerHandshakeError
+from aiohttp import WSMsgType, WSServerHandshakeError
 from aiohttp.test_utils import AioHTTPTestCase
 
 from core import lamps
@@ -514,6 +514,16 @@ class CoreTest(AioHTTPTestCase):
             await again.send_bytes(b"\0" * 3200)
             self.assertEqual(await again.receive_json(), {"final": "hi"})
             await again.close()
+
+    async def test_a_waiting_line_moves_to_the_macs_ears(self):
+        await self.log_in()
+        ours, sent = {"Origin": str(self.client.make_url("/")).rstrip("/")}, []
+        async with self.helper(EARS, lambda message: sent.append(message) or []):
+            line = await self.client.ws_connect("/listen?waits=1&app=1", headers=ours)  # after a restart the Mac is not back yet
+            await line.send_bytes(b"\0" * 3200)
+            async with self.helper(MAC_EARS, lambda message: []):
+                self.assertEqual((await line.receive(timeout=5)).type, WSMsgType.CLOSE)  # the page connects again
+        self.assertTrue(sent[0]["waits"])
 
     async def test_phone_and_mac_never_answer_together(self):
         await self.log_in()

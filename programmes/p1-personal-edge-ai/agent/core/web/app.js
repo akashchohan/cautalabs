@@ -1040,7 +1040,12 @@ async function startListening(quietly = false) { // quietly: only wait for the n
     const news = JSON.parse(data), { partial, final, error } = news;
     if ("loud" in news) return show(news.loud);
     if (news.through) return (byId("sound-note").textContent = `Listening through the ${news.through === "Webcam" ? "webcam" : news.through} now.`);
-    if (error) { stopListening(); return setState("idle", error); }
+    if (error) { // the ears are starting again, or a cable is out: it waits for its name again as soon as they are back
+      const quietly = waiting;
+      stopListening();
+      setTimeout(waitForName, 4000);
+      return quietly ? undefined : setState("idle", error);
+    }
     if (news.elsewhere) { stopListening(); setTimeout(waitForName, 60000); return setState("idle", "Cauta's Mac app is listening"); }
     if (news.interrupt) return cutIn();
     if (news.perhaps) { // it may be you: quieter at once, and back to normal if it was not
