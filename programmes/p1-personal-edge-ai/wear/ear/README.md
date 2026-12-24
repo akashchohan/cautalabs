@@ -21,7 +21,7 @@ After that any USB power works, also a power bank. The board has no battery conn
 | No board found | Another cable (many only charge). Or hold B, press R, let go of B |
 | No sound clock | The XVF3800 has its USB program. Seeed's I2S program for the linear array goes on with `dfu-util` through the USB-C next to RST; see the wiki of the reSpeaker Flex. Not needed if the board came with the XIAO |
 | Silence | The flat cable |
-| Connected, then “Looking for it”, again and again | `python3 try_board.py watch` shows `signal=` and `Dropped: reason`. Below about -80 with 0x08: the antenna is missing or loose |
+| Connected, then “Looking for it”, again and again | `python3 try_board.py watch` shows `signal=` and `Dropped: reason`. 0x08 again and again: the antenna is missing or loose. The signal is measured only now and then, so look at the drops first |
 | The iPhone refuses to pair | Forget "Cauta Ear" in iOS Settings > Bluetooth, hold BOOT on the XIAO for 3 seconds, pair again |
 
 ## Orders (USB line or Bluetooth)
