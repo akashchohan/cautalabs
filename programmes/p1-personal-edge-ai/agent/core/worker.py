@@ -159,7 +159,7 @@ class Worker(ToolServer):
         self.task: asyncio.Task | None = None
         self.question: asyncio.Future | None = None
         self.used = time.monotonic()
-        self.on = False
+        self.on = True  # perhaps still on from before this program started again; resting switches it off then too
         self.seen = False  # this job did something on the screen
         self.leaving: asyncio.Task | None = None
 
