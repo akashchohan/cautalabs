@@ -467,7 +467,7 @@ async def add_command(request: web.Request) -> web.Response:
         picture = base64.b64decode(str(wish.get("picture") or ""), validate=True)
     except ValueError:
         raise web.HTTPBadRequest(text="The picture is not whole")
-    if wish.get("see") and not picture and request.app[STORE].setting("eyes", "phone") == "phone":
+    if wish.get("see") and wish["see"] != "room" and not picture and request.app[STORE].setting("eyes", "phone") == "phone":
         try:  # hands-free, when Cauta is open on the iPhone. Else the glasses app uses the phone's camera itself
             seen = await request.app[PHONE].ask({"do": "look"}, 8)
             picture = base64.b64decode(seen.get("picture") or "")

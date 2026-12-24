@@ -100,6 +100,17 @@ class CoreTest(AioHTTPTestCase):
         reply = await self.client.post("/commands", json={"text": "and tomorrow", "overheard": 20})
         self.assertIn("and tomorrow", json.loads((await reply.text()).splitlines()[-1])["command"]["result"]["text"])
 
+    async def test_a_question_about_the_room_cameras_picture(self):
+        """The page's camera window asks the room camera, also when the glasses use the phone's."""
+        await self.log_in()
+        self.client.app[STORE].save_setting("eyes", "phone")
+        photo = AsyncMock(return_value=b"a picture")
+        with patch.object(self.client.app[CAMERA], "photo", photo):
+            reply = await self.client.post("/commands", json={"text": "Is the door closed?", "see": "room"})
+        self.assertEqual(reply.status, 200)
+        photo.assert_awaited_once()
+        self.assertIn("got image+text", await reply.text())
+
     async def test_hindi_words_reach_the_model_but_not_the_chat(self):
         """"Tum nazar mein raho" is a song. In English it is only "stay in view"."""
         await self.log_in()

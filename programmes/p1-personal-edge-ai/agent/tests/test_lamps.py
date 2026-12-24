@@ -8,9 +8,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from core import lamps
+import tinytuya
+from core import bulb, lamps
 from core.bulb import BulbError, Light
 from core.router import route
+from tests.test_bulb import KEY as OLD_KEY
+from tests.test_bulb import PretendBulb as PretendOldBulb
 
 KEY = "00112233445566778899aabbccddeeff"
 NAMES = ("Lamp 1", "Lamp 2", "Small lamp")
@@ -87,6 +90,45 @@ class LampsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((now["on"], now["brightness"], now["colour"], now["scene"], now["locked"]), (True, 55, "blue", "", False))
         await self.lamps.change(colour="3000K")
         self.assertEqual(one.pilot["temp"], 3000)
+
+    async def test_the_older_bulb_is_one_more_lamp(self):
+        places = ["192.168.0.9"]
+        PretendOldBulb.now = {"20": True, "21": "white", "22": 1000, "23": 0, "24": "000003e803e8"}
+        self.enterContext(patch.object(tinytuya, "BulbDevice", PretendOldBulb))
+        self.enterContext(patch.object(bulb, "answers", lambda address: address in places))
+        self.enterContext(patch.object(bulb, "at_home", lambda: places))
+        bulb.save(self.file.with_name("bulbs.json"), [{"name": "x", "id": "bulb-1", "key": OLD_KEY, "kind": "dj", "address": "192.168.0.9"}])
+        one, *_ = await self.ready()
+        now = PretendOldBulb.now
+        self.assertEqual(self.lamps.names, (*NAMES, "Energizer"))
+        self.assertEqual(await self.lamps.change(colour="blue", brightness=40, lamp="energizer"), "Energizer is blue.")
+        self.assertEqual((now["21"], one.pilot["temp"]), ("colour", 2200))  # only this one
+        row = (await self.lamps.look())["lamps"][3]
+        self.assertEqual((row["colour"], row["brightness"], row["on"], row["there"]), ("blue", 40, True, True))
+        await self.lamps.change(colour="cold white", lamp="energizer")
+        self.assertEqual((now["21"], now["22"], now["23"]), ("white", 400, 1000))  # as bright as before
+        await self.lamps.change(on=False)
+        self.assertEqual((now["20"], one.pilot["state"]), (False, False))
+        await self.lamps.change(scene="fireplace")
+        self.assertEqual((now["20"], now["21"], (await self.lamps.look())["scene"]), (True, "colour", "fireplace"))
+        await self.lamps.change(scene="campfire")
+        self.assertEqual((await self.lamps.look())["scene"], "campfire")
+        await self.lamps.blink("energizer")
+        self.lamps.rename("Energizer", "Corner")
+        self.assertEqual(lamps.Lamps(self.file, Light(self.file.with_name("bulbs.json"))).names, (*NAMES, "Corner"))
+
+        places.clear()  # off at the wall: the others go on, and nobody hears about it each time
+        self.lamps.old.bulb = None
+        self.assertEqual(await self.lamps.change(on=True), "The lights are on.")
+        self.assertFalse((await self.lamps.look())["lamps"][3]["there"])
+        with self.assertRaisesRegex(BulbError, "Corner does not answer"):
+            await self.lamps.change(on=True, lamp="corner")
+        places.append("192.168.0.20")  # back, at another address
+        self.lamps.old_lost = self.lamps.old_searched = -1e9
+        with self.assertRaises(BulbError):
+            await self.lamps.change(on=True, lamp="corner")
+        await self.lamps.old_search
+        self.assertEqual(await self.lamps.change(on=True, lamp="corner"), "Corner is on.")
 
     async def test_one_by_name(self):
         one, _, small = await self.ready()

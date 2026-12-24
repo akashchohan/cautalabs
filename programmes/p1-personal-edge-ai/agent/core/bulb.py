@@ -60,6 +60,7 @@ class Light:
     def __init__(self, file: Path):
         self.file, self.read_at, self.bulb, self.one_at_a_time = file, 0.0, None, asyncio.Lock()
         self.now: dict = {}  # what it said when it was last asked
+        self.far = True  # look through the whole home if it is not where it was
 
     @property
     def known(self) -> bool:
@@ -67,23 +68,40 @@ class Light:
 
     async def look(self) -> dict:
         """How it shines now, for the page: on, brightness in percent, and the nearest colour with a name."""
+        now = await self.shines()
+        if "hue" in now:
+            hue = now["hue"]
+            colour = min(COLOURS, key=lambda name: min(abs(COLOURS[name][0] - hue), 1 - abs(COLOURS[name][0] - hue)))
+        else:
+            colour = min(WHITES, key=lambda name: abs(WHITES[name] - now["cold"]))
+        return {"on": now["on"], "brightness": now["brightness"], "colour": colour}
+
+    async def find(self) -> None:
+        """It may have another address now. This takes about 10 seconds."""
+        self.far = True
+        try:
+            await self.change()
+        finally:
+            self.far = False
+
+    async def shines(self) -> dict:
+        """The same in numbers: hue and strong for a colour, both 0 to 1, or cold for a white, 0 to 100."""
         await self.change()
         now, bulb = self.now, self.bulb
         if now.get("mode") == "colour":
-            hue, _, bright = bulb.colour_hsv(now)
-            colour = min(COLOURS, key=lambda name: min(abs(COLOURS[name][0] - hue), 1 - abs(COLOURS[name][0] - hue)))
+            hue, strong, bright = bulb.colour_hsv(now)
+            shade = {"hue": hue, "strong": strong}
         else:
-            bright, cold = bulb.get_brightness_percentage(now) / 100, bulb.get_colourtemp_percentage(now)
-            colour = min(WHITES, key=lambda name: abs(WHITES[name] - cold))
-        return {"on": bool(now.get("is_on")), "brightness": max(1, round(bright * 100)), "colour": colour}
+            bright, shade = bulb.get_brightness_percentage(now) / 100, {"cold": bulb.get_colourtemp_percentage(now)}
+        return {"on": bool(now.get("is_on")), "brightness": max(1, round(bright * 100)), **shade}
 
-    async def change(self, on: bool | None = None, brightness: float | None = None, by: int = 0, colour: str = "") -> str:
-        """Returns what the light does now, in one sentence."""
+    async def change(self, on: bool | None = None, brightness: float | None = None, by: int = 0, colour: str = "", shade: tuple | float | None = None) -> str:
+        """Returns what the light does now, in one sentence. shade: any colour or white, in the numbers of COLOURS and WHITES."""
         async with self.one_at_a_time:
             for last in (False, True):
                 known = self.bulb is not None
                 try:
-                    return await asyncio.to_thread(self._change, on, brightness, by, colour.lower().strip())
+                    return await asyncio.to_thread(self._change, on, brightness, by, colour.lower().strip(), shade)
                 except LineError as error:  # the open line may be an old one, so try once more with a new one
                     if self.bulb:
                         self.bulb.close()
@@ -102,7 +120,7 @@ class Light:
 
         known = json.loads(self.file.read_text())
         mine = next((one for one in known if one["kind"] in ("dj", "dd", "xdd", "")), known[0])
-        places = [mine["address"]] if answers(mine.get("address", "")) else at_home()  # the router may have given it another one
+        places = [mine["address"]] if answers(mine.get("address", "")) else at_home() if self.far else []  # the router may have given it another one
         for address in places:
             for version in sorted(VERSIONS, key=lambda v: v != mine.get("version")):
                 bulb = tinytuya.BulbDevice(mine["id"], address, mine["key"], version=version, connection_timeout=3, connection_retry_limit=1, persist=True)  # a new line each time costs a second
@@ -116,18 +134,20 @@ class Light:
             raise BulbError("The light answers, but not to its key. If you added it to Smart Life again, get the new key.")
         raise BulbError("The light does not answer. Is it switched on at the wall?")
 
-    def _change(self, on: bool | None, brightness: float | None, by: int, colour: str) -> str:
+    def _change(self, on: bool | None, brightness: float | None, by: int, colour: str, shade: tuple | float | None) -> str:
         if colour and colour not in COLOURS and colour not in WHITES:
             raise BulbError(f"I know these colours: {', '.join([*COLOURS, *WHITES])}.")
         bulb = self._connect()
         try:
-            return self._do(bulb, on, brightness, by, colour)
+            if colour:
+                shade = COLOURS.get(colour, WHITES.get(colour))
+            return self._do(bulb, on, brightness, by, colour or "in its new colour", shade)
         except (RuntimeError, OSError) as error:  # TinyTuya's way to say it
             raise LineError(str(error)) from error
 
-    def _do(self, bulb, on: bool | None, brightness: float | None, by: int, colour: str) -> str:
+    def _do(self, bulb, on: bool | None, brightness: float | None, by: int, colour: str, shade: tuple | float | None) -> str:
         now = {}
-        if by or not colour and on is None:  # it may have been changed with the phone meanwhile
+        if by or shade is None and on is None:  # it may have been changed with the phone meanwhile
             fine(bulb.status())
             now = self.now = fine(bulb.state())
         if by:
@@ -138,11 +158,11 @@ class Light:
         answer = None  # what the light said
         if on is False:
             answer, done = bulb.turn_off(), "The light is off."
-        elif colour in COLOURS:
-            hue, strong = COLOURS[colour]
+        elif isinstance(shade, tuple):
+            hue, strong = shade
             answer, done = bulb.set_hsv(hue, strong, (brightness or 100) / 100), f"The light is {colour}."
-        elif colour:
-            answer, done = bulb.set_white_percentage(brightness or 100, WHITES[colour]), f"The light is {colour}."
+        elif shade is not None:
+            answer, done = bulb.set_white_percentage(brightness or 100, shade), f"The light is {colour}."
         elif brightness is not None:
             answer, done = bulb.set_brightness_percentage(brightness), f"The light is at {brightness}%."
         elif on:

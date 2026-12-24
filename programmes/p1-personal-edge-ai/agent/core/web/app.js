@@ -394,14 +394,14 @@ function streamer(show) {
 /* ---- Sending ---- */
 
 // A new message while Cauta is still busy takes its place.
-async function sendNext(text, spoken = false, overheard = null, instead = null) { // instead: the answer it replaces
+async function sendNext(text, spoken = false, overheard = null, instead = null, see = "") { // instead: the answer it replaces. see: "room" sends a picture along
   await stopAnswer();
   if (busy) return;
-  finished = send(text, spoken, overheard, instead);
+  finished = send(text, spoken, overheard, instead, see);
   await finished;
 }
 // overheard: seconds since you last talked with Cauta, when it is not sure that this was meant for it.
-async function send(text, spoken = false, overheard = null, instead = null) {
+async function send(text, spoken = false, overheard = null, instead = null, see = "") {
   const start = performance.now();
   const turn = addTurn(text, overheard !== null);
   turn.classList.add("fresh");
@@ -428,7 +428,7 @@ async function send(text, spoken = false, overheard = null, instead = null) {
     const reply = await ask("/commands", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, spoken, page: PAGE, cut: cutAt, ...(overheard === null ? {} : { overheard }), ...(instead ? { again: Number(instead.dataset.id) } : {}) }),
+      body: JSON.stringify({ text, spoken, page: PAGE, cut: cutAt, ...(see && { see }), ...(overheard === null ? {} : { overheard }), ...(instead ? { again: Number(instead.dataset.id) } : {}) }),
     });
     const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
     let half = "";
@@ -2017,7 +2017,7 @@ for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) stick.ad
 const ARROWS = { ArrowLeft: [-.55, 0], ArrowRight: [.55, 0], ArrowUp: [0, -.55], ArrowDown: [0, .55] }, pressed = new Set();
 const useArrows = () => pressed.size ? moveKnob(...[...pressed].reduce(([x, y], key) => [x + ARROWS[key][0], y + ARROWS[key][1]], [0, 0])) : letGo();
 byId("camera").addEventListener("keydown", event => {
-  if (!ARROWS[event.key]) return;
+  if (!ARROWS[event.key] || event.target.tagName === "INPUT") return;
   event.preventDefault();
   if (!event.repeat) { pressed.add(event.key); useArrows(); }
 });
@@ -2041,10 +2041,30 @@ view.addEventListener("click", event => {
   const x = event.offsetX / view.clientWidth - 0.5, y = event.offsetY / view.clientHeight - 0.5;
   steer("aim", { right: Math.round(x * 58), up: Math.round(-y * 33) });
 });
-byId("ask-view").addEventListener("click", () => {
+// Any question about the picture. Your newest ones stay as buttons; the first is always "What do you see?".
+const askView = byId("ask-view"), ownAsks = () => JSON.parse(localStorage.getItem("asks") ?? "[]");
+const READY = ["What do you see?", "Read the words", "Translate it into English", "How do I use this?", "What am I holding?"];
+function showAsks() {
+  const own = ownAsks();
+  askView.querySelector(".quick").replaceChildren(...[READY[0], ...own, ...READY.slice(1)].map((words, i) => {
+    const one = make("button", i && i <= own.length ? "own" : "", words);
+    one.type = "button";
+    one.addEventListener("click", () => askAbout(words));
+    return one;
+  }));
+}
+function askAbout(words) {
+  if (!READY.includes(words)) localStorage.setItem("asks", JSON.stringify([words, ...ownAsks().filter(one => one.toLowerCase() !== words.toLowerCase())].slice(0, 4)));
+  askView.reset();
   byId("camera").close();
-  if (!busy) sendNext("What do you see?");
+  sendNext(words, false, null, null, "room");
+}
+askView.addEventListener("submit", event => {
+  event.preventDefault();
+  const words = askView.querySelector("input").value.trim();
+  if (words) askAbout(words);
 });
+byId("open-camera").addEventListener("click", showAsks);
 
 /* ---- Conversations. Each has its own thread with every model, so you can go back and carry on. ---- */
 

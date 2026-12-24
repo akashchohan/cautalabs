@@ -2,7 +2,7 @@
 
 A WiZ bulb hears small messages on port 38899. Newer ones obey only signed messages: the key for that is in the file the
 WiZ app writes (Settings, Integrations, Local integrations). The owner gives that file to Cauta's Light page, and the key
-stays on the Pi, in a file only Cauta can read. Without WiZ bulbs, the older Tuya bulb (core/bulb.py) is the light.
+stays on the Pi, in a file only Cauta can read. The older Tuya bulb (core/bulb.py) is one more lamp beside them, or the only one.
 """
 
 import asyncio
@@ -24,6 +24,7 @@ EVERYBODY = "255.255.255.255"  # every device at home
 WAITS = (0.3, 0.6, 1.0)  # a message can get lost, so it is sent again after these seconds
 SEARCH_SECONDS = 2.1
 SEARCH_AGAIN = 60  # a lamp that is off at the wall is not looked for at every step
+OLD_AGAIN = 15  # seconds until the older bulb is asked again, after it did not answer
 KELVIN = {"warm white": 2700, "white": 4000, "cold white": 6500}
 COLDEST, WARMEST = 6500, 2200
 NEEDS_KEY = "Your WiZ lamps obey only with your home's key. Open Light in Cauta and choose the file from the WiZ app."
@@ -199,6 +200,28 @@ def shine(pilot: dict) -> dict:
     return {"on": bool(pilot.get("state")), "brightness": pilot.get("dimming") or 100, "colour": colour, "look": look, "kelvin": kelvin, "scene": scene, "speed": pilot.get("speed") if scene else None}
 
 
+def as_shade(wish: dict) -> tuple | float | None:
+    """What a WiZ bulb is told, in the numbers of the older bulb."""
+    if scene := next((one for one in SCENES.values() if one.number == wish.get("sceneId")), None):
+        look = scene.looks[0]
+    elif "temp" in wish:
+        return min(100, max(0, (wish["temp"] - KELVIN["warm white"]) / (COLDEST - KELVIN["warm white"]) * 100))
+    elif "r" in wish:
+        look = on_screen(wish["r"], wish["g"], wish["b"])
+    else:
+        return None
+    return colorsys.rgb_to_hsv(*(part / 255 for part in bytes.fromhex(look[1:])))[:2]
+
+
+def as_pilot(now: dict) -> dict:
+    """And back: how the older bulb shines, in the words of a WiZ bulb."""
+    if "hue" in now:
+        shade = rgb("#" + "".join(f"{round(part * 255):02x}" for part in colorsys.hsv_to_rgb(now["hue"], now["strong"], 1)))
+    else:
+        shade = {"temp": round(KELVIN["warm white"] + now["cold"] / 100 * (COLDEST - KELVIN["warm white"]))}
+    return {"state": now["on"], "dimming": now["brightness"], "sceneId": 0, **shade}
+
+
 # ---- The line to the bulbs ----
 
 
@@ -302,6 +325,15 @@ class Lamps:
         self.one_at_a_time, self.finding, self.searched = asyncio.Lock(), asyncio.Lock(), -1e9
         self.free = False  # they obeyed without a key
         self.together: tuple[str, dict] = ("", {})  # the last look over all lamps, and what each lamp was told
+        self.old_lost, self.old_searched, self.old_search = -1e9, -1e9, None
+        self._add_old()
+        old.far = not self.lamps  # beside others it must not keep them waiting
+
+    def _add_old(self) -> None:
+        """The older bulb comes last: the first three have their parts in a look over all lamps."""
+        if self.lamps and self.old.known and not any(one.get("old") for one in self.lamps):
+            self.lamps.append({"mac": "older bulb", "address": "", "name": "Energizer", "old": True})
+        self.lamps.sort(key=lambda one: bool(one.get("old")))
 
     @property
     def known(self) -> bool:
@@ -316,13 +348,13 @@ class Lamps:
         if not self.lamps:
             return await self.old.look()
         answers = await asyncio.gather(*(self._ask(one, "getPilot", {}, search) for one in self.lamps), return_exceptions=True)
-        each, locked, same = [], False, bool(self.together[0])
+        each, locked, same, older = [], False, bool(self.together[0]), [one["name"] for one in self.lamps if one.get("old")]
         for one, answer in zip(self.lamps, answers):
             row = {"name": one["name"], "there": isinstance(answer, dict)}
             if isinstance(answer, dict):
                 pilot = answer.get("result") or {}
                 locked = locked or answer.get("env") == "pro" and not self.key and not self.free
-                same = same and all(pilot.get(part) == value for part, value in self.together[1].get(one["mac"], {"state": None}).items() if part in ("state", "sceneId", "temp", "r", "g", "b"))
+                same = same and (one.get("old") or all(pilot.get(part) == value for part, value in self.together[1].get(one["mac"], {"state": None}).items() if part in ("state", "sceneId", "temp", "r", "g", "b")))
                 row |= shine(pilot)
             elif not isinstance(answer, BulbError):
                 raise answer
@@ -331,8 +363,9 @@ class Lamps:
         if not here:
             raise BulbError(silent(self.names))
         lit = [row for row in here if row["on"]]
-        first = (lit or here)[0]
-        summary = {part: first[part] if len({row[part] for row in lit or here}) == 1 else None for part in ("colour", "scene", "kelvin", "speed")}
+        alike = [row for row in lit if row["name"] not in older] or lit or here  # it has no scenes, so it does not count beside the others
+        first = alike[0]
+        summary = {part: first[part] if len({row[part] for row in alike}) == 1 else None for part in ("colour", "scene", "kelvin", "speed")}
         if same:
             summary["scene"] = self.together[0]
         return {
@@ -362,7 +395,9 @@ class Lamps:
         failed = [error for error in done if isinstance(error, BaseException)]
         if other := [error for error in failed if not isinstance(error, BulbError)]:
             raise other[0]
-        if len(failed) == len(chosen):
+        if len(failed) < len(chosen):  # nobody wants to hear each time that the older bulb is off at the wall
+            failed = [error for one, error in zip(chosen, done) if isinstance(error, BaseException) and not (one.get("old") and len(chosen) > 1)]
+        else:
             raise failed[0] if len(failed) == 1 or NEEDS_KEY in str(failed[0]) else BulbError(silent([one["name"] for one in chosen]))
         if scene or colour:
             self.together = (scene, {one["mac"]: wish for one, wish in zip(chosen, wishes)}) if scene in TOGETHER and not lamp else ("", {})
@@ -428,7 +463,42 @@ class Lamps:
         else:
             raise BulbError(f"{one['name']} did not do it: {error.get('message', 'no reason')}.")
 
+    async def _ask_old(self, one: dict, method: str, params: dict) -> dict:
+        """The older bulb, asked in the words of the others. A scene becomes its first colour, held still."""
+        if time.monotonic() - self.old_lost < OLD_AGAIN:
+            raise BulbError(silent([one["name"]]))
+        try:
+            if method == "getPilot":
+                return {"result": as_pilot(await self.old.shines())}
+            now = {} if "dimming" in params and method == "setPilot" else await self.old.shines()
+            level = params.get("dimming") or now["brightness"]
+            if method == "pulse":
+                await self.old.change(brightness=100 if level < 50 else 10)
+                await asyncio.sleep(params["duration"] / 1000)
+                await (self.old.change(brightness=level) if now["on"] else self.old.change(on=False))
+            elif not params["state"]:
+                await self.old.change(on=False)
+            elif (shade := as_shade(params)) is not None:
+                await self.old.change(brightness=level, shade=shade)
+            else:
+                await (self.old.change(brightness=level) if "dimming" in params else self.old.change(on=True))
+        except BulbError as error:
+            self.old_lost = time.monotonic()
+            if self.old_lost - self.old_searched > SEARCH_AGAIN:  # the router may have given it another address. Nobody waits for that
+                self.old_searched, self.old_search = self.old_lost, asyncio.create_task(self._find_old())
+            raise BulbError(silent([one["name"]]) if "answer. Is it" in str(error) else str(error)) from None
+        return {"result": {"success": True}}
+
+    async def _find_old(self) -> None:
+        try:
+            await self.old.find()
+            self.old_lost = -1e9
+        except BulbError:
+            pass
+
     async def _ask(self, one: dict, method: str, params: dict, search: bool = True) -> dict:
+        if one.get("old"):
+            return await self._ask_old(one, method, params)
         address = one["address"]
         try:
             return await talk(address, method, params, self.key)
@@ -480,6 +550,8 @@ class Lamps:
             fresh = next(name for n in range(1, 99) if (name := f"Lamp {n}") not in taken)
             lamps.append({"mac": mac, "address": found[mac][0], "name": names.get(mac) if names.get(mac) not in (None, *taken) else fresh})
         self.lamps = lamps
+        self._add_old()
+        self.old.far = False
         self._save()
 
     def rename(self, name: str, new: str) -> None:

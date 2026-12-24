@@ -251,52 +251,61 @@ struct LiveView: View {
     @State private var name = ""
     @State private var finger: CGPoint? // where you tapped
     @State private var copied = false
+    @State private var typed = ""
+    @State private var held: Data? // the picture from when you began to type: the phone moves while you do
+    @FocusState private var types: Bool
+    @AppStorage("cameraQuestions") private var asked = "" // your own newest questions, one on each line
     @AppStorage("tappedPicture") private var knowsTap = false
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if eyes.allowed {
-                #if targetEnvironment(simulator)
-                Color.clear.overlay { if let picture = UIImage(contentsOfFile: Pretend.folder.appending(path: "see.jpg").path) { Image(uiImage: picture).resizable().scaledToFill() } }.clipped().ignoresSafeArea()
-                #else
-                Preview(session: eyes.lens.session).ignoresSafeArea()
-                #endif
-                GeometryReader { space in
-                    Color.clear.contentShape(Rectangle()).onTapGesture { point in
-                        knowsTap = true
-                        finger = point
-                        about("What is this? Tell me what helps most.", eyes.picture(at: point, in: space.size))
-                        Task { try? await Task.sleep(for: .seconds(1.6)); if finger == point { finger = nil } }
-                    }
-                    if let finger { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white, lineWidth: 2.5).frame(width: space.size.width * 0.55, height: space.size.width * 0.55).position(finger).allowsHitTesting(false).transition(.scale(scale: 1.25).combined(with: .opacity)) }
-                }.ignoresSafeArea().accessibilityLabel("Picture").accessibilityHint("Tap a thing to ask about it")
-            } else { Text("Allow the camera in Settings > Apps > Cauta").font(.read).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
-            VStack { // so white words stay readable on a bright picture
-                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom).frame(height: 170)
+        VStack(spacing: 12) {
+            HStack {
+                round("xmark", "Close") { cauta.looking = false }
                 Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom).frame(height: 380)
-            }.ignoresSafeArea().allowsHitTesting(false)
-            VStack(spacing: 12) {
-                HStack {
-                    round("xmark", "Close") { cauta.looking = false }
+                Toggle(isOn: $eyes.watches) { Label("Watch along", systemImage: "eye") }.toggleStyle(.button).font(.grand(17)).tint(eyes.watches ? .orange : .white).padding(6).glass(Capsule())
+                round("arrow.triangle.2.circlepath.camera", "Other camera") { eyes.lens.turn() }
+            }
+            Spacer()
+            if !types { found }
+            if let question = cauta.question { Ask(question: question) }
+            if let sight = cauta.sight { card(sight).transition(.opacity.combined(with: .move(edge: .bottom))) }
+            questions
+            HStack(spacing: 14) {
+                askBox
+                if !types { Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 76, height: 76) }.buttonStyle(Soft()).accessibilityLabel("Talk") }
+            }
+        }.padding(.horizontal, 16).padding(.bottom, 14)
+        .background { // apart from the buttons, so that only they make room for the keyboard
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if eyes.allowed {
+                    #if targetEnvironment(simulator)
+                    Color.clear.overlay { if let picture = UIImage(contentsOfFile: Pretend.folder.appending(path: "see.jpg").path) { Image(uiImage: picture).resizable().scaledToFill() } }.clipped().ignoresSafeArea()
+                    #else
+                    Preview(session: eyes.lens.session).ignoresSafeArea()
+                    #endif
+                    GeometryReader { space in
+                        Color.clear.contentShape(Rectangle()).onTapGesture { point in
+                            knowsTap = true
+                            finger = point
+                            let part = eyes.picture(at: point, in: space.size)
+                            if types { held = part } else { about("What is this? Tell me what helps most.", part) } // while you type, it says what you mean
+                            Task { try? await Task.sleep(for: .seconds(1.6)); if finger == point { finger = nil } }
+                        }
+                        if let finger { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white, lineWidth: 2.5).frame(width: space.size.width * 0.55, height: space.size.width * 0.55).position(finger).allowsHitTesting(false).transition(.scale(scale: 1.25).combined(with: .opacity)) }
+                    }.ignoresSafeArea().accessibilityLabel("Picture").accessibilityHint("Tap a thing to ask about it")
+                } else { Text("Allow the camera in Settings > Apps > Cauta").font(.read).foregroundStyle(.white).padding(40).multilineTextAlignment(.center) }
+                VStack { // so white words stay readable on a bright picture
+                    LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom).frame(height: 170)
                     Spacer()
-                    Toggle(isOn: $eyes.watches) { Label("Watch along", systemImage: "eye") }.toggleStyle(.button).font(.grand(17)).tint(eyes.watches ? .orange : .white).padding(6).glass(Capsule())
-                    round("arrow.triangle.2.circlepath.camera", "Other camera") { eyes.lens.turn() }
-                }
-                Spacer()
-                found
-                if let question = cauta.question { Ask(question: question) }
-                if let sight = cauta.sight { card(sight).transition(.opacity.combined(with: .move(edge: .bottom))) }
-                HStack(spacing: 22) {
-                    Button { about("What is this? Tell me what helps most.") } label: { Label("What's this?", systemImage: "sparkles").font(.grand(19)).padding(.horizontal, 24).padding(.vertical, 18) }.buttonStyle(Soft()).glass(Capsule())
-                    Button { Task { await cauta.pressRing(); cauta.talking = false } } label: { Ring(mood: cauta.mood, loud: cauta.loud).frame(width: 84, height: 84) }.buttonStyle(Soft()).accessibilityLabel("Talk")
-                }
-            }.padding(.horizontal, 16).padding(.bottom, 14)
+                    LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom).frame(height: 380)
+                }.ignoresSafeArea().allowsHitTesting(false)
+            }
         }
         .environment(\.colorScheme, .dark)
         .animation(.silk, value: cauta.sight?.id)
         .animation(.silk, value: finger)
+        .animation(.silk, value: types)
         .alert("Who is this?", isPresented: $asksName) {
             TextField("Name", text: $name)
             Button("Remember") { let new = name; name = ""; if !new.isEmpty { Task { await eyes.remember(new) } } }
@@ -304,6 +313,50 @@ struct LiveView: View {
         } message: { Text("Ask them first. The face stays on your Pi.") }
         .task { await eyes.start(); if !cauta.listens || cauta.waiting { await cauta.beginTalk(); cauta.talking = false } }
         .onDisappear { eyes.stop(); cauta.sight = nil }
+    }
+
+    /// Any question about what the camera sees, typed. Saying it works at any time, without the name.
+    private var askBox: some View {
+        HStack(spacing: 6) {
+            TextField("", text: $typed, prompt: Text("Ask or say anything").foregroundStyle(.white.opacity(0.75)), axis: .vertical).lineLimit(1...3).font(.grand(19)).focused($types)
+                .submitLabel(.send).onSubmit(askTyped).padding(.leading, 22).padding(.vertical, 18)
+                .onChange(of: typed) { _, new in if new.contains("\n") { typed = new.replacingOccurrences(of: "\n", with: ""); askTyped() } } // Return sends
+                .onChange(of: types) { _, now in if now { held = eyes.picture() } }
+            if types || !typed.isEmpty {
+                Button(action: askTyped) { Image(systemName: "arrow.up").font(.title3.weight(.bold)).foregroundStyle(.black).frame(width: 46, height: 46).background(.white, in: Circle()) }
+                    .buttonStyle(Soft()).padding(.trailing, 8).opacity(typed.isEmpty ? 0.45 : 1).disabled(typed.isEmpty).accessibilityLabel("Ask")
+            } else { Image(systemName: "keyboard").font(.title3).foregroundStyle(.white.opacity(0.75)).padding(.trailing, 22).accessibilityHidden(true) }
+        }.foregroundStyle(.white).tint(.white).glass(RoundedRectangle(cornerRadius: 32, style: .continuous)).contentShape(Rectangle()).onTapGesture { types = true }
+    }
+    private func askTyped() {
+        let question = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        types = false
+        guard !question.isEmpty else { return }
+        typed = ""
+        let known = LiveView.ready.contains { $0.question == question || $0.name == question }
+        if !known { asked = ([question] + own.filter { $0.lowercased() != question.lowercased() }).prefix(4).joined(separator: "\n") }
+        about(question, held)
+        held = nil
+    }
+    private var own: [String] { asked.split(separator: "\n").map(String.init) }
+
+    /// One tap asks. Your own newest ones stay here; hold one to remove it.
+    private static let ready: [(name: String, icon: String, question: String)] = [(name: "What's this?", icon: "sparkles", question: "What is this? Tell me what helps most."), ("Read it to me", "text.viewfinder", "Read me the words in this picture."),
+        ("Translate it", "character.bubble", "Translate the words in this picture into English."), ("How do I use it?", "wrench.and.screwdriver", "How do I use this? Short steps."), ("What does it cost?", "tag", "What does this usually cost? Look it up.")]
+    private var questions: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                quick(LiveView.ready[0].name, LiveView.ready[0].icon, LiveView.ready[0].question)
+                ForEach(own, id: \.self) { mine in
+                    quick(mine, "clock", mine).contextMenu { Button("Remove", systemImage: "trash") { asked = own.filter { $0 != mine }.joined(separator: "\n") } }
+                }
+                ForEach(LiveView.ready.dropFirst(), id: \.name) { quick($0.name, $0.icon, $0.question) }
+            }.padding(.horizontal, 16).padding(.vertical, 4)
+        }.scrollIndicators(.hidden).padding(.horizontal, -16).fixedSize(horizontal: false, vertical: true)
+    }
+    private func quick(_ name: String, _ icon: String, _ question: String) -> some View {
+        Button { let picture = held; held = nil; types = false; about(question, picture) } label: { Label(name, systemImage: icon).font(.small).lineLimit(1).frame(maxWidth: 240).fixedSize().padding(.horizontal, 18).padding(.vertical, 13).glass(Capsule()) }
+            .buttonStyle(Soft()).foregroundStyle(.white)
     }
 
     /// The whole answer, and it stays: until you close it or ask the next thing. A long one scrolls.

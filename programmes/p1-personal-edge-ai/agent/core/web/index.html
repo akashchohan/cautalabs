@@ -232,13 +232,16 @@
       <button id="view-large" class="icon" aria-label="Full screen" title="Full screen"><svg><use href="#i-large"/></svg></button>
       <button class="icon close" aria-label="Close the camera"><svg><use href="#i-close"/></svg></button>
     </div>
+    <form id="ask-view" autocomplete="off">
+      <div class="quick"></div>
+      <div class="line"><input maxlength="500" enterkeyhint="send" aria-label="Your question about the picture" placeholder="Ask anything about the picture"><button class="main" aria-label="Ask"><svg><use href="#i-send"/></svg></button></div>
+    </form>
     <div class="steer">
       <div id="stick" tabindex="0" role="application" aria-label="Turn the camera: drag the knob, or hold the arrow keys"><i></i><b></b></div>
       <div class="actions">
         <button data-move="centre">Centre</button>
         <button data-zoom="1">Zoom in</button><button data-zoom="-1">Zoom out</button>
         <button data-move="track" id="track" aria-pressed="false">Follow me</button>
-        <button id="ask-view" class="main">Ask what it sees</button>
         <p>Drag the knob: the further, the faster. Click in the picture to turn there, scroll on it to zoom. The live view goes only from your Pi to this screen.</p>
       </div>
     </div>
