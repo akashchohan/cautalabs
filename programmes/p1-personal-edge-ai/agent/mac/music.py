@@ -1,5 +1,5 @@
-"""Where songs and videos play: in Cauta's own computer (room/music.py), whose sound comes out of this Mac's speakers. So no
-window opens here, and it works with the screen locked. If that computer cannot, Cauta's own window on this Mac does it.
+"""The reserve when the owner's own Chrome cannot play a song: Cauta's own computer (room/music.py), whose sound comes out of
+this Mac's speakers, and then Cauta's own window here. In both YouTube stops after about a minute, because nobody is signed in.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ GONE = (OSError, ValueError, subprocess.SubprocessError)  # RoomError is a Value
 
 class Music:
     def __init__(self, here):
-        self.here = here  # Cauta's window on this Mac, for what the owner wants to watch
+        self.here = here  # Cauta's window on this Mac
         self.inside = True  # where the last one started. True at first: it may still play from before this program started
         self.latest = True  # did the last song start with Cauta, and not in the owner's own Chrome?
 
@@ -22,26 +22,20 @@ class Music:
         return room.guest({"do": "music", **job}, seconds)["text"]
 
     def do(self, job: dict) -> dict:
-        """Play these words. watch: on the Mac's screen."""
-        if not job.get("watch"):
-            try:
-                if room.state() == "not made" or (room.HOME / "closed").exists():  # closed: a file of the owner's is inside
-                    raise ValueError("not possible now")
-                room.start()
-                self.here.pause(only=True)
-                text = self._ask(50, action="play", words=job["words"])
-                self.inside = self.latest = True
-                return {"text": text}
-            except GONE as problem:
-                logging.warning("Cauta's computer did not play it: %s", problem)
+        try:
+            if room.state() == "not made" or (room.HOME / "closed").exists():  # closed: a file of the owner's is inside
+                raise ValueError("not possible now")
+            room.start()
+            self.here.pause(only=True)
+            text = self._ask(50, action="play", words=job["words"])
+            self.inside = self.latest = True
+            return {"text": text}
+        except GONE as problem:
+            logging.warning("Cauta's computer did not play it: %s", problem)
         self.pause(only=True)
         done = self.here.do({"action": "play", "words": job["words"]})
         self.inside, self.latest = False, True
         return done
-
-    def show(self) -> None:
-        if not self.inside:
-            self.here.show()
 
     def media(self, wish: str) -> str:
         """Play, pause, next, previous. Empty when there is nothing to do it with."""
@@ -73,6 +67,3 @@ class Music:
         except GONE:
             what = ""
         return f"MUSIC from your own computer, {what}" if what else ""
-
-    def plays(self) -> bool:
-        return " playing: " in f"{self.now()}"

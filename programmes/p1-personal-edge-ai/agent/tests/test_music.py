@@ -31,9 +31,6 @@ class Here:
     def volume(self, percent):
         return False
 
-    def show(self):
-        self.done.append("show")
-
 
 class MusicTest(unittest.TestCase):
     def setUp(self):
@@ -52,7 +49,6 @@ class MusicTest(unittest.TestCase):
 
     def test_a_song_plays_in_the_own_computer(self):
         self.assertEqual(self.music.do({"words": "a song"})["text"], "Playing it.")
-        self.music.show()
         self.assertEqual(self.here.done, ["pause"])  # no window on the Mac
         self.assertEqual(self.music.media("next"), "Done.")
         self.assertIn("playing: A song", self.music.now())
@@ -66,12 +62,6 @@ class MusicTest(unittest.TestCase):
         (self.folder / "closed").touch()
         self.assertEqual(self.music.do({"words": "a song"})["text"], "Here: a song")
         self.assertNotIn("play", [job["action"] for job in self.asked])
-
-    def test_what_they_want_to_watch_opens_on_the_mac(self):
-        self.music.do({"words": "a film", "watch": True})
-        self.music.show()
-        self.assertEqual(self.here.done, ["a film", "show"])
-        self.assertEqual(self.asked[-1]["wish"], "pause")  # the song in the own computer falls silent
 
 
 if __name__ == "__main__":

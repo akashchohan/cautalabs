@@ -12,7 +12,7 @@ from browser import Browser
 
 HOME = Path("/home/cauta")
 DOOR = HOME / ".music.sock"
-NOW = "(v => v ? `${v.paused ? 'paused' : 'playing'}: ${document.title.replace(/ - YouTube$/, '')}` : '')(document.querySelector('video'))"
+NOW = "(v => document.querySelector('.ytp-error')?.checkVisibility() ? `stopped by YouTube: ${document.title}` : v ? `${v.paused ? 'paused' : 'playing'}: ${document.title.replace(/ - YouTube$/, '')}` : '')(document.querySelector('video'))"
 # A small picture is enough where nobody looks, and it keeps the processor cool.
 brave = Browser("/usr/bin/brave-browser", HOME / ".config/cauta-music", ("--proxy-server=http://127.0.0.1:3128", "--window-size=700,560", "--window-position=20,40"))
 

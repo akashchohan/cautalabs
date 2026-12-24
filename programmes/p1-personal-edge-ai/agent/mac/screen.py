@@ -87,6 +87,8 @@ class Screen:
         self.profile = ""  # the owner's Chrome profile, set on Cauta's page
         self.profiles = {}  # whose Chrome window each one is
         self.player = ""  # the video Cauta started last
+        self.unseen = ""  # its tab, when it was started behind the locked screen
+        self.since, self.rests = 0.0, ""  # when that song began, and the address to go on with after a pause
         self.known, self.known_at = [], 0.0  # the displays, looked up again after a few seconds
 
     def do(self, job: dict) -> dict:
@@ -513,26 +515,20 @@ class Screen:
 
     # ---- Music and videos in the owner's browser ----
 
-    def play(self, words: str, watch: bool = False) -> str:
-        """The first YouTube result. One thing plays at a time. mac/music.py plays it, which needs no screen, so also while
-        the Mac is locked. watch: in a window on the screen. Without mac/music.py in the owner's own Chrome profile: there
-        a new video takes the tab of the old one."""
-        locked = is_locked()
-        if locked or self.music is not self.browser:
-            with self.lock:
-                try:
-                    self.stop_unseen() if locked else self._loud_chromes() and self.media("pause")
-                except (ValueError, OSError, subprocess.TimeoutExpired):
-                    pass  # the old song could not be reached; the new one still plays
-                done = self.music.do({"action": "play", "words": words, "watch": watch and not locked})["text"]
-                if not locked:
-                    self.music.show()
-                return done
+    def play(self, words: str) -> str:
+        """The first YouTube result, in the owner's own Chrome profile, where they are signed in: YouTube stops after a
+        minute in every window of Cauta's own (2026-12-24). A new video takes the tab of the old one."""
         address, title = player.find(words)
+        if is_locked():
+            with self.lock:
+                self.music.pause(only=True)
+                if self._play_unseen(address):
+                    return f"Playing {title} on YouTube, in their Chrome behind the locked screen."
+                return self.music.do({"action": "play", "words": words})["text"] + " YouTube stops it after about a minute there. Tell them so."
         with self.lock:
             self._ring()
-            self.browser.pause(only=True)
-            self.music.latest = False
+            self.music.pause(only=True)
+            self.music.latest, self.unseen = False, ""
             browser, pid = self._their_browser({"app": "chrome"})
             old = next(iter(self._playing(self._mine(pid))), None) if pid else None
             if old:
@@ -553,21 +549,74 @@ class Screen:
                     break
             return f"Playing {title} on YouTube{where}."
 
+    def _chromes(self) -> set[int]:
+        found = subprocess.run(["pgrep", "-x", "Google Chrome"], capture_output=True, text=True, timeout=5).stdout
+        return {int(pid) for pid in found.split()} - {self._own_pid()}
+
     def _loud_chromes(self) -> set[int]:
         """The owner's Chrome, if it makes a sound now. macOS lists who keeps the Mac awake by playing."""
-        found = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True, timeout=5).stdout
+        found = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True, errors="replace", timeout=5).stdout
         return {int(pid) for pid in re.findall(r'pid (\d+)\(Google Chrome\).*named: "Playing audio"', found)} - {self._own_pid()}
 
-    def stop_unseen(self) -> bool:
-        """Behind a locked screen no button in the owner's Chrome can be pressed. A song that Cauta itself started there is
-        stopped by leaving its page; Back brings it again. Whatever the owner opened is left alone."""
-        for pid in self._loud_chromes() if self.player else ():
-            for tab in tabs.ask("Google Chrome", pid):
-                if tab["address"].partition("&")[0] == self.player:
-                    tabs.ask("Google Chrome", pid, "go", tab, "https://www.youtube.com/")
-                    self.player = ""
+    # Behind a locked screen no button can be pressed, but macOS still opens addresses in a tab. So pause leaves the song's
+    # page, and going on opens it again at the same second.
+
+    def _play_unseen(self, address: str) -> bool:
+        """In the tab of Cauta's last song, or in a new one. True once the Mac really hears it."""
+        try:
+            pid = next(iter(self._chromes()), 0)
+            if not pid:
+                return False
+            before = tabs.ask("Google Chrome", pid)
+            if old := self._unseen_tab(before):
+                tabs.ask("Google Chrome", pid, "go", old, address)
+            else:
+                first = next((tab for tab in before if self.profile and self.profile in self.profiles.get(tab["id"], "")), before[0] if before else None)
+                tabs.ask("Google Chrome", pid, "new", first, address)
+                known = {tab["tab"] for tab in before}
+                self.unseen = next((tab["tab"] for tab in tabs.ask("Google Chrome", pid) if tab["tab"] not in known), "")
+            self.player, self.music.latest = address.partition("&")[0], False
+            for _ in range(24):
+                time.sleep(0.5)
+                if pid in self._loud_chromes():
+                    self.since, self.rests = time.time() - self._second(address), ""
                     return True
+            if new := self._unseen_tab(tabs.ask("Google Chrome", pid)):  # it stays silent: do not leave it behind
+                tabs.ask("Google Chrome", pid, "close", new)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            pass
+        self.unseen = ""
         return False
+
+    def _unseen_tab(self, all_tabs: list[dict]) -> dict | None:
+        """YouTube goes on to the next song by itself, so the tab is known by its number and not by its address."""
+        return next((tab for tab in all_tabs if tab["tab"] == self.unseen or tab["address"].partition("&")[0] == self.player), None)
+
+    @staticmethod
+    def _second(address: str) -> int:
+        return int(found[1]) if (found := re.search(r"[?&]t=(\d+)s", address)) else 0
+
+    def media_unseen(self, action: str) -> str:
+        """Pause and go on behind the locked screen. Empty when nothing of Cauta's is there."""
+        with self.lock:
+            if self.rests and action in ("play", "play_pause"):
+                return "It goes on." if self._play_unseen(self.rests) else ""
+            for pid in self._loud_chromes():
+                there = tabs.ask("Google Chrome", pid)
+                videos = self._playing(there)
+                tab = self._unseen_tab(there) or (videos[0] if len(videos) == 1 else None)  # theirs, if it can only be that one
+                if not tab:
+                    continue
+                if action == "next":
+                    return "Behind the locked screen there is no next button. Ask them which song to play instead."
+                if action in ("pause", "play_pause"):
+                    same = tab["address"].partition("&")[0] == self.player
+                    self.player = tab["address"].partition("&")[0]
+                    self.rests = f"{self.player}&t={max(0, int(time.time() - self.since)) if same else 0}s"
+                    tabs.ask("Google Chrome", pid, "go", tab, "https://www.youtube.com/")
+                    self.unseen = tab["tab"]
+                    return "Paused it."
+            return ""
 
     def _playing(self, all_tabs: list[dict]) -> list[dict]:
         """Tabs that can play something, the likeliest first: what Cauta started, what is showing, then the rest."""

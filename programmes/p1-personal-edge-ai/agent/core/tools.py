@@ -107,7 +107,7 @@ TOOLS = {
         "Control sound on the user's Mac: also skips or stops the song or video that plays in their browser, on any display, "
         "and chooses the microphone and speaker.",
         {
-            "action": ("string", "play, pause, next (skip), previous, mute, unmute, volume, microphone or speaker"),
+            "action": ("string", "play, pause, next (skip), previous, mute, unmute, louder, quieter, volume, microphone or speaker"),
             "percent": ("number", "for volume"),
             "words": ("string", "for microphone or speaker: the name of the one to use, such as AirPods, or webcam for the EMEET camera on the Pi. Empty tells which there are"),
         },
@@ -133,10 +133,7 @@ TOOLS = {
     ),
     "mac_play": (
         "Play music or a video for the user on their Mac's speakers, from YouTube. It takes the place of the one that plays now. Works while the Mac's screen is locked too.",
-        {
-            "words": ("string", "the song, artist, mood or video"),
-            "watch": ("boolean", "true only when they want to see it: a window opens on their screen. Without it, it plays from your own computer and nothing opens on the Mac"),
-        },
+        {"words": ("string", "the song, artist, mood or video")},
         ["words"],
     ),
     "iphone": (
@@ -297,10 +294,10 @@ class Refused(Exception):
     """The tool may not do this now. The message goes to the model."""
 
 
-async def play(mac: Link, words: str, watch: bool = False) -> str:
+async def play(mac: Link, words: str) -> str:
     """In the owner's own Chrome. A Mac that still runs older programs plays it in Cauta's window."""
     try:
-        return (await mac.ask({"do": "play", "words": words, "watch": watch}, 90))["text"]
+        return (await mac.ask({"do": "play", "words": words}, 90))["text"]
     except LinkError as error:
         if str(error) != "'play'":
             raise
@@ -637,9 +634,9 @@ class Tools(ToolServer):
         if not (known or self.full_control and (short or not self.wary)):
             await self._ask_owner("Open this page on your Mac?", address)
 
-    async def _mac_play(self, words: str, watch: bool = False) -> str:
+    async def _mac_play(self, words: str) -> str:
         await self._working(f"Finding {words}")
-        return await play(self.mac, words, watch is True)
+        return await play(self.mac, words)
 
     async def _browser(self, action: str, **details) -> str | list[dict]:
         job = {"do": "browser", "action": action, **{n: v for n, v in details.items() if n in BROWSER_DETAILS}}

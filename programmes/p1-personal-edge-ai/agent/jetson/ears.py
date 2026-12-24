@@ -61,6 +61,7 @@ SAME_VOICE, MAYBE_SAME = 0.3, 0.26
 # Through the glasses the owner reached only 0.28 and 0.33 in short sentences (2026-12-23). But the glasses know who speaks:
 # the Even app marks sound from the wearer, and a press of the ring says that the next sentence is meant for Cauta.
 WORN_VOICE, WORN_LEARNS = 0.22, 0.2
+ORDER_SECONDS = 8  # an order for the music is short
 CALLED_VOICE = 0.2  # enough for a sentence that calls Cauta by name. Then a stranger must know the name as well
 # While Cauta speaks, its own voice can come back through the microphone. So every 0.13 s the last 0.7 s are compared
 # with the owner. Measured: Cauta alone stays below 0.25 in 95% of the looks and below 0.37 in 99%; the owner talking over
@@ -74,6 +75,21 @@ TAIL_SECONDS = 0.2  # with its own sound taken out: how long the room rings on a
 ECHO_SECONDS, SILENT_SECONDS, LATEST_SECONDS = 0.4, 0.3, 1.6
 SURELY = 0.45  # this alike, a sentence also teaches how the owner sounds through today's microphone
 STOP = re.compile(r"\b(stop|wait|pause|shut up|be quiet|quiet|enough|hold on|never ?mind|cancel)\b", re.IGNORECASE)
+# Orders for the music that count whoever says them: over a singer no voice can be recognised, and they harm nobody.
+LITTLE = r"(?:(?:just )?(?:a )?(?:little|bit|lot)(?: bit)? )?"
+SONG = r"(?:the |this |that |my )?(?:song|music|video|track)"
+ORDERS = {
+    "volume down": re.compile(rf"\b(?:volume {LITTLE}(?:down|low|lower|less)|turn (?:the volume|{SONG}) {LITTLE}down|turn down (?:the volume|{SONG})|(?:lower|reduce|decrease) (?:the volume|volume|{SONG}))\b", re.IGNORECASE),
+    "volume up": re.compile(rf"\b(?:volume {LITTLE}(?:up|high|higher|more|loud|louder)|turn (?:the volume|{SONG}) {LITTLE}up|turn up (?:the volume|{SONG})|(?:raise|increase) (?:the volume|volume|{SONG}))\b", re.IGNORECASE),
+    "pause the song": re.compile(rf"\b(?:pause|stop) {SONG}\b", re.IGNORECASE),
+    "next song": re.compile(rf"\b(?:skip {SONG}|(?:play )?(?:the )?next (?:song|track|video))\b", re.IGNORECASE),
+}  # fmt: skip
+NAMED_ORDERS = {  # these are also in songs, so only right behind the name
+    "volume down": re.compile(rf"\bcauta\W+(?:please )?(?:(?:turn|make) it )?{LITTLE}(?:down|lower|quieter|softer)\b", re.IGNORECASE),
+    "volume up": re.compile(rf"\bcauta\W+(?:please )?(?:(?:turn|make) it )?{LITTLE}(?:up|louder)\b", re.IGNORECASE),
+    "pause the song": re.compile(r"\bcauta\W+(?:please )?(?:pause|stop)\b", re.IGNORECASE),
+    "next song": re.compile(r"\bcauta\W+(?:please )?(?:next|skip)\b", re.IGNORECASE),
+}
 SHORT = re.compile(r"(hey |ok |okay )?(cauta[ ,]*)?(stop|wait|pause|quiet|enough|cancel|yes|yeah|no|cauta)( it| that| please)?\W*", re.IGNORECASE)
 # It has never heard of Cauta and writes something close to it. These were collected from six voices.
 # Without "hey" in front, a word that also means something else counts only if a request follows.
@@ -257,6 +273,12 @@ def with_name(text: str) -> str:
     """Write "Cauta" where a model wrote something that only sounds like it."""
     text = NAME.sub(lambda m: f"{m[1]} Cauta".replace("Hay", "Hey") if m[1] else "Cauta", text)
     return AFTER_PAUSE.sub(r"\1Cauta", CALLS.sub(r"\1Hey Cauta", text))
+
+
+def order_in(text: str) -> str:
+    """The last order for the music in it, in the words the Pi knows."""
+    found = [(match.start(), order) for orders in (ORDERS, NAMED_ORDERS) for order, way in orders.items() for match in way.finditer(text)]
+    return max(found)[1] if found else ""
 
 
 def calls(text: str) -> bool:
@@ -503,7 +525,15 @@ class Listener:
             if stop or not (self.closed or self._is_someone_else()):
                 self.told = text
                 news.append({"partial": stop[0].strip() if stop else text})
+            elif not self.closed and not self.speaking and not self.worn and not self.later and (order := order_in(text)):
+                news += self._ordered(order)
         return news
+
+    def _ordered(self, order: str) -> list[dict]:
+        logging.info("Over the music: %s", order)
+        self._drop_reading()
+        self.stream, self.before = None, np.zeros(0, dtype=np.float32)
+        return [{"final": f"Hey Cauta, {order}", "alike": 0.0}]
 
     def done(self) -> list[dict]:
         """They pressed: what was said so far is the whole sentence, because a noisy place never gets quiet."""
@@ -675,6 +705,12 @@ class Listener:
             if unsure and not (facts["alike"] >= CALLED_VOICE and (self._own_call(text) or self._is_called(text, sound) or self._name_in(sound))):
                 where = f", glasses {self.roles}" if self.worn else ""
                 logging.info("Someone else spoke, alike %.2f, loudness %.4f%s", facts["alike"], np.sqrt(np.mean(sound**2)), where)
+                if not self.worn and self.models.reader and self._speech() < ORDER_SECONDS:  # the careful reader hears more over a song
+                    try:
+                        if order := order_in(with_name(self.models.reader.start(sound, self.names).result(timeout=READER_SECONDS))):
+                            return self._ordered(order)
+                    except Exception:
+                        pass  # too slow, or it failed
                 self._drop_reading()
                 return [{"other": True, "alike": facts["alike"]}]
         if self.models.reader and not self.learning:

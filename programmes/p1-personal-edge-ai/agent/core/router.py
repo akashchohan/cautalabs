@@ -72,6 +72,18 @@ SOUND = {
     "next track": "next",
     "previous song": "previous",
 }
+LITTLE = r"(?:(?:just )?(?:a )?(?:little|bit|lot)(?: bit)? )?"
+THIS = r"(?:the |this |that |my )?(?:volume|music|song|sound|video|it)"
+SOFTER = {
+    way: re.compile(
+        rf"(?:(?:can|could) you )?(?:(?:the )?volume {LITTLE}{words}|(?:turn|make|put) {THIS} {LITTLE}{words}|turn {verb} {THIS}|{LITTLE}{alone})"
+        r"(?: (?:just )?a (?:little|bit|lot)(?: bit)?)?(?: please)?"
+    )
+    for way, words, verb, alone in (
+        ("quieter", "(?:down|low|lower|quieter|softer|less loud)", "down", "(?:quieter|softer|less loud)"),
+        ("louder", "(?:up|high|higher|louder)", "up", "louder"),
+    )
+}
 
 
 # Windows and displays: "move the Finder to the other screen", "put Safari on the left half", "make this window bigger".
@@ -218,6 +230,8 @@ def route(text: str, lamps: tuple[str, ...] = ()) -> Route:
         return Route("mac", f"media {SOUND[tidy]}", "A quick sound command for the Mac")
     if volume := VOLUME.fullmatch(digits(tidy)):
         return Route("mac", f"volume {volume[1]}", "A quick sound command for the Mac")
+    if way := next((way for way, words in SOFTER.items() if words.fullmatch(tidy)), ""):
+        return Route("mac", f"media {way}", "A quick sound command for the Mac")
     if play := PLAY.fullmatch(tidy):
         return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")
     if screen := on_screen(tidy):

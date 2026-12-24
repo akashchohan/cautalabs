@@ -88,6 +88,11 @@ class RouterTest(unittest.TestCase):
             "pause the music": "media play_pause",
             "Hey, Cauta. Set the volume to thirty five percent.": "volume 35",
             "volume a hundred": "volume 100",
+            "Hey Cauta, volume down.": "media quieter",
+            "volume a little low": "media quieter",
+            "Turn it down a little.": "media quieter",
+            "turn up the music": "media louder",
+            "make it a bit louder please": "media louder",
         }.items():
             self.assertEqual((route(said).node, route(said).action), ("mac", action), said)
         self.assertEqual(route("open the letter from my bank and explain it to me in simple words").node, "model")

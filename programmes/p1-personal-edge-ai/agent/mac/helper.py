@@ -32,7 +32,7 @@ BRIDGE = "exec cauta/.venv/bin/python cauta/core/bridge.py .local/share/cauta/ma
 
 
 chrome = Browser()
-window = Browser(BRAVE, MUSIC) if os.path.exists(BRAVE) else chrome  # for what they want to watch
+window = Browser(BRAVE, MUSIC) if os.path.exists(BRAVE) else chrome
 music = Music(window)
 screen = Screen(chrome, music)
 
@@ -106,6 +106,9 @@ def media(action: str, percent: float | None = None, words: str = "") -> str:
             return in_players(asked)
         script(f"set volume output volume {asked}")
         return f"Volume is {loudness()}%."
+    if action in ("louder", "quieter"):
+        level = asked if loudness() is None else loudness()
+        return media("volume", level + (15 if action == "louder" else -15))
     if action in ("mute", "unmute"):
         if loudness() is None:
             return in_players(0 if action == "mute" else asked)
@@ -117,10 +120,10 @@ def media(action: str, percent: float | None = None, words: str = "") -> str:
     playing = [app for app in ("Spotify", "Music") if is_open(app) and script(f'tell application "{app}" to player state as string') == "playing"]
     if not playing:
         locked = is_locked()
+        if (locked or screen.rests and action in ("play", "play_pause")) and (done := screen.media_unseen(action)):
+            return done
         if (music.latest or locked) and (done := music.media(action)):
             return done
-        if locked and action in ("pause", "play_pause") and screen.stop_unseen():
-            return "Stopped it in their Chrome."
         if not locked and (done := screen.media(action)):
             return done
     for app in playing or ("Spotify", "Music"):
@@ -175,7 +178,7 @@ lender, ear, cable = webcam.Lender(), Ear(), Cable()
 ACTIONS = {
     "open": lambda job: open_it(job["target"]),
     "media": lambda job: media(job["action"], job.get("percent"), str(job.get("words") or "")),
-    "play": lambda job: screen.play(job["words"], bool(job.get("watch"))),
+    "play": lambda job: screen.play(job["words"]),
     "status": lambda job: status(),
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",

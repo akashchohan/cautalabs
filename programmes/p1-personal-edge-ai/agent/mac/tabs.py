@@ -29,9 +29,9 @@ CODE = """function run([name, pid, way, id, at, address]) {
   if (way === "switch") { show(t); return "[]"; }
   if (way === "go") { w.tabs[t].url = address; show(t); return "[]"; }
   windows.forEach((w, i) => {
-    const titles = safari ? w.tabs.name() : w.tabs.title(), links = w.tabs.url(), now = safari ? w.currentTab.index() : w.activeTabIndex(), b = w.bounds();
+    const titles = safari ? w.tabs.name() : w.tabs.title(), links = w.tabs.url(), now = safari ? w.currentTab.index() : w.activeTabIndex(), b = w.bounds(), ids = w.tabs.id();
     titles.forEach((title, t) => out.push({ number: out.length + 1, title: title || "", address: links[t] || "", front: t + 1 === now,
-      window: i + 1, id: String(w.id()), at: t + 1, name: w.name(), box: [b.x, b.y, b.width, b.height] }));
+      window: i + 1, id: String(w.id()), tab: String(ids[t]), at: t + 1, name: w.name(), box: [b.x, b.y, b.width, b.height] }));
   });
   return JSON.stringify(out);
 }"""

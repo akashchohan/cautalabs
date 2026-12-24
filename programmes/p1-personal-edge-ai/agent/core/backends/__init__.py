@@ -104,7 +104,7 @@ TOOLS_HELP = (
     "give its number. 'The third tab' counts in the window in front; 'the other screen' is the display they are not looking at. "
     "If the list and their words do not fit, look with screen see or a whole_picture of each display before you ask. Do things "
     "with the cursor where they can watch. Pages always open in their own Chrome profile, never in your own "
-    "window; that one is only for research you do alone. Songs and videos play with mac_play: from your own computer, in Brave without adverts, over the Mac's speakers. "
+    "window; that one is only for research you do alone. Songs and videos play with mac_play: on YouTube in their own Chrome, over the Mac's speakers. "
     "A locked or dark Mac still plays: mac_play and mac_media work without unlocking, so never ask them to unlock it for music. "
     "If the title found differs from what they said, name it: names are often misheard. "
     "You know the user from their memory files. When they mention something you do not know, search the "

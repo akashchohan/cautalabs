@@ -249,26 +249,45 @@ class ScreenTest(unittest.TestCase):
             self.assertEqual(done, [("new", 4, "https://bbc.com")])
 
     def test_music_plays_behind_a_locked_screen(self):
-        """No cursor and no look at the screen, or macOS refuses. A song Cauta started in the owner's Chrome falls silent."""
-        played, left = [], []
-        own = type("Own", (), {"process": None, "do": lambda self, job: played.append(job) or {"text": "Playing New song on YouTube."}})()
+        """No cursor and no look at the screen, or macOS refuses. The song still plays whole in the owner's own Chrome."""
+        reserve, chrome, loud = [], [{"tab": "1", "id": "a", "at": 1, "address": "https://mail.example", "front": False}], [True]
+        own = type("Own", (), {"process": None, "latest": True, "pause": lambda self, only: False, "do": lambda self, job: reserve.append(job["words"]) or {"text": "Playing it."}})()
         screen = Screen(own)
         screen._hands = lambda *a, **k: self.fail("the screen is locked")
-        screen.player = TABS[3]["address"].partition("&")[0]
-        told = 'pid 77(Google Chrome): [0x1] 00:01:00 NoIdleSleepAssertion named: "Playing audio"'
+        screen._chromes = lambda: {77}
+        screen._loud_chromes = lambda: {77} if loud[0] and any("watch" in tab["address"] for tab in chrome) else set()
 
         def ask(browser, pid=0, way="", tab=None, address=""):
-            left.extend([(pid, tab["number"], address)] if way else [])
-            return TABS
+            if way == "new":
+                chrome.append({"tab": str(len(chrome) + 1), "id": "a", "at": len(chrome) + 1, "address": address, "front": True})
+            elif way == "go":
+                next(one for one in chrome if one["tab"] == tab["tab"])["address"] = address
+            elif way == "close":
+                chrome.remove(tab)
+            return list(chrome)
 
-        with patch("screen.is_locked", lambda: True), patch("screen.tabs.ask", ask), patch("screen.subprocess.run", lambda *a, **k: type("Done", (), {"stdout": told})()):
-            self.assertIn("New song", screen.play("new song"))
-            self.assertEqual(played, [{"action": "play", "words": "new song", "watch": False}])
-            self.assertEqual(left, [(77, TABS[3]["number"], "https://www.youtube.com/")])
-            screen.play("new song", watch=True)
-            self.assertFalse(played.pop()["watch"])  # nobody can watch a locked screen
-            screen.player = "https://www.youtube.com/watch?v=other"
-            self.assertFalse(screen.stop_unseen())  # what the owner opened stays
+        find = lambda words: (f"https://www.youtube.com/watch?v={words}", words)
+        with patch("screen.is_locked", lambda: True), patch("screen.tabs.ask", ask), patch("screen.player.find", find), patch("screen.time.sleep"):
+            self.assertIn("behind the locked screen", screen.play("one"))
+            self.assertFalse(own.latest)
+            screen.since -= 40
+            self.assertEqual(screen.media_unseen("pause"), "Paused it.")
+            self.assertNotIn("watch", chrome[1]["address"])
+            self.assertEqual(screen.media_unseen("play_pause"), "It goes on.")
+            self.assertRegex(chrome[1]["address"], r"v=one&t=4\ds$")
+            self.assertEqual(screen.media_unseen("pause"), "Paused it.")
+            self.assertRegex(screen.rests, r"v=one&t=4\ds$")  # not from the start again
+            screen.media_unseen("play")
+            chrome[1]["address"] = "https://www.youtube.com/watch?v=next"  # YouTube went on by itself
+            screen.play("two")
+            self.assertEqual([tab["address"] for tab in chrome], ["https://mail.example", "https://www.youtube.com/watch?v=two"])
+            loud[0] = False
+            self.assertIn("about a minute", screen.play("three"))  # Chrome stays silent, so the reserve plays it
+            self.assertEqual((reserve, len(chrome)), (["three"], 1))
+            chrome[0]["address"] = "https://www.youtube.com/watch?v=theirs"
+            loud[0], screen.player, screen.unseen = True, "", ""
+            self.assertEqual(screen.media_unseen("pause"), "Paused it.")  # started before this program, or by the owner
+            self.assertTrue(screen.rests.endswith("v=theirs&t=0s"))
 
     def test_a_locked_screen_says_what_still_works(self):
         screen = Screen(None)
