@@ -12,7 +12,9 @@ Draft of 2026-12-24. Agreed by the author: one necklace, not two pieces, on thei
 | Behind the screen | The author's 1100 mAh battery, 30.5 x 44 x 9.4 mm, on a plate; vibration motor beside it | A day of use, if the goal below is reached |
 | Behind one ear, thin silicone wire | Bone-conduction pad, murmur sensor | Private reply, private command |
 
-The wire winds around the chain to the back of the neck, is held there by a small clip, and goes up as a spiral, so that the head turns freely. It must pull apart at the clip.
+The wire winds around the chain to the back of the neck, is held there by a small clip, and goes up as a spiral, so that the head turns freely. The pendant comes off a small holder on the chain (pegs and magnetic pins); chain, holder and ear wire stay on.
+
+No second ESP32: the reply goes over Bluetooth LE from the Cauta app, like the Cauta Ear in the other direction (`case/README.md`, with source). To build in N5.
 
 ## Rules
 

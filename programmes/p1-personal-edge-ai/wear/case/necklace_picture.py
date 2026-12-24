@@ -66,10 +66,10 @@ face = on_skin(M([[0., 90, low - 24]]), 1.0)[0]
 a_, b_ = on_skin(M([[0., 90, low - 4], [0., 90, low - 46]]), 1.0)
 up = (a_ - b_) / np.linalg.norm(a_ - b_); out = M([0, up[2], -up[1]])                         # the pendant lies flat on the chest
 def hang(p): return face + p[:, :1] * [1, 0, 0] + p[:, 1:2] * up + (k.DEEP - p[:, 2:3]) * out
-hole = hang(M([[9.0, k.TUNNEL_Y, k.TUNNEL_Z], [-9.0, k.TUNNEL_Y, k.TUNNEL_Z]]))
+hole = hang(M([[12.5, k.POGO_Y, k.TUNNEL_Z], [-12.5, k.POGO_Y, k.TUNNEL_Z]]))
 chains = []
 for L, h, s in ((right, hole[0], 1), (left, hole[1], -1)):
-    keep = L[:-8]; chains.append(np.concatenate([keep, curve([keep[-1], (keep[-1] * .5 + h * .5) + out * 2, h, h - [s * 9, 0, 0]], 2.0)[1:]]))
+    keep = L[:-8]; chains.append(np.concatenate([keep, curve([keep[-1], (keep[-1] * .5 + h * .5) + out * 2, h, h - [s * 12.5, 0, 0]], 2.0)[1:]]))
 
 def placed(mesh, to):
     pts, tris = mesh; q = to(pts)
@@ -80,7 +80,7 @@ def placed(mesh, to):
 SIDE = 1
 fine = lambda L: curve(L[::4], .8)
 up_chain = wound(fine(chains[0]), 1.7, 20)
-tip = k.ear_to_head(M([[0, m.MIC_Y - m.MIC[0] / 2 - 1, 2.1]]), SIDE)[0]
+tip = k.ear_to_head(M([[-4.5, k.MIC_AT[1] - 6, 3.4]]), SIDE)[0]
 start = right[0]
 way = on_skin(curve([start, start + [6, 6, 22], [34, -70, -78], [58, -38, -56], tip + [-3, -4, -8], tip], 1.0), 3.6)
 way[-10:] = np.linspace(way[-10], tip, 10)
@@ -96,17 +96,21 @@ def board(x, y, z):
 battery = (lambda x, y, z: m.round_both(m.rect(x, y, k.BAT[0] / 2, k.BAT[1] / 2, 1.5), m.between(z, 0, k.BAT[2]), 1.4), (-16, -23, 0), (16, 23, 9.6), .35)
 motor = (lambda x, y, z: m.round_both(m.hyp(y, z - 5) - 5, np.abs(x) - 1.5, .3), (-2, -6, -1), (2, 6, 11), .25)
 GLASS, PCB = part(glass), part((board, (-24, -24, 1), (24, 24, 12.6), .3))
-shell, plate, back, slim = (part('necklace_' + p) for p in ('shell', 'plate', 'back', 'slim_lid'))
+shell, plate, back, holder = (part('necklace_' + p) for p in ('shell', 'plate', 'back', 'holder'))
+PINS = part((lambda x, y, z: m.join(m.both(m.rect(x, y, k.POGO[0] / 2, k.POGO[1] / 2, .3), m.between(z, 0, k.POGO[2])), *(m.both(m.hyp(x - a, y) - .8, m.between(z, -.9, 1)) for a in (-3.8, -1.27, 1.27, 3.8))), (-8, -3, -1.5), (8, 3, 5), .16))
+PADS = part((lambda x, y, z: m.both(m.rect(x, y, k.POGO[0] / 2, k.POGO[1] / 2, .3), m.between(z, 0, k.POGO[2] + .02)), (-8, -3, -.5), (8, 3, 5), .2))
+at_holder, at_ring = (0, k.POGO_Y, k.HOLDER_Z - .02), (0, k.POGO_Y, m.SPLIT_Z - k.POGO[2])
 CAPS = part('button_caps')
 whole = lambda last: [(shell, O, WHITE, .25), (GLASS, O, DARK, .55)] + [(p, O, MINT, .2) for p in last]
 
 R0 = lambda mesh: placed(mesh, hang)
-ear = placed(part('ear_holder'), k.ear_to_head)
+ear = placed(part('ear_pod'), k.ear_to_head)
+hook = rope(k.ear_to_head(curve(M([[6.9, 6, 3.6], [7.2, 14, 3.8], [10, 20.5, 4.4], [15, 23, 5], [20.5, 21, 5.4], [23, 16, 5.6]]), .5)), .5)
 bone = placed(part((lambda x, y, z: m.round_both(m.rect(x, y, m.BONE[0] / 2, m.BONE[1] / 2, 2), m.between(z, 1.05, m.EAR_T + .4), .5), (-8, -11, 1), (8, 11, 10), .3)), k.ear_to_head)
 clipped = placed(part('nape_clip'), lambda p: clip + p * [1, 1, 1] @ M([[1, 0, 0], [0, .35, .94], [0, -.94, .35]]))
 B = part((body, (-156, -145, -348), (156, 122, 136), 2.2))
 scene = [(B, O, SKIN, .03), (rope(fine(chains[0]), .9), O, SILVER, .6), (rope(fine(chains[1]), .9), O, SILVER, .6), (rope(up_chain, .8), O, WIRE, .3), (rope(spiral, .75, 7), O, WIRE, .3),
-         (R0(shell), O, WHITE, .25), (R0(GLASS), O, DARK, .05), (R0(plate), O, MINT, .2), (R0(back), O, MINT, .2), (clipped, O, MINT, .2), (ear, O, MINT, .2), (bone, O, GREY, .2)]
+         (R0(shell), O, WHITE, .25), (R0(GLASS), O, DARK, .05), (R0(plate), O, MINT, .2), (R0(back), O, MINT, .2), (R0(holder), O, MINT, .2), (hook, O, WHITE, .4), (clipped, O, MINT, .2), (ear, O, MINT, .2), (bone, O, GREY, .2)]
 
 def view(yaw, pitch):                    # yaw 0 = from behind, 90 = from the right, 180 = from the front
     a, b = np.radians(yaw), np.radians(pitch)
@@ -117,15 +121,17 @@ img = canvas(((300, 480, 430), (840, 480, 430), (1450, 330, 330), (1450, 830, 36
 K = 1.6
 front = draw(img, scene, view(180, 2), (270, 420), K)
 rear = draw(img, scene, view(38, 6), (745, 420), K)
-big = draw(img, whole((plate, back)), turn(24, 12), (1235, 300), 4.6)
-sidev = draw(img, whole((plate, back)), turn(-90, 0), (1470, 300), 4.6)
-sides = draw(img, whole((slim,)), turn(-90, 0), (1690, 300), 4.6)
+everything = whole((plate, back)) + [(PADS, at_ring, BRASS, .3)]
+big = draw(img, everything + [(holder, O, MINT, .2)], turn(24, 12), (1195, 300), 4.4)
+sidev = draw(img, everything + [(holder, O, WHITE, .2)], turn(-90, 0), (1405, 300), 4.4)
+off = 17
+apart = draw(img, everything + [(holder, (0, 0, off), WHITE, .2), (PINS, (0, k.POGO_Y, k.HOLDER_Z + off), BRASS, .3)], turn(-128, 16), (1610, 315), 3.7)
 g = 34
 ex = draw(img, [(shell, O, WHITE, .25), (GLASS, (0, 0, -.8 * g), DARK, .55), (PCB, (0, 0, .7 * g), BOARD, .2), (plate, (0, 0, 1.5 * g), MINT, .2), (part(battery), (0, 0, k.SEAT + 2.4 * g), BRASS, .2),
-                (part(motor), (k.MOTOR_UP[0] - 4, k.MOTOR_UP[1] - 26, k.SEAT + 1.9 * g), GREY, .3), (back, (0, 0, 3.7 * g), MINT, .2)], turn(-52, 10), (1170, 850), 3.7)
+                (part(motor), (k.MOTOR_UP[0] - 4, k.MOTOR_UP[1] - 26, k.SEAT + 1.9 * g), GREY, .3), (back, (0, 0, 3.7 * g), MINT, .2), (PADS, at_ring, BRASS, .3)], turn(-52, 10), (1170, 850), 3.7)
 
 text(60, 66, 'Cauta necklace', 34, '#eafff5', 'start', 500)
-text(60, 98, 'One pendant on your own silver chain. The wire follows the chain to the back and goes up to one ear.', 19, '#8fb5a4', 'start')
+text(60, 98, 'The pendant clicks off a small holder on your own silver chain. A thin wire follows the chain to the back and goes up to one ear.', 19, '#8fb5a4', 'start')
 for to, frame in ((front, hang), (big, lambda p: p)):       # something on the screen
     o, ex_, ey = (to(frame(M([p], float))[0]) for p in ([0, 0, 0], [-1, 0, 0], [0, -1, 0]))
     ex_, ey = ex_ - o, ey - o
@@ -137,12 +143,13 @@ caption(745, 1090, 'From behind', 'the spiral stretches when you turn your head'
 note(front(hang(M([[-24.0, 0, 4]]))[0]), 410, 1000, 'pendant with the battery inside', 'middle', False)
 note(rear(clip), 560, 740, 'soft clip on the chain', 'middle', False)
 note(rear(way[len(way) // 2]), 900, 560, 'spiral wire', 'start')
-note(rear(k.ear_to_head(M([[0., 0, 4]]))[0]), 850, 190, 'bone pad, behind one ear', 'middle')
-caption(1235, 505, 'The pendant', f'{2 * m.R_OUT:.0f} mm wide')
-caption(1470, 505, 'Your battery', f'1100 mAh, {k.DEEP:.1f} mm thick')
-caption(1690, 505, 'Small battery', f'500 mAh, {k.BACK:.1f} mm thick')
+note(rear(k.ear_to_head(M([[0., 0, 4]]))[0]), 850, 190, 'bone pad and skin microphone, behind one ear', 'middle')
+caption(1195, 505, 'The pendant', f'{2 * m.R_OUT:.0f} mm wide')
+caption(1400, 505, 'From the side', f'{k.DEEP:.1f} mm thick')
+caption(1640, 505, 'Coming off', 'pegs carry it, magnets hold it')
+note(apart(M([0, k.POGO_Y, k.HOLDER_Z + off])), 1640, 130, 'holder, stays on the chain')
 caption(1450, 1090, 'What is inside', 'from the screen to the back')
-note(ex(M([0, 24, -.8 * g])), 1105, 660, 'glass'); note(ex(M([0, 31, 7])), 1230, 625, 'ring, chain goes through')
+note(ex(M([0, 24, -.8 * g])), 1105, 660, 'glass'); note(ex(M([0, 31, 7])), 1230, 625, 'ring')
 note(ex(M([0, 22, .7 * g + 8])), 1330, 660, 'board'); note(ex(M([-14, 20, 1.5 * g + 12])), 1420, 625, 'plate')
 note(ex(M([0, 22, k.SEAT + 2.4 * g + 5])), 1540, 660, 'your battery'); note(ex(M([0, 23, 3.7 * g + 18])), 1700, 650, 'back')
 note(ex(M([k.MOTOR_UP[0] - 4, k.MOTOR_UP[1] - 31, k.SEAT + 1.9 * g + 5])), 1480, 1020, 'vibration motor', up=False)

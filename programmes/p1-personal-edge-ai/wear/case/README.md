@@ -2,45 +2,57 @@
 
 ## The chosen design (2026-12-24): one pendant on the author's own silver chain
 
-Decided by the author: a necklace, as little as possible to see, battery behind the screen, a thin wire along the chain to the back and up to one ear. Nothing is printed yet.
+Decided by the author: a necklace, as little as possible to see, battery behind the screen, a thin wire along the chain to the back and up to one ear, and a pendant that comes off. Nothing is printed yet.
 
 ![Worn, from behind, and opened](necklace.png)
 
 | File | What | Material |
 | --- | --- | --- |
-| `necklace_shell.stl` | Ring around the screen. The chain goes through its top, and the ear wire comes out in there too | PETG |
+| `necklace_shell.stl` | Ring around the screen, with one half of the magnetic pins and two peg holes at the back of its top | PETG |
+| `necklace_holder.stl` | Stays on the chain, hidden behind the top of the pendant: two pegs, the other half of the pins, a way through for the chain, the ear wire | PETG |
+| `ear_pod.stl` | Bone pad and skin microphone, lies in the fold behind the ear. 8.5 mm thick, 35 high. A 1 mm clear wire, bent by hand over the ear, replaces the printed hook | TPU, skin colour |
 | `necklace_plate.stl` | Screwed to the board's three posts. Keeps the battery off the chips and holds board and ring together | PETG |
 | `necklace_back.stl` | Back for the author's 1100 mAh battery, clicks onto the plate | PETG |
 | `necklace_slim_lid.stl` | Instead of plate and back: for a small battery | PETG |
 | `nape_clip.stl` | Soft bead that holds the wire to the chain at the back of the neck | TPU |
-| `button_caps.stl`, `ear_holder.stl` | From the first version, unchanged | TPU |
+| `button_caps.stl` | From the first version, unchanged | TPU |
 | `necklace.py`, `necklace_picture.py` | All numbers and checks, and the picture. Python 3 with numpy, about 15 s | |
 
 | | Author's battery | Small battery (602530) |
 | --- | --- | --- |
 | Cell | 30.5 x 44 x 9.4 mm (label), 1100 mAh | 26 x 34 x 6.5 mm at most, 400 to 500 mAh [N1] |
-| Pendant, width x height x thickness | 51.9 x 57.0 x **23.6** mm, four corners stand out 2.3 behind the screen | 51.9 x 57.0 x **18.0** mm |
+| Pendant, width x height x thickness | 51.9 x 57.9 x **23.6** mm, four corners stand out 2.3 behind the screen | 51.9 x 57.9 x **18.0** mm (the holder then stands out 4 mm behind) |
 | Goal, 38 mA (estimate) | 24 h | 8 to 11 h |
 | Bluetooth streaming all the time (estimate) | 7 to 11 h | 3 to 5 h |
 
 The ring is the same for both, so the back can be changed later. The battery stands upright: lying across, the pendant would be about 2 mm thinner, but the battery would cover the board's antenna (the red part at the edge in [1], named an antenna by its look, not by a document).
 
-**Wire.** Calculated with assumed body sizes: from the back of the neck to the ear it is 137 mm at rest and 200 mm with the head turned 70 degrees away. So that piece is a spiral with at least 80 mm to spare. Along a 500 mm chain it needs about 280 mm more, wound loosely around it. Two cores are enough for the bone pad. Choose a silver-grey or skin-coloured wire. A pull-apart plug at the nape clip, because a wire at the neck must let go.
+**Wire.** Calculated with assumed body sizes: from the back of the neck to the ear it is 134 mm at rest and 196 mm with the head turned 70 degrees away. So that piece is a spiral with at least 80 mm to spare. Along a 500 mm chain it needs about 280 mm more, wound loosely around it. Four cores: two for the bone pad, two for the skin microphone. Choose a silver-grey or skin-coloured wire. A pull-apart plug at the nape clip, because a wire at the neck must let go.
 
-**Not solved.** The murmur sensor has its place in the ear holder, but no electronics yet: it needs a small amplifier or board and more cores. The two normal microphones sit in the pendant. The bone pad needs some pressure behind the ear, and a hook gives little. The G2 glasses use the same place over the ear.
+**Taking it off.** Pull the pendant 5 mm away from the chest and it is free; the chain, holder and ear wire stay on. The pegs carry the weight, the magnets only stop it from sliding forward. If something catches the pendant, it lets go. In the pocket it still shows, buzzes and listens badly; replies then come from the iPhone, because the ear wire stays on the chain.
+
+- The flat, sunken half of the pins belongs in the **pendant**, the half with the springs in the holder: only the pendant has power, and keys or coins in a pocket must not touch it.
+- Only the four sound wires go over the pins. Never the battery.
+- The two wires of the bone pad come from an amplifier that drives both: neither may touch ground or the silver chain. The amplifier stays off when Cauta does not speak.
+- How strongly the magnets hold is not known. Test by shaking it over a bed first.
+
+**Bluetooth: no second ESP32.** The board's ESP32-S3 has Bluetooth LE only, so it cannot be a normal headset for the iPhone [N3]. Cauta does not need that: the Cauta app already receives a microphone's sound over Bluetooth LE from the Cauta Ear (8 KB a second), and the reply can go back the same way. That way back is not built yet. An ESP32 DevKit would only add music and calls from other apps; it is about 55 x 28 mm, needs its own power, and does not fit. It stays useful on the desk to try the bone pad.
+
+**Not solved.** The skin microphone has its place in the ear pod, but no electronics yet: it needs a small amplifier, and there is no proof yet that a sensor on such a long wire is quiet enough. The two normal microphones sit in the pendant. The bone pad needs some pressure behind the ear, and a hook gives little. The G2 glasses use the same place over the ear.
 
 ### Building it with the 1100 mAh battery
 
-1. **The plug does not fit.** The battery has a JST-PH plug (2.0 mm), the board an MX1.25 socket [N2]. Never cut both battery wires at once, never force it. Solder a short lead with a JST-PH socket to the two BAT pins, before the battery is connected. The pair has its place beside the battery.
+1. **The plug does not fit.** The battery has a JST-PH plug (2.0 mm), the board an MX1.25 socket [N2]. Never cut both battery wires at once, never force it. The author has a converter. If its MX1.25 plug, pushed in, ends at most 12.4 mm behind the front of the glass, it fits as it is. If it is higher, either the battery sits higher too (about 25 mm instead of 23.6 for a plug of 14 mm: raise `SEAT`), or the converter's wires are soldered to the BAT pins. The JST-PH pair has its place beside the battery.
 2. **Plus and minus.** Wire colours are not a rule. Find + and - printed beside BAT on the board, measure the battery's plug with a meter, and compare, before the first connection.
 3. Check that the battery has a protection circuit (a small strip under the yellow tape). Without one, do not use it.
 4. Board into the ring from the screen side, plate from behind, three countersunk M2 x 5 screws. Battery onto the plate with one strip of thin tape, not squeezed. Motor on its edge into the slot at the side. Click the back on.
-5. Put a strip of tape inside the chain opening if the chain can touch anything that carries current. Not worn while charging.
+5. Holder: press the pins in, solder the ear wire, cover the joints, thread the chain. Measure with a meter that no contact touches the chain. Not worn while charging.
 
-Measure first: thickness of the chain and of the small ring at its end (must pass 4.8 x 4.2 mm, the clasp need not), the plug pair (assumed 5.8 x 13.5 x 6), the motor (assumed 10 x 3), the wire (assumed 1.6). Weight, estimated: about 60 g. Check that the chain and its clasp are strong enough.
+Measure first: thickness of the chain and of the small ring at its end (must pass 4.8 x 4.2 mm, the clasp need not), one half of the magnetic pins (assumed 15 x 5 x 4.5), the bone pad, the plug pair (assumed 5.8 x 13.5 x 6), the motor (assumed 10 x 3), the wire (assumed 1.6). Weight, estimated: about 60 g. Check that the chain and its clasp are strong enough.
 
 [N1] Datasheet LP602530T: https://cdn.hackaday.io/files/1910878175466208/DataSheet-LP602530T-500W.pdf
 [N2] https://www.waveshare.com/product/esp32-s3-touch-amoled-1.75.htm
+[N3] https://docs.espressif.com/projects/esp-adf/en/latest/solution-center/bluetooth-audio.html
 
 ---
 
