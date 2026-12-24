@@ -171,16 +171,27 @@ class Light:
             done = f"The light is {'on' if now.get('is_on') else 'off'}."
         fine(answer)
         if answer is not None:
-            self._check(bulb, on is not False)
+            self._check(bulb, on is not False, None if on is False else shade)
         return done
 
-    def _check(self, bulb, on: bool) -> None:
-        """Say "off" only when it is off: on an open line an answer can belong to an earlier question."""
+    def _check(self, bulb, on: bool, shade: tuple | float | None) -> None:
+        """Say "off" only when it is off: on an open line an answer can belong to an earlier question. From white to a
+        colour it also says the old one for a moment, and the page would jump back to it."""
         for _ in range(LOOKS):
-            if fine(bulb.status()).get("dps", {}).get(str(bulb.dpset["switch"])) is on:
+            switched = fine(bulb.status()).get("dps", {}).get(str(bulb.dpset["switch"])) is on
+            if switched and (shade is None or self._shows(bulb, shade)):
                 return
             time.sleep(0.05)
+        if switched:
+            return  # it obeyed, and the colour comes a little later
         raise LineError("it did not change")
+
+    def _shows(self, bulb, shade: tuple | float) -> bool:
+        now = fine(bulb.state())
+        if not isinstance(shade, tuple):
+            return now.get("mode") == "white" and abs(bulb.get_colourtemp_percentage(now) - shade) < 3
+        apart = abs(bulb.colour_hsv(now)[0] - shade[0]) if now.get("mode") == "colour" else 1
+        return min(apart, 1 - apart) < 0.02 and now.get("mode") == "colour"
 
 
 def ask_tuya(cloud: str, project: str, secret: str, path: str, token: str = "") -> dict | list:
