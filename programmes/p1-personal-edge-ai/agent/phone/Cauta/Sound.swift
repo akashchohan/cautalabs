@@ -106,7 +106,7 @@ final class Sound: @unchecked Sendable {
     private func run() throws {
         #if targetEnvironment(simulator)
         pretend?.cancel()
-        pretend = Pretend.microphone { [weak self] piece, loud in self?.phone(piece, loud) }
+        pretend = Pretend.microphone { [weak self] piece, loud in if Pretend.ear { Mix.shared.ear(piece) } else { self?.phone(piece, loud) } }
         engine.mainMixerNode.outputVolume = 0 // the simulator is for looking; it must not talk in the room
         #else
         let microphone = engine.inputNode, pack = Packer { [weak self] piece, loud in self?.phone(piece, loud) }

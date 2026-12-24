@@ -1,5 +1,6 @@
 // What Cauta does on this phone: listen, ask the Pi, speak the answer. It goes on with the phone locked.
 import ActivityKit
+import AVFoundation
 import Foundation
 import Observation
 import UIKit
@@ -52,7 +53,10 @@ final class Cauta {
     private(set) var playing = 0 // sentences still to be heard
     private var cloud = false
     /// Go on listening for "Cauta" after a quiet minute, also with the phone locked.
-    var stays: Bool { didSet { UserDefaults.standard.set(stays, forKey: "stays") } }
+    var stays: Bool { didSet {
+        UserDefaults.standard.set(stays, forKey: "stays")
+        if stays { Task { await waitForName() } } else if waiting { endTalk() }
+    } }
 
     /// Answers are only written, on the glasses and here: nothing is said aloud.
     var onGlasses = UserDefaults.standard.bool(forKey: "glasses") { didSet { UserDefaults.standard.set(onGlasses, forKey: "glasses"); if onGlasses { hush() } } }
@@ -101,6 +105,7 @@ final class Cauta {
         stays = UserDefaults.standard.object(forKey: "stays") as? Bool ?? true
         if signedIn { turns = Kept.read() } // the last talk is there at once, before the Pi answers
         sound.onPiece = { [gate, weak self] piece, loud in
+            Level.shared.hear(gate.muted ? 0 : loud, ear: !Mix.shared.takesPhone)
             switch gate.send(piece, loud) {
             case .talk: Task { @MainActor in self?.heardSound(loud) }
             case .someoneSpeaks: Task { @MainActor in self?.someoneSpeaks() }
@@ -248,6 +253,32 @@ final class Cauta {
         Live.shared.begin(mood.rawValue, note)
     }
 
+    /// The app is open, so it listens for its name without a tap. Only if you allowed the microphone before.
+    func waitForName() async {
+        guard stays, signedIn, !listens, !starting, !Talks.shared.going, !batteryIsLow, AVAudioApplication.shared.recordPermission == .granted else { return }
+        starting = true
+        defer { starting = false }
+        do { try await sound.start(calm: true) } catch { return } // in a call, for example. The ring still works
+        guard starting else { return sound.stop() }
+        listens = true
+        waiting = true
+        muted = false
+        gate.muted = false
+        gate.saving = true
+        Mix.shared.rest(true)
+        watchClock()
+        setNote("Say “Hey Cauta”")
+        Live.shared.begin(mood.rawValue, note)
+        if talking { await beginTalk() } // you tapped the ring meanwhile
+    }
+
+    /// The End button: back to waiting for the name. If you muted it, or want no waiting, the microphone goes off.
+    func closeTalk() {
+        guard stays, !muted else { return endTalk() }
+        rest()
+        talking = false
+    }
+
     func endTalk() {
         gate.text("free")
         hush()
@@ -331,7 +362,7 @@ final class Cauta {
     private func paused(_ paused: Bool) {
         guard listens else { return }
         if paused { hush() }
-        setNote(paused ? "iOS needs the microphone elsewhere" : waiting ? "Say “Cauta”" : "Listening")
+        setNote(paused ? "iOS needs the microphone elsewhere" : waiting ? "Say “Hey Cauta”" : "Listening")
     }
 
     /// While it waits for its name there is no line to the Pi, until somebody near the phone speaks.
@@ -491,7 +522,7 @@ final class Cauta {
         gate.saving = true
         since = UIDevice.current.batteryState == .unplugged ? (UIDevice.current.batteryLevel, .now) : nil
         if UIApplication.shared.applicationState == .background { news(false) }
-        setNote("Say “Cauta”")
+        setNote("Say “Hey Cauta”")
     }
 
     private func stopForBattery() {
@@ -616,7 +647,7 @@ final class Cauta {
             rest()
             return
         }
-        setNote(ignored ? "That wasn't for me" : listens ? (waiting ? "Say “Cauta”" : "Listening") : "Ready")
+        setNote(ignored ? "That wasn't for me" : listens ? (waiting ? "Say “Hey Cauta”" : "Listening") : "Ready")
         await Reminders.sync(with: pi)
     }
 
@@ -712,7 +743,7 @@ final class Cauta {
         #endif
         note = words; show()
     }
-    private func show() { tellMood(); if listens { Live.shared.show(mood.rawValue, waiting ? "Say “Cauta”" : state, playing > 0 ? tells : hears) } }
+    private func show() { tellMood(); if listens { Live.shared.show(mood.rawValue, waiting ? "Say “Hey Cauta”" : state, playing > 0 ? tells : hears) } }
 
     /// The ears must know when Cauta speaks, above all with a copy of your voice.
     private func tellMood() {

@@ -6,6 +6,8 @@ import Foundation
 
 enum Pretend {
     static let folder = URL(filePath: "/tmp/cauta-pretend")
+    /// With a file named "ear" there, the sound comes as if from the Cauta Ear.
+    static var ear: Bool { FileManager.default.fileExists(atPath: folder.appending(path: "ear").path) }
     private static func date(_ file: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date }
 
     /// Quiet noise, and what is in say.raw (16,000 whole numbers a second) each time that file is written anew.

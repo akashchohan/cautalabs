@@ -221,6 +221,7 @@ struct Home: View {
     private var bottom: some View {
         VStack(spacing: 12) {
             if let question = cauta.question { Ask(question: question) }
+            if cauta.listens { Hearing().transition(.opacity) }
             HStack(alignment: .bottom, spacing: 2) {
                 Button { typing = false; cauta.looking = true } label: { Image(systemName: "camera.fill").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(Soft()).foregroundStyle(Color.soft).padding(.vertical, 7).padding(.leading, 7).accessibilityLabel("Live camera")
                 TextField("Ask Cauta", text: $text, prompt: Text("Ask Cauta").foregroundStyle(Color.soft), axis: .vertical).font(.read).lineLimit(1...6).focused($typing).padding(.vertical, 15)
@@ -431,13 +432,14 @@ struct TalkView: View {
                 Spacer(minLength: 0)
                 Button { Task { await cauta.pressRing() } } label: { Ring(mood: cauta.mood, loud: cauta.loud).matchedGeometryEffect(id: "ring", in: space).frame(maxWidth: 380) }.buttonStyle(Soft()).accessibilityLabel("Interrupt")
                 state
+                if cauta.listens { Hearing().padding(.horizontal, 26).padding(.top, 20) }
                 words
                 Spacer(minLength: 0)
                 if let question = cauta.question { Ask(question: question).padding(.horizontal, 18).padding(.bottom, 14) }
                 HStack(spacing: 30) {
                     big(cauta.muted ? "mic.slash.fill" : "mic.fill", cauta.muted ? "Unmute" : "Mute", cauta.muted ? .orange : .primary) { cauta.toggleMute() }
                     big("camera.fill", "Look", .primary) { cauta.talking = false; cauta.looking = true }
-                    big("xmark", "End", .red) { cauta.endTalk() }
+                    big("xmark", "End", .red) { cauta.closeTalk() }
                 }.padding(.bottom, 22)
         }
     }

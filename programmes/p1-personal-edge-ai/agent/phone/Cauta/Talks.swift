@@ -110,6 +110,7 @@ final class Talks {
         (name, loud, partial) = ("", 0, "")
         Live.shared.end()
         send()
+        if UIApplication.shared.applicationState == .active { Task { try? await Task.sleep(for: .seconds(1)); await Cauta.shared.waitForName() } }
     }
 
     static func clock(_ seconds: Double) -> String { Duration.seconds(seconds).formatted(seconds >= 3600 ? .time(pattern: .hourMinuteSecond) : .time(pattern: .minuteSecond(padMinuteToLength: 2))) }

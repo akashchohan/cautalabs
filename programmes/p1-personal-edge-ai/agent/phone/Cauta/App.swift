@@ -25,7 +25,8 @@ struct CautaApp: App {
             #if PROBE
             Probe.say("app \(now)"); if now == .active { Probe.shared.begin() }
             #endif
-            if now == .active { Talks.shared.send(); Task { await cauta.open() } }
+            Level.shared.seen = now == .active
+            if now == .active { Talks.shared.send(); Task { await cauta.open() }; Task { await cauta.waitForName() } }
             if now == .background { // fetch new reminders now and then, whenever iOS allows it
                 let later = BGAppRefreshTaskRequest(identifier: "refresh")
                 later.earliestBeginDate = .now + 1800
