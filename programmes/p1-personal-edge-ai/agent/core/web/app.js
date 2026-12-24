@@ -2366,7 +2366,7 @@ byId("test").addEventListener("close", () => { testing?.(null); testing = null; 
 /* ---- Cauta's own computer ---- */
 
 const STATES = { waiting: "Waiting", working: "Working", asks: "Asks you", done: "Done", failed: "Did not work", stopped: "Stopped" };
-let own = null, looking = 0;
+let own = null, looking = 0, switching = ""; // what it is doing while it goes on, off or back
 const post = (path, words = {}) => ask(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(words) }).then(reply => reply.json());
 
 async function showOwn() {
@@ -2375,9 +2375,9 @@ async function showOwn() {
   own = await ask("/own").then(reply => reply.json()).catch(() => own);
   if (own) {
     const on = own.text === "running", busy = own.jobs.some(job => ["working", "asks"].includes(job.state));
-    byId("own-note").textContent = !on ? (own.text === "away" ? "Your Mac is not connected, and the computer lives there." : "It is off. It switches on by itself for a job.")
+    byId("own-note").textContent = switching ? switching : !on ? (own.text === "away" ? "Your Mac is not connected, and the computer lives there." : "It is off. It switches on by itself for a job.")
       : own.ready ? "This is its screen now." : `Setting itself up: ${own.note}`;
-    byId("own-on").hidden = on || own.text === "away"; byId("own-off").hidden = !on; byId("own-off").disabled = byId("own-back").disabled = busy;
+    byId("own-on").disabled = Boolean(switching); byId("own-on").hidden = on || own.text === "away"; byId("own-off").hidden = !on; byId("own-off").disabled = byId("own-back").disabled = busy || Boolean(switching);
     byId("own-back").hidden = !own.copies?.length;
     if (on && own.ready) await seeOwn(); else byId("own-picture").hidden = true;
     const typed = byId("own-jobs").contains(document.activeElement);
@@ -2551,17 +2551,26 @@ new ResizeObserver(() => { // the chat ends above it
 }).observe(byId("work"));
 ask("/own/jobs").then(reply => reply.json()).then(jobs => showWork(jobs.find(job => ["working", "asks"].includes(job.state)))).catch(() => {});
 byId("open-own").addEventListener("click", () => { byId("own").showModal(); showOwn(); });
+async function switchOwn(what, words, more) {
+  if (switching) return;
+  byId("own-note").textContent = switching = words;
+  const problem = await post(`/own/${what}`, more).then(() => "", error => error.message);
+  switching = problem && `That did not work: ${problem}`;
+  await showOwn();
+  if (problem) setTimeout(() => { switching = ""; }, 8000); // long enough to read it
+}
 byId("own-form").addEventListener("submit", event => {
   event.preventDefault();
   const box = byId("own-words"), text = box.value.trim();
   if (text) { box.value = ""; post("/own/jobs", { text }).catch(() => { box.value = text; }).finally(showOwn); }
+  else if (own?.text === "off") switchOwn("start", "Switching on… this takes a few seconds."); // “Do it” without a job: then you want the computer itself
+  else box.focus();
 });
-byId("own-on").addEventListener("click", () => { byId("own-note").textContent = "Switching on…"; post("/own/start").catch(error => { byId("own-note").textContent = error.message; }).finally(showOwn); });
-byId("own-off").addEventListener("click", () => { byId("own-note").textContent = "Switching off…"; post("/own/stop").catch(() => {}).finally(showOwn); });
+byId("own-on").addEventListener("click", () => switchOwn("start", "Switching on… this takes a few seconds."));
+byId("own-off").addEventListener("click", () => switchOwn("stop", "Switching off…"));
 byId("own-back").addEventListener("click", () => {
   const name = own.copies.at(-1);
   if (confirm(`Put Cauta's computer back to its copy “${name}”? What it made there since then is gone. Your chats, its skills and the files it gave you stay.`)) {
-    byId("own-note").textContent = "Going back…";
-    post("/own/back", { name }).catch(error => { byId("own-note").textContent = error.message; }).finally(showOwn);
+    switchOwn("back", "Going back…", { name });
   }
 });
