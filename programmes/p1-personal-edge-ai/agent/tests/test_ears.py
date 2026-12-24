@@ -177,6 +177,14 @@ class HindiTest(unittest.TestCase):
         self.assertEqual(self.english("हे काउटा, लाइट बंद कर दो"), "Hey Cauta, Turn off the light.")
         self.assertEqual(self.asked[-1], "लाइट बंद कर दो")
 
+    def test_your_own_words_go_along_with_the_english(self):
+        listener = ears.Listener.__new__(ears.Listener)
+        listener.models, listener.native = SimpleNamespace(english=self.english), ""
+        self.assertEqual((listener._in_english("Stop."), listener.native), ("Stop.", ""))
+        self.assertEqual((listener._in_english("रुको"), listener.native), ("Stop.", ""))
+        self.english._ask = lambda text: "Stay in view."
+        self.assertEqual((listener._in_english("तुम नजर में रहो"), listener.native), ("Stay in view.", "तुम नजर में रहो"))
+
     def test_off_never_becomes_on(self):
         self.english._ask = lambda text: self.asked.append(text) or "Turn on the light."
         self.assertEqual(self.english("Light, ban kardo."), "Light, ban kardo.")

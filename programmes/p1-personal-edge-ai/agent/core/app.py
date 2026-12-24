@@ -517,7 +517,7 @@ async def add_command(request: web.Request) -> web.Response:
             pass  # the page was closed; finish anyway, so the answer is still saved
 
     await send({"type": "started", "id": command_id, "node": decision.node})
-    who, result = await carry_out(request.app, command_id, AGAIN_PLEASE + text if again else text, decision, send, cut, overheard, page, picture)
+    who, result = await carry_out(request.app, command_id, AGAIN_PLEASE + text if again else text, decision, send, cut, overheard, page, picture, native_note(said, text))
     if again and store.get(command_id)["steps"][-1]["name"] == "whole answer":
         store.forget(again)  # the new answer takes the place of the old one
     if who == "ignored":  # it was not meant for Cauta, so nothing of it is kept
@@ -540,7 +540,7 @@ async def add_command(request: web.Request) -> web.Response:
 
 async def carry_out(
     app: web.Application, command_id: int, text: str, decision: Route, send: Send, cut: str = "", overheard: int | None = None,
-    page: str = "", picture: bytes = b"",
+    page: str = "", picture: bytes = b"", native: str = "",
 ) -> tuple[str, str]:  # fmt: skip
     """Do what the router decided. Returns who did it and what to show."""
     if decision.node == "pi":
@@ -562,7 +562,7 @@ async def carry_out(
             result = await use_mac(app[MAC], decision.action)
         except LinkError as error:
             if decision.action.startswith("open ") and app[MAC].connected:  # not an app: let a model try
-                return await ask_model(app, command_id, text, False, send, cut, overheard, page)
+                return await ask_model(app, command_id, text, False, send, cut, overheard, page, native=native)
             return "mac", str(error)
         app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
         return "mac", result
@@ -585,7 +585,7 @@ async def carry_out(
         except CameraError as error:
             return "camera", str(error)
     if decision.node == "model":
-        return await ask_model(app, command_id, text, decision.action == "see", send, cut, overheard, page, picture)
+        return await ask_model(app, command_id, text, decision.action == "see", send, cut, overheard, page, picture, native)
     return "none", decision.reason
 
 
@@ -795,7 +795,7 @@ async def send_photo(photo: bytes, send: Send) -> None:
 
 async def ask_model(
     app: web.Application, command_id: int, text: str, with_photo: bool, send: Send, cut: str = "", overheard: int | None = None,
-    page: str = "", picture: bytes = b"",
+    page: str = "", picture: bytes = b"", native: str = "",
 ) -> tuple[str, str]:  # fmt: skip
     store = app[STORE]
     choice = choose(
@@ -857,7 +857,7 @@ async def ask_model(
         before = catch_up(store, who)
         if FROM_THERE in before:
             tools.saw_web()  # it may hold words from websites
-        question = before + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{text}"
+        question = before + f"({clock()}) {'(quick start) ' if choice.may_hand_over else ''}{tabs}({manner(store)}) {overheard_note(overheard)}{heard}{native}{text}"
         if known != version:
             days = "" if known else app[DIARY].recent()
             question = memory.briefing(new_conversation=not known, before=ending_before(store), days=days) + question
@@ -947,6 +947,18 @@ AGAIN_PLEASE = (
     "(I pressed “Again”: your last answer did not suit me. Answer the same message afresh, in a clearly different and "
     "better way. Do not mention this, and do not repeat actions you already did.) "
 )
+
+
+def native_note(said: dict, text: str) -> str:
+    """Their own Hindi words. "Tum nazar mein raho" is a song, but in English it is only "stay in view"."""
+    if not said.get("native") or not text.endswith(said["text"]):
+        return ""
+    return (
+        f"(Their own words were Hindi or Punjabi: “{said['native'][:500]}”. What follows this note is a small machine's translation, "
+        "which is often wrong, so go by their own words. While music is on or was just talked about, a few such words that are "
+        "no clear order are most likely a song's title or first line, perhaps misheard by a letter: play it, and search with "
+        "their own words in English letters, never with the translation. Answer in English. Do not mention this note.) "
+    )
 
 
 def overheard_note(seconds: int | None) -> str:
@@ -1356,7 +1368,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                     if through["now"] == EAR:
                         recordings.learn_more(voice, ear=True)
                 said = request.app[LAST_SAID]
-                said.update(text=message["final"], sound=sound.cut(message.pop("from", 0), message.pop("to", 0)))
+                said.update(text=message["final"], native=message.pop("native", ""), sound=sound.cut(message.pop("from", 0), message.pop("to", 0)))
             await line.send_json({name: value for name, value in message.items() if name != "id"})
             if "error" in message:
                 await line.close()

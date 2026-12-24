@@ -133,7 +133,7 @@ TOOLS = {
     ),
     "mac_play": (
         "Play music or a video for the user on their Mac's speakers, from YouTube. It takes the place of the one that plays now. Works while the Mac's screen is locked too.",
-        {"words": ("string", "the song, artist, mood or video")},
+        {"words": ("string", "the song, artist, mood or video. A song's name as they said it, never translated")},
         ["words"],
     ),
     "iphone": (

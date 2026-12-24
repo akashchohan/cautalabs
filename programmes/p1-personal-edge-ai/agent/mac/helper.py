@@ -133,7 +133,7 @@ def media(action: str, percent: float | None = None, words: str = "") -> str:
     if action in ("play_pause", "pause") and any([one.pause(only=action == "pause") for one in {chrome, music}]):
         return "Done in Cauta's browser."
     if action in ("next", "previous"):
-        return f"What is open has no {action} one. Play something else instead."
+        return f"What is open has no {action} one. Play something like it instead, by the same singer or close to what they had on."
     if is_locked():
         return "Cauta plays nothing now. Something the user opened in their own Chrome can only be paused with the screen unlocked, but its volume can be changed."
     return "Nothing is open that plays music or a video."

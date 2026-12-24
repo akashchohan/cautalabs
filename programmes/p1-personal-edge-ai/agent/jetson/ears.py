@@ -750,7 +750,10 @@ class Listener:
             return False
 
     def _in_english(self, text: str) -> str:
-        return self.models.english(text) if self.models.english and HINDI.search(text) else text
+        english = self.models.english(text) if self.models.english and HINDI.search(text) else text
+        if english != text and not HINDI_STOP.fullmatch(text):
+            self.native = text
+        return english
 
     def _finish(self) -> list[dict]:
         if not self.testing or self.stream is None:
@@ -771,6 +774,7 @@ class Listener:
         self.stream.accept_waveform(RATE, FLUSH)
         self.stream.input_finished()
         text, sound = self._read(), self._sound()
+        self.native = ""  # your own words, if they were Hindi: a song's name must not be translated
         self.stream, self.before = None, np.zeros(0, dtype=np.float32)
         if self.later:
             self._line(text, sound)
@@ -834,6 +838,8 @@ class Listener:
                 logging.info("Short, and not its name: %s", text)  # only on this machine, to learn how the name is misheard
         took, loud = (time.perf_counter() - start) * 1000, np.sqrt(np.mean(sound**2))
         logging.info("Finished a sentence in %.0f ms, alike %s, loudness %.4f%s", took, facts.get("alike"), loud, f", glasses {self.roles}" if self.worn else "")
+        if self.native:
+            facts["native"] = self.native
         return [{"final": text, **facts}]
 
 

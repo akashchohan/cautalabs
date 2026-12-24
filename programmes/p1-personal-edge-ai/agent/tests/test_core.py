@@ -19,7 +19,7 @@ from core import lamps
 from core import glasses
 from core.actions import PI_ACTIONS
 from core.recordings import Recordings
-from core.app import LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, LEARNING, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app, manner, open_tabs
+from core.app import LAST_SAID, LIGHT, CAMERA, CLAUDE, EARS, GUARD, KEEPER, LEARNING, MAC, MAC_EARS, RECORDINGS, REMINDERS, REMOTE, ROOM, MEMORY, PHONE, SHOW, STORE, TOOLS, VOICE, make_app, manner, open_tabs
 from core.password import save_password
 from core.status import gemini_sign_in
 from core.store import Store
@@ -99,6 +99,17 @@ class CoreTest(AioHTTPTestCase):
         self.assertIn("Nothing found", self.client.app[MEMORY].search("tea"))
         reply = await self.client.post("/commands", json={"text": "and tomorrow", "overheard": 20})
         self.assertIn("and tomorrow", json.loads((await reply.text()).splitlines()[-1])["command"]["result"]["text"])
+
+    async def test_hindi_words_reach_the_model_but_not_the_chat(self):
+        """"Tum nazar mein raho" is a song. In English it is only "stay in view"."""
+        await self.log_in()
+        self.client.app[LAST_SAID].update(text="Stay in view.", native="तुम नजर में रहो", sound=b"")
+        command = await self.send("Stay in view.")
+        self.assertIn("तुम नजर में रहो", command["result"]["text"])  # the practice model answers with all it was told
+        self.assertEqual(command["text"], "Stay in view.")
+        self.client.app[LAST_SAID].update(text="Stay in view.", native="तुम नजर में रहो", sound=b"")
+        self.assertNotIn("नजर", (await self.send("something typed"))["result"]["text"])
+        self.assertNotIn("नजर", (await self.send("Stay in view."))["result"]["text"])  # it counts once
 
     async def test_model_and_conversation_are_kept(self):
         await self.log_in()
