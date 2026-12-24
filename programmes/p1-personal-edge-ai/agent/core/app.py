@@ -723,10 +723,24 @@ async def pendant_does(app: web.Application, wish: str, about: str) -> None:
         await interrupt(app)
 
 
+def chosen_voice(store: Store) -> tuple[str, str]:
+    """The voice and its speaker, as chosen in Settings on any device."""
+    chosen = re.fullmatch(r"natural-(turbo|vox|orpheus|drama)-(\w{1,20})", json.loads(store.setting("page", "{}")).get("voice", ""))
+    return chosen.groups() if chosen else ("", "")
+
+
+def wake_voice(app: web.Application, voice: str = "") -> None:
+    """An answer comes soon, so the Mac gets the chosen voice ready now: its first sentence would take seconds otherwise."""
+    chosen, speaker = chosen_voice(app[STORE])
+    if (link := app[VOICE]).connected and (voice := voice or chosen):
+        waking, _ = link.open()
+        link.send(waking, {"wake": True, "voice": voice, "speaker": speaker if voice == chosen else ""})
+        link.close(waking)
+
+
 async def pendant_voice(app: web.Application, text: str) -> AsyncIterator[tuple[int, bytes]]:
     """Cauta's chosen voice, for a loudspeaker that is not a page."""
-    chosen = re.fullmatch(r"natural-(turbo|vox|orpheus|drama)-(\w{1,20})", app[STORE].setting("voice"))
-    async with aclosing(spoken(app[VOICE], text, *(chosen.groups() if chosen else ("", "")))) as pieces:
+    async with aclosing(spoken(app[VOICE], text, *chosen_voice(app[STORE]))) as pieces:
         async for piece in pieces:
             yield piece
 
@@ -1460,10 +1474,10 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
                 if message.data.startswith("awake "):  # a talk begins, so the chosen voice wakes up now
                     talk["on"] = True
                     ears.send(number, {"waits": False})
-                    if (voice := request.app[VOICE]).connected:
-                        waking, _ = voice.open()
-                        voice.send(waking, {"wake": True, "voice": message.data[6:]})
-                        voice.close(waking)
+                    wake_voice(request.app, message.data[6:])
+                    continue
+                if message.data.startswith("sound "):  # what came out of the iPhone's loudspeaker, to find out why an answer was not heard
+                    logging.info("The iPhone's %s", re.sub(r"[^\w .,%-]", "", message.data[:120]))
                     continue
                 voices.clear()
                 ears.send(number, {"learning": message.data == "learn"})
@@ -1555,7 +1569,10 @@ async def news(request: web.Request) -> web.StreamResponse:
     reply = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-store"})
     await reply.prepare(request)
     app[PAGES][mine] = request
-    asked = asyncio.create_task(phone_battery(app)) if is_phone(request.query.get("page", "")) else None  # now, because iOS stops the app when they leave it
+    asked = None
+    if is_phone(request.query.get("page", "")):
+        asked = asyncio.create_task(phone_battery(app))  # now, because iOS stops the app when they leave it
+        wake_voice(app)  # they opened it, so they may ask something soon
     try:
         await reply.write(f"event: version\ndata: {VERSION}\n\n".encode())
         for reminder in app[REMINDERS].missed():
@@ -1668,6 +1685,8 @@ async def page_choices(request: web.Request) -> web.Response:
         chosen |= wish
         store.save_setting("page", json.dumps(chosen))
         tell_pages(request.app, {"choices": wish}, but=request.query.get("page", ""))
+        if "voice" in wish:
+            wake_voice(request.app)
     return web.json_response(chosen)
 
 

@@ -489,6 +489,27 @@ class CoreTest(AioHTTPTestCase):
             self.assertEqual((await self.client.post("/voice", data="x" * 601)).status, 400)
         self.assertFalse((await (await self.client.get("/status")).json())["voice"])
 
+    async def test_a_chosen_voice_gets_ready_before_it_is_needed(self):
+        await self.log_in()
+        jobs = []
+
+        async def until(many: int) -> None:
+            async with asyncio.timeout(3):
+                while len(jobs) < many:
+                    await asyncio.sleep(0.01)
+
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        async with self.helper(VOICE, lambda job: jobs.append(job) or [{"end": True}]), self.helper(EARS, lambda message: []):
+            await self.client.put("/page", json={"voice": "natural-vox-4"})
+            await self.client.put("/page", json={"loud": "0.7"})  # says nothing about the voice
+            async with self.client.ws_connect("/listen?phone=1&page=phone-1", headers=ours) as line:
+                await line.send_str("sound out Speaker 55%, 3 sentences, 1 by the iPhone")
+                await line.send_str("awake vox")
+                await until(2)
+            async with self.client.get("/news?page=phone-1"):  # the app is opened
+                await until(3)
+        self.assertEqual([(job["wake"], job["voice"], job["speaker"]) for job in jobs], [(True, "vox", "4")] * 3)
+
     async def test_only_one_cauta_waits_for_its_name(self):
         await self.log_in()
         ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}

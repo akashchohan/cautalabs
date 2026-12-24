@@ -22,6 +22,13 @@ final class Sound: @unchecked Sendable {
     private var loudness: Float = 1, tempo: Float = 1
     private var restarts = 0, lastRestart = Date.distantPast
     private var watching: [NSObjectProtocol] = []
+    /// What is still to be heard. iOS stops the sound whenever it likes (another app, earphones, a new way of listening).
+    /// These pieces are then played again on the new one, so no word of an answer is lost.
+    private struct Piece { let id: Int, sound: Data, heard: (@Sendable () -> Void)? }
+    private var ahead: [Piece] = [], count = 0
+    private var round = 0 // a new one each time the player stops, so an old player's word no longer counts
+    private var mending = false, minding = false, stuck = 0
+    private(set) var mended = 0 // how often iOS stopped it while Cauta spoke
     #if targetEnvironment(simulator)
     private var pretend: Task<Void, Never>?
     #endif
@@ -49,8 +56,8 @@ final class Sound: @unchecked Sendable {
         saving = on
         Mix.shared.rest(on)
         work.async { [self] in
-            guard running, rests != on else { return }
-            rests = on
+            guard running, rests != saving else { return } // changed back meanwhile: then the sound need not stop at all
+            rests = saving
             again()
         }
     }
@@ -65,7 +72,8 @@ final class Sound: @unchecked Sendable {
         #endif
         watching.forEach(NotificationCenter.default.removeObserver)
         watching = []
-        player.stop() // whoever waits for the end of a sentence goes on
+        silent()
+        drop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) // your music goes on
@@ -117,6 +125,9 @@ final class Sound: @unchecked Sendable {
         try engine.start()
         (player.volume, pace.rate) = (loudness, tempo)
         player.play()
+        aloud()
+        if !ahead.isEmpty { mended += 1 }
+        ahead.forEach(play)
         #if PROBE
         Probe.say("sound on: saving \(rests), microphone \(engine.inputNode.outputFormat(forBus: 0)), out \(engine.outputNode.inputFormat(forBus: 0)), route \(AVAudioSession.sharedInstance().currentRoute.inputs.map(\.portName)) to \(AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName)), volume \(AVAudioSession.sharedInstance().outputVolume)")
         #endif
@@ -124,6 +135,18 @@ final class Sound: @unchecked Sendable {
 
     /// From the iPhone's own microphone: passed on unless the Cauta Ear is nearer to you (Ear.swift).
     private func phone(_ piece: Data, _ loud: Float) { if Mix.shared.takesPhone { onPiece?(piece, loud) } }
+
+    /// After a change iOS sometimes picks the small earpiece, and then you hear nothing.
+    private func aloud() {
+        let session = AVAudioSession.sharedInstance(), out = session.currentRoute.outputs
+        if !out.isEmpty, out.allSatisfy({ $0.portType == .builtInReceiver }) { try? session.overrideOutputAudioPort(.speaker) }
+    }
+
+    /// Where the sound comes out, and how loud the iPhone is.
+    static var outlet: String {
+        let session = AVAudioSession.sharedInstance()
+        return "\(session.currentRoute.outputs.first?.portType.rawValue ?? "nowhere") \(Int(session.outputVolume * 100))%"
+    }
 
     private func connect() {
         let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
@@ -138,6 +161,7 @@ final class Sound: @unchecked Sendable {
                 let which = note.object as AnyObject?
                 self?.work.asyncAfter(deadline: .now() + 0.1) { if let self, which === self.engine { self.settle() } }
             },
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] _ in self?.work.async { if let self, self.running { self.aloud() } } },
             center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil) { [weak self] _ in self?.work.async { self?.again() } },
             center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
                 let kind = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
@@ -149,21 +173,22 @@ final class Sound: @unchecked Sendable {
 
     /// The same engine goes on. Building a new one here would make iOS stop it again, and so on for ever.
     private func settle() {
-        guard running, !engine.isRunning else { return }
+        guard running, !mending, !engine.isRunning else { return }
         #if PROBE
         Probe.say("sound was stopped by iOS, going on")
         #endif
         restarts = Date.now.timeIntervalSince(lastRestart) < 10 ? restarts + 1 : 1
         lastRestart = .now
-        guard restarts < 6 else { onPause?(true); return } // rather quiet and honest than a loop
-        player.stop()
+        guard restarts < 6 else { drop(); onPause?(true); return } // rather quiet and honest than a loop
+        silent()
         do { try run() } catch { again() }
     }
 
     /// Everything new: another way of listening, or iOS gave the sound back after a call.
     private func again(tries: Int = 5) {
+        mending = false
         guard running else { return }
-        player.stop()
+        silent()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         do {
@@ -171,8 +196,9 @@ final class Sound: @unchecked Sendable {
             try build()
             if tries < 5 { onPause?(false) }
         } catch where tries > 0 {
+            mending = true
             work.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.again(tries: tries - 1) }
-        } catch { onPause?(true) }
+        } catch { drop(); onPause?(true) }
     }
 
     // MARK: Speaking
@@ -193,22 +219,58 @@ final class Sound: @unchecked Sendable {
     }
 
     /// Put this piece behind the ones before it.
-    func add(_ samples: Data) {
-        work.async { [self] in
-            guard let buffer = buffer(samples) else { return }
-            if !player.isPlaying { player.play() }
-            player.scheduleBuffer(buffer)
+    func add(_ samples: Data) { work.async { [self] in put(samples) } }
+
+    private func put(_ samples: Data, heard: (@Sendable () -> Void)? = nil) {
+        guard running, samples.count > 1 else { heard?(); return }
+        count += 1
+        let piece = Piece(id: count, sound: samples, heard: heard)
+        ahead.append(piece)
+        mind()
+        if engine.isRunning { play(piece) } else { work.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.settle() } } // it waits until the sound is back
+    }
+
+    private func play(_ piece: Piece) {
+        guard let buffer = buffer(piece.sound) else { return }
+        let mine = round
+        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in self?.work.async { self?.over(piece.id, mine) } }
+        if !player.isPlaying { player.play() }
+    }
+
+    private func over(_ id: Int, _ mine: Int) {
+        guard mine == round, engine.isRunning, let at = ahead.firstIndex(where: { $0.id == id }) else { return }
+        ahead.remove(at: at).heard?()
+        stuck = 0
+    }
+
+    /// Sometimes the sound stands still and iOS says nothing. If a piece is not over a second after it should be, begin anew.
+    private func mind() {
+        guard !minding, let next = ahead.first else { return }
+        minding = true
+        work.asyncAfter(deadline: .now() + Double(next.sound.count / 2) / rate + 1) { [weak self] in
+            guard let self else { return }
+            minding = false
+            if running, !mending, ahead.first?.id == next.id {
+                stuck += 1
+                switch stuck {
+                case 1: silent(); engine.stop(); do { try run() } catch { again() } // the same one usually goes on
+                case 2, 3: again()
+                default: stuck = 0; drop()
+                }
+            }
+            mind()
         }
     }
+
+    /// The player stops, but what is still ahead stays.
+    private func silent() { round += 1; player.stop() }
+    /// Nothing more will be played, so whoever waits for the end of a sentence goes on.
+    private func drop() { let old = ahead; ahead = []; old.forEach { $0.heard?() } }
 
     /// A moment of silence after a sentence. It returns when everything before has been heard, or was stopped.
     func silence(_ seconds: Double) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            work.async { [self] in
-                guard let buffer = buffer(Data(count: Int(rate * seconds) * 2)) else { return done.resume() }
-                if !player.isPlaying { player.play() }
-                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in done.resume() }
-            }
+            work.async { [self] in put(Data(count: Int(rate * seconds) * 2)) { done.resume() } }
         }
     }
 
@@ -223,7 +285,7 @@ final class Sound: @unchecked Sendable {
         return buffer
     }
 
-    func hush() { work.async { [self] in player.stop() } }
+    func hush() { work.async { [self] in silent(); drop() } }
 
     /// Two soft notes: it heard its name.
     func chime() {

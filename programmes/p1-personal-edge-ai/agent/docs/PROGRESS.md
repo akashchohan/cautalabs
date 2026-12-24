@@ -129,6 +129,13 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**2026-12-24, 17:30, "sometimes I can't hear Cauta on the iPhone":** four causes, found in the logs and by running the old and the new app side by side in two simulators.
+- **The iPhone threw the answer away.** After waiting for the name, iOS stops the sound once when echo removal comes on; everything handed over by then was lost (old app: 0 of 6 s heard). `Sound.swift` now keeps each piece until it was heard and plays it again.
+- **The voice was not ready.** Only speaker 1 was warmed up, and a missing feeling was recorded in the middle of an answer (25 s). Now the chosen speaker wakes when the iPhone app opens, a talk begins or the voice is changed; feelings are only made with `voice.py --moods <speaker>`. First words after waking: 0.4 to 0.5 s.
+- **Another voice in the room ended the answer** although it was not for Cauta. The iPhone now goes on with the sentence it was cut off in (`hold`, `goOn` in `Cauta.swift`), at most three times. The web page and the Mac app do not do this yet.
+- **No voice from the Mac** (asleep, away): after 7 s the iPhone speaks with its own voice (`OwnVoice.swift`).
+- **Not yet on the author's iPhone:** the new app needs `phone/install.sh`. After each answer it tells the Pi what came out (`journalctl -u cauta | grep "The iPhone's"`): loudspeaker, volume, sentences, restarts. Look there first if it is silent again.
+
 **2026-12-24, 05:00, night work (on the Pi and the Mac, the app is on the author's iPhone; tested by programs, not yet by the author):**
 - **Learn** (`core/learning.py`, side panel): the questions at the end of a lesson become cards. They come back after 1, 3, 7, 16, 35 and 90 days, "not yet" starts again. "Teach me: …" starts a lesson. No model works there, so it costs no tokens.
 - **Drawings to play with** (`try` in `core/web/charts.js`, `phone/Cauta/Learn.swift`): sliders change a number and its curve at once. The model's formula is read by a small reader, never run as code. Also new: `map` and `quiz`. The rules for all of them are `SHOWING` in `core/backends/__init__.py`.

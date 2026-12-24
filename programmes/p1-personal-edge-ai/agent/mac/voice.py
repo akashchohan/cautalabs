@@ -184,10 +184,25 @@ class Vox:
             self.heard[name] = self.model._encode_wav(str(file), padding_mode="left")
         return self.heard[name], words + " "
 
+    def known(self, speaker: str) -> str:
+        return speaker if speaker in self.WHO or speaker == OWNER and has_owner() else "3"
+
+    def moods(self, speaker: str) -> list[str]:
+        """The feelings that are recorded already. Making one takes 10 to 25 s, so never while you wait: --moods makes them."""
+        return [mood for mood in self.MOODS if speaker not in "12" and (SPEAKERS / f"vox-{speaker}-{mood}.wav").exists()]
+
+    def learn(self, speaker: str) -> bool:
+        """Read one more feeling of this speaker, so that its first sentence is not late. False: nothing is left to read."""
+        speaker = self.known(speaker)
+        left = [mood for mood in self.moods(speaker) if f"{speaker}-{mood}" not in self.heard]
+        if left:
+            mx.eval(self.clip(speaker, left[0])[0])
+        return bool(left)
+
     def pieces(self, text: str, speaker: str) -> Iterator[tuple[int, np.ndarray]]:
         mood = said[1].lower() if (said := re.match(r"\s*\[(\w+)\]", text)) else ""
-        speaker = speaker if speaker in self.WHO or speaker == OWNER and has_owner() else "3"
-        recording, words = self.clip(speaker, mood if mood in self.MOODS and speaker not in "12" else "")
+        speaker = self.known(speaker)
+        recording, words = self.clip(speaker, mood if mood in self.moods(speaker) else "")
         for number, sentence in enumerate(sentences(tidy(text), 100, cut=False)):
             if number:
                 yield self.model.sample_rate, np.zeros(int(self.model.sample_rate * REST / 2), dtype=np.float32)
@@ -333,17 +348,18 @@ class Voices:
     """Loads a voice when it is needed. Only one is ever in memory: the old one leaves before the next one comes."""
 
     def __init__(self):
-        self.name, self.voice = "", None
+        self.name, self.voice, self.speaker = "", None, "1"
         mx.set_cache_limit(512 * 1024 * 1024)  # MLX would otherwise keep several GB of used memory for later
 
-    def get(self, name: str):
+    def get(self, name: str, speaker: str = "1"):
+        self.speaker = speaker  # the one you chose is the one that is kept ready
         if name != self.name:
             self.rest()
             start = time.perf_counter()
             self.voice = KINDS[name]()
             self.name = name
             for _ in range(2):  # the first ones are slow, so do them now
-                list(self.voice.pieces("I am ready when you are.", "1"))
+                list(self.voice.pieces("I am ready when you are.", speaker))
             logging.info("%s is ready after %.0f s, %.1f GB", name, time.perf_counter() - start, mx.get_active_memory() / 1e9)
         return self.voice
 
@@ -357,7 +373,10 @@ class Voices:
 
     def stay_awake(self) -> None:
         if self.voice:
-            next(self.voice.pieces("Mm.", "1"), None)
+            next(self.voice.pieces("Mm.", self.speaker), None)
+
+    def learn(self) -> bool:
+        return isinstance(self.voice, Vox) and self.voice.learn(self.speaker)
 
 
 def has_owner() -> bool:
@@ -429,9 +448,11 @@ def serve(voices: Voices, usual: str) -> None:
             used = time.monotonic()
             if job.get("wake"):  # you started to talk, so an answer is coming soon
                 if job.get("voice") in KINDS and is_here(job["voice"]):
-                    voices.get(job["voice"])
+                    voices.get(job["voice"], job.get("speaker") or "1")
                 voices.stay_awake()
                 send(job["id"], end=True)
+                while jobs.empty() and voices.learn():
+                    pass
                 continue
             number, name = job["id"], job.get("voice") or usual
             if job.get("which"):  # the voices that can be chosen
@@ -447,7 +468,8 @@ def serve(voices: Voices, usual: str) -> None:
                 continue
             start, first, seconds = time.perf_counter(), 0.0, 0.0
             try:
-                voice, speaker = voices.get(name), job.get("speaker") or "1"
+                speaker = job.get("speaker") or "1"
+                voice = voices.get(name, speaker)
                 for rate, sound in voice.pieces(as_spoken(job["text"], thinks(name, speaker)), speaker):
                     if number in skipped:
                         break  # you interrupted
@@ -490,7 +512,10 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     everyone, best = Voices(), "turbo"  # the author liked it better than drama, and it is quicker (2026-12-22)
-    if sys.argv[1:2] == ["--try"]:
+    if sys.argv[1:2] == ["--moods"]:  # record every feeling of a speaker that is still missing
+        for mood in Vox.MOODS:
+            everyone.get("vox").clip(sys.argv[2], mood)
+    elif sys.argv[1:2] == ["--try"]:
         for name, words in zip(sys.argv[3::2], sys.argv[4::2]):
             kind, _, who = sys.argv[2].partition("-")
             try_it(everyone.get(kind), name, words, who or "1", level(kind, who))
