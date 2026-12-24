@@ -9,6 +9,7 @@ import glob
 import logging
 import os
 import plistlib
+import re
 import subprocess
 import threading
 import time
@@ -68,6 +69,17 @@ def ports() -> list[str]:
     return found
 
 
+def mac_plays() -> bool:
+    """A browser or a player on this Mac makes sound now."""
+    told = subprocess.run(["pmset", "-g", "assertions"], capture_output=True, timeout=5).stdout
+    return bool(re.search(rb'named: "Playing audio"|\((?:Spotify|Music|VLC)\)', told))
+
+
+# The left side of the board is cleaned of noise, louder and made for a quiet room. The right side is plainer, so a song can
+# be taken out of it (jetson/tune.py): 18 dB against 1 to 4 dB on the left, measured on 2026-12-24. It is also 8 times softer.
+WITH_MUSIC, WITHOUT = (b"Cr\n", b"G3\n"), (b"Ca\n", b"G0\n")
+
+
 def busy() -> bool:
     return os.path.exists(BUSY) and time.time() - os.path.getmtime(BUSY) < 180
 
@@ -113,6 +125,8 @@ class Ear:
                 now = time.time()
                 if known and now - asked > 2:
                     os.write(line, b"U\n")  # the board falls silent 5 seconds after the last one
+                    for order in WITH_MUSIC if mac_plays() else WITHOUT:
+                        os.write(line, order)
                     asked = now
                 try:
                     got = os.read(line, 65536)
