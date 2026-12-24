@@ -126,6 +126,8 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 
 ## Next
 
+**2026-12-24, pendant plan:** draft in `../wear/PENDANT.md` (necklace: pendant in front, battery at the back, bone pad and murmur sensor behind one ear, Bluetooth to the iPhone). Waits for the author's choice between one necklace and two separate pieces; then N1.
+
 **2026-12-24, 03:30, Cauta's own computer and a voice test (on the Pi and the Mac):**
 - Say or write a longer job; Cauta gives it to its own computer (`own_computer`), you go on talking, and the result comes into the chat with a message. Panel: “Computer” in the side panel (its live screen, jobs, stop, answers, what it has learned, back to a copy).
 - **First to do with the author:** the voice test, two minutes at the Mac. Its result is `recordings/tests/<time>/result.json` on the Pi, with the sounds. Read it before changing the hearing again.
