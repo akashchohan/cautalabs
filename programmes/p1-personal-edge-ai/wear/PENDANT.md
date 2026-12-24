@@ -14,7 +14,7 @@ Draft of 2026-12-24. Agreed by the author: one necklace, not two pieces, on thei
 
 The wire winds around the chain to the back of the neck, is held there by a small clip, and goes up as a spiral, so that the head turns freely. The pendant comes off a small holder on the chain (pegs and magnetic pins); chain, holder and ear wire stay on.
 
-No second ESP32: the reply goes over Bluetooth LE from the Cauta app, like the Cauta Ear in the other direction (`case/README.md`, with source). To build in N5.
+Outside it must also carry calls and music, so a small Bluetooth headset module goes in beside the battery (proposed, see `case/README.md`). The ESP32-S3 keeps screen, buttons and vibration.
 
 ## Rules
 

@@ -36,7 +36,13 @@ The ring is the same for both, so the back can be changed later. The battery sta
 - The two wires of the bone pad come from an amplifier that drives both: neither may touch ground or the silver chain. The amplifier stays off when Cauta does not speak.
 - How strongly the magnets hold is not known. Test by shaking it over a bed first.
 
-**Bluetooth: no second ESP32.** The board's ESP32-S3 has Bluetooth LE only, so it cannot be a normal headset for the iPhone [N3]. Cauta does not need that: the Cauta app already receives a microphone's sound over Bluetooth LE from the Cauta Ear (8 KB a second), and the reply can go back the same way. That way back is not built yet. An ESP32 DevKit would only add music and calls from other apps; it is about 55 x 28 mm, needs its own power, and does not fit. It stays useful on the desk to try the bone pad.
+**Bluetooth for calls, music and Cauta (proposed 2026-12-24, waits for the author).** The author wants all three in the ear outside; the Cauta Ear stays in the office.
+
+- The board's ESP32-S3 has Bluetooth LE only, so it cannot be a headset for the iPhone [N3]. An app cannot help: Apple gives no way to take the sound of a call that the app does not carry itself [N4].
+- So a small, finished Bluetooth headset module goes in beside the battery, not a DevKit. Candidate: a CSR8645 module, listed by one seller as 17 x 9 x 3 mm, with calls, music and microphone inputs. It fits on its edge with 0.1 mm to spare in the model (checked in `necklace.py`). One manual gives 3.3 to 4.2 V and at most 30 mA. The chip is an older one ("not recommended for new designs"). It does not fit the slim battery version.
+- The iPhone then sees a normal headset. The Cauta app already allows Bluetooth output for its voice (`Sound.swift`), so no way back over Bluetooth LE has to be built. The ESP32-S3 stays for screen, touch, buttons and vibration, and can show and control the music through Apple's own Bluetooth LE service, which has been done on an ESP32-S3 [N5].
+- Open: whether the module is loud enough for the bone pad without a small amplifier, whether two radios this close disturb each other, how music sounds through bone (weak bass), the author's microphone in calls.
+- Test first, without buying: the DevKit on the desk as a Bluetooth headset with the bone pad (`../README.md`, v0 build).
 
 **Not solved.** The skin microphone has its place in the ear pod, but no electronics yet: it needs a small amplifier, and there is no proof yet that a sensor on such a long wire is quiet enough. The two normal microphones sit in the pendant. The bone pad needs some pressure behind the ear, and a hook gives little. The G2 glasses use the same place over the ear.
 
@@ -53,6 +59,8 @@ Measure first: thickness of the chain and of the small ring at its end (must pas
 [N1] Datasheet LP602530T: https://cdn.hackaday.io/files/1910878175466208/DataSheet-LP602530T-500W.pdf
 [N2] https://www.waveshare.com/product/esp32-s3-touch-amoled-1.75.htm
 [N3] https://docs.espressif.com/projects/esp-adf/en/latest/solution-center/bluetooth-audio.html
+[N4] https://developer.apple.com/forums/thread/841340
+[N5] https://learn.adafruit.com/esp32-s3-ble-ios-media-controller
 
 ---
 

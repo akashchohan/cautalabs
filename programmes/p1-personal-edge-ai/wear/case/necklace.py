@@ -24,6 +24,8 @@ DEEP = SEAT + BAT[2] + BAT_SWELL + m.FACE
 MOTOR_UP = (17.25, -8.6)   # design: the motor stands on its edge beside the battery
 PLUG = (5.8, 13.5, 6.0)    # assumed, measure: the battery's JST-PH plug pushed into the socket of the adapter lead
 PLUG_AT = (18.7, 4.4)      # design
+HEADSET = (4.0, 17.0, 9.0)  # one seller's size for a CSR8645 Bluetooth headset module, 17 x 9 x 3, plus 1 for wires. Measure
+HEADSET_AT = (-17.5, 6.0)  # design: on its edge, on the side without the plug
 CORNER = 2.6               # design: rounding of the back
 
 # ---------- slimmer option: a small battery between the sockets, not on top of them ----------
@@ -198,6 +200,7 @@ def fits():
         'SPK and BAT sockets': (full, tests['SPK and BAT sockets'][1]), '8-pin socket': (full, tests['8-pin socket'][1]),
         'battery': (full, bat), 'battery, swollen': (back, m.points(1 - hx, hx - 1, 1 - hy, hy - 1, SEAT + 1, SEAT + BAT[2] + BAT_SWELL - .02)),
         'motor': (full, motor), 'plug': (full, plug), 'plug to motor': (away(*(MOTOR_UP[0] + k for k in (-1.5, 1.5)), *(MOTOR_UP[1] + k for k in (-5, 5)), 99), plug),
+        'headset part': (full, m.points(*(HEADSET_AT[0] + k_ * HEADSET[0] / 2 for k_ in (-1, 1)), *(HEADSET_AT[1] + k_ * HEADSET[1] / 2 for k_ in (-1, 1)), SEAT + .1, SEAT + .1 + HEADSET[2])),
         'battery to antenna': (away(-22.8, -20.6, -2.5, 4.2, 8.5), bat),
         'ring against plate': (lambda *p: both(shell(*p), plate(*p)), m.points(-27, 27, -27, 27, 9.8, m.SPLIT_Z - .01, .25)),
         'back, thinnest wall': (lambda x, y, z: -back(x, y, z) * 2, wall_middle()),
