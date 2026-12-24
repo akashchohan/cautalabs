@@ -169,7 +169,11 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.35; old.animator().alphaValue = 0 }, completionHandler: { old.removeFromSuperview() })
     }
 
-    func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loaded = false; showCover() }
+    func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loaded = false
+        showCover()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.follow(reached: Cauta.shared.reached) } // a line that broke only for a moment is not noticed elsewhere
+    }
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) { reload() }
 
     /// Only Cauta itself lives in this window. Other pages open in your browser.
