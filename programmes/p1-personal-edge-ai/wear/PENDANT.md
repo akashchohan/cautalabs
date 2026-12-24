@@ -1,6 +1,6 @@
 # Cauta necklace: draft plan
 
-Draft of 2026-12-24, not yet agreed by the author. Hardware facts: `README.md`. Steps in `CLAUDE.md` stay valid until this is agreed.
+Draft of 2026-12-24. Agreed by the author: one necklace, not two pieces, on their own silver chain, battery behind the screen, thin wire from the back of the neck to one ear. Hardware facts: `README.md`. Steps in `CLAUDE.md` stay valid until this is agreed.
 
 **Job in one sentence:** ask, answer and approve without taking out the phone, and without anyone hearing the reply.
 
@@ -9,10 +9,10 @@ Draft of 2026-12-24, not yet agreed by the author. Hardware facts: `README.md`. 
 | Where | What | Does |
 | --- | --- | --- |
 | Front | Waveshare ESP32-S3-Touch-AMOLED-1.75 | Screen, touch, button, two normal microphones, motion sensor; small speaker only when asked for |
-| Back of the neck | 1100 mAh battery, later a small second board | Weight behind the wearer; reads the murmur sensor |
+| Behind the screen | The author's 1100 mAh battery, 30.5 x 44 x 9.4 mm, on a plate; vibration motor beside it | A day of use, if the goal below is reached |
 | Behind one ear, thin silicone wire | Bone-conduction pad, murmur sensor | Private reply, private command |
 
-The cord has a clasp that opens under pull. The wire runs along the side without the clasp.
+The wire winds around the chain to the back of the neck, is held there by a small clip, and goes up as a spiral, so that the head turns freely. It must pull apart at the clip.
 
 ## Rules
 
@@ -46,11 +46,11 @@ Skin contact limit for all-day wear is given as 43 °C (IEC 62368-1, second-hand
 
 ## 3D models
 
-In `case/` (nothing printed yet): the compact pendant with its neck piece, and a second design for the microphones: a light band over both ears that turns with the head, and an open band on the neck for the battery. Sensor arms fixed to a collar would slip 16 mm at a head turn of 15 degrees (calculated), so the sensors must sit on the head.
+In `case/` (nothing printed yet): the necklace, 51.9 mm wide and 23.6 mm thick with the author's battery, or 18.0 mm with a 500 mAh one. Sizes, picture and building steps are in `case/README.md`. The murmur sensor has a place behind the ear but no electronics yet.
 
 ## Vibration
 
-The author has a vibration motor module. It gets its own pocket in the pendant's lid (`case/`), so Cauta can tap: one short for news, two for a question, long for a reminder. It runs from its own driver, never straight from a pin of the ESP32. How strongly it is felt through clothes is tested in N1.
+The author has a vibration motor module. It stands beside the battery (`case/`), so Cauta can tap: one short for news, two for a question, long for a reminder. It runs from its own driver, never straight from a pin of the ESP32. How strongly it is felt through clothes is tested in N1.
 
 ## Steps
 
@@ -59,7 +59,7 @@ The author has a vibration motor module. It gets its own pocket in the pendant's
 | N1 Bench | Screen, touch, button and motion work; current measured in rest, listening and answering |
 | N2 Talk | Hold, speak, and the answer shows on the screen through the iPhone, also with the phone locked |
 | N3 Useful | Yes/No, reminders, timers, news from Cauta's own computer |
-| N4 Wear | Case and cord; one whole day worn, weight, warmth and battery written down |
+| N4 Wear | Case on the chain; one whole day worn, weight, warmth and battery written down |
 | N5 Private reply | Bone pad behind the ear, understood in a street, not heard at 1 m |
 | N6 Murmur | 20 commands first, recorded on several days, then the 100 of P1.2 |
 | N7 Camera | XIAO ESP32S3 Sense, one picture for each press, with a light. Only if missed in N4 |

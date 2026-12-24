@@ -136,9 +136,9 @@ The code comes from GitHub. Not on GitHub: the Pi's database, the logins, and th
 - **Cauta's computer:** its live screen and steps stand above the message box wherever the author chats, also on the iPhone (page “Computer”); results come with a picture. It may take what it needs from the Mac without asking (`room` jobs in `mac/helper.py`). A real job with a file from the Mac took 27 s.
 - **Fewer tokens:** 4,650 instead of 7,470 tokens go in with each question (without tools and memory). The Mac's windows are only sent when they changed.
 - **Glasses 0.4.7** (“My computer” with jobs and results) is packed as `dist/cauta.ehpk`, not uploaded. **Mac app** with a logo that rests while hidden is `dist/Cauta.dmg`, not installed (macOS then asks for the permissions again); the one before is `dist/Cauta-before.dmg`.
-- **Pendant:** ideas in `../wear/IDEAS.md`, 3D models in `../wear/case/` (nothing printed yet).
+- **Pendant:** ideas in `../wear/IDEAS.md`, 3D models in `../wear/case/` (nothing printed yet; the chosen one is `necklace.py`).
 
-**2026-12-24, pendant plan:** draft in `../wear/PENDANT.md` (necklace: pendant in front, battery at the back, bone pad and murmur sensor behind one ear, Bluetooth to the iPhone). Waits for the author's choice between one necklace and two separate pieces; then N1.
+**2026-12-24, necklace:** chosen by the author: one pendant on their own silver chain, their 1100 mAh battery behind the screen (30.5 x 44 x 9.4 mm, plug JST-PH, the board has MX1.25, so a short adapter lead must be soldered), a thin wire along the chain to the back and as a spiral to one ear. Models, picture and building steps: `../wear/case/README.md`; plan: `../wear/PENDANT.md`. 51.9 mm wide, 23.6 mm thick (18.0 with a 500 mAh battery). Nothing printed. Next: the author measures chain ring, plug, motor and wire; then print the ring first; then N1.
 
 **2026-12-24, 03:30, Cauta's own computer and a voice test (on the Pi and the Mac):**
 - Say or write a longer job; Cauta gives it to its own computer (`own_computer`), you go on talking, and the result comes into the chat with a message. Panel: “Computer” in the side panel (its live screen, jobs, stop, answers, what it has learned, back to a copy).

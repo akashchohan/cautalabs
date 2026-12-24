@@ -1,6 +1,52 @@
 # Cauta necklace: printable parts
 
-First version, 2026-12-24. Nothing here has been printed or worn yet. The plan is in `../PENDANT.md`.
+## The chosen design (2026-12-24): one pendant on the author's own silver chain
+
+Decided by the author: a necklace, as little as possible to see, battery behind the screen, a thin wire along the chain to the back and up to one ear. Nothing is printed yet.
+
+![Worn, from behind, and opened](necklace.png)
+
+| File | What | Material |
+| --- | --- | --- |
+| `necklace_shell.stl` | Ring around the screen. The chain goes through its top, and the ear wire comes out in there too | PETG |
+| `necklace_plate.stl` | Screwed to the board's three posts. Keeps the battery off the chips and holds board and ring together | PETG |
+| `necklace_back.stl` | Back for the author's 1100 mAh battery, clicks onto the plate | PETG |
+| `necklace_slim_lid.stl` | Instead of plate and back: for a small battery | PETG |
+| `nape_clip.stl` | Soft bead that holds the wire to the chain at the back of the neck | TPU |
+| `button_caps.stl`, `ear_holder.stl` | From the first version, unchanged | TPU |
+| `necklace.py`, `necklace_picture.py` | All numbers and checks, and the picture. Python 3 with numpy, about 15 s | |
+
+| | Author's battery | Small battery (602530) |
+| --- | --- | --- |
+| Cell | 30.5 x 44 x 9.4 mm (label), 1100 mAh | 26 x 34 x 6.5 mm at most, 400 to 500 mAh [N1] |
+| Pendant, width x height x thickness | 51.9 x 57.0 x **23.6** mm, four corners stand out 2.3 behind the screen | 51.9 x 57.0 x **18.0** mm |
+| Goal, 38 mA (estimate) | 24 h | 8 to 11 h |
+| Bluetooth streaming all the time (estimate) | 7 to 11 h | 3 to 5 h |
+
+The ring is the same for both, so the back can be changed later. The battery stands upright: lying across, the pendant would be about 2 mm thinner, but the battery would cover the board's antenna (the red part at the edge in [1], named an antenna by its look, not by a document).
+
+**Wire.** Calculated with assumed body sizes: from the back of the neck to the ear it is 137 mm at rest and 200 mm with the head turned 70 degrees away. So that piece is a spiral with at least 80 mm to spare. Along a 500 mm chain it needs about 280 mm more, wound loosely around it. Two cores are enough for the bone pad. Choose a silver-grey or skin-coloured wire. A pull-apart plug at the nape clip, because a wire at the neck must let go.
+
+**Not solved.** The murmur sensor has its place in the ear holder, but no electronics yet: it needs a small amplifier or board and more cores. The two normal microphones sit in the pendant. The bone pad needs some pressure behind the ear, and a hook gives little. The G2 glasses use the same place over the ear.
+
+### Building it with the 1100 mAh battery
+
+1. **The plug does not fit.** The battery has a JST-PH plug (2.0 mm), the board an MX1.25 socket [N2]. Never cut both battery wires at once, never force it. Solder a short lead with a JST-PH socket to the two BAT pins, before the battery is connected. The pair has its place beside the battery.
+2. **Plus and minus.** Wire colours are not a rule. Find + and - printed beside BAT on the board, measure the battery's plug with a meter, and compare, before the first connection.
+3. Check that the battery has a protection circuit (a small strip under the yellow tape). Without one, do not use it.
+4. Board into the ring from the screen side, plate from behind, three countersunk M2 x 5 screws. Battery onto the plate with one strip of thin tape, not squeezed. Motor on its edge into the slot at the side. Click the back on.
+5. Put a strip of tape inside the chain opening if the chain can touch anything that carries current. Not worn while charging.
+
+Measure first: thickness of the chain and of the small ring at its end (must pass 4.8 x 4.2 mm, the clasp need not), the plug pair (assumed 5.8 x 13.5 x 6), the motor (assumed 10 x 3), the wire (assumed 1.6). Weight, estimated: about 60 g. Check that the chain and its clasp are strong enough.
+
+[N1] Datasheet LP602530T: https://cdn.hackaday.io/files/1910878175466208/DataSheet-LP602530T-500W.pdf
+[N2] https://www.waveshare.com/product/esp32-s3-touch-amoled-1.75.htm
+
+---
+
+## Earlier versions of the same day, not chosen
+
+Pendant with a separate neck piece, and two bands for the microphones. Kept for the numbers and for trying single parts.
 
 ![The parts](overview.png)
 
