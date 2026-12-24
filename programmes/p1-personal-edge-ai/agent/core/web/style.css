@@ -161,7 +161,7 @@ body:not([data-state="idle"]) #state-button::before { animation: blink 1s ease-i
 .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: .6rem; }
 .scenes button { position: relative; overflow: hidden; height: 4.6rem; border-radius: 1.1rem; padding: .6rem .75rem; display: flex; align-items: end; text-align: left; font-size: .92rem; font-weight: 500; line-height: 1.15; color: #fff; text-shadow: 0 1px 6px #000b, 0 0 2px #0009; border: 2px solid transparent; background: #14181a padding-box; isolation: isolate; }
 .scenes i { position: absolute; inset: -35%; z-index: -1; background: radial-gradient(circle at 30% 35%, var(--b), transparent 55%), radial-gradient(circle at 75% 60%, var(--c), transparent 55%), var(--a); }
-.scenes button::before { content: ""; position: absolute; inset: 35% 0 0; z-index: -1; background: linear-gradient(transparent, #0009); }
+.scenes button::before { content: ""; position: absolute; inset: 15% 0 0; z-index: -1; background: linear-gradient(transparent, #000b); }
 .scenes [aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
 @media (prefers-reduced-motion: no-preference) { .scenes .moves:hover i, .scenes .moves[aria-checked="true"] i { animation: drift 4s ease-in-out infinite alternate; } }
 @keyframes drift { from { transform: translate(-9%, 6%) rotate(-8deg); } to { transform: translate(9%, -7%) rotate(10deg) scale(1.12); } }

@@ -26,13 +26,13 @@ struct Lamp: Equatable, Identifiable {
 }
 
 struct LightScene: Identifiable {
-    let name: String, group: String, moves: Bool, looks: [Color]
+    let name: String, group: String, moves: Bool, together: Bool, looks: [Color]
     var id: String { name }
 
     static func list(_ answer: Any) -> [LightScene] {
         (answer as? [[String: Any]] ?? []).compactMap { row in
             guard let name = row["name"] as? String, let group = row["group"] as? String else { return nil }
-            return LightScene(name: name, group: group, moves: row["moves"] as? Bool ?? false, looks: (row["looks"] as? [String] ?? []).map(Lamp.colour))
+            return LightScene(name: name, group: group, moves: row["moves"] as? Bool ?? false, together: row["together"] as? Bool ?? false, looks: (row["looks"] as? [String] ?? []).map(Lamp.colour))
         }
     }
 }
@@ -133,7 +133,7 @@ struct LightView: View {
                 Text(group).font(.small).foregroundStyle(Color.soft).padding(.top, 8)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
                     ForEach(scenes.filter { $0.group == group }) { scene in
-                        Button { Touch.step(); if group == "For all lamps" { only = "" }; change(scene: scene) } label: { tile(scene) }.buttonStyle(Soft())
+                        Button { Touch.step(); if scene.together { only = "" }; change(scene: scene) } label: { tile(scene) }.buttonStyle(Soft())
                     }
                 }
             }

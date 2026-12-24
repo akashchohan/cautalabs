@@ -1780,7 +1780,7 @@ async function showScenes() {
       button.style.setProperty("--b", scene.looks[1]);
       button.style.setProperty("--c", scene.looks[2] ?? scene.looks[0]);
       button.prepend(make("i"));
-      button.addEventListener("click", () => lamp({ scene: scene.name }, name === "For all lamps"));
+      button.addEventListener("click", () => lamp({ scene: scene.name }, scene.together));
       return button;
     }));
     return [make("h2", "", name), tiles];

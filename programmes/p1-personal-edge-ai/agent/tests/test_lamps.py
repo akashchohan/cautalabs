@@ -91,7 +91,8 @@ class LampsTest(unittest.IsolatedAsyncioTestCase):
     async def test_one_by_name(self):
         one, _, small = await self.ready()
         self.assertEqual(await self.lamps.change(colour="#804000", lamp="the small lamp"), "Small lamp is #804000.")
-        self.assertEqual((small.pilot["r"], small.pilot["g"], one.pilot["temp"]), (255, 128, 2200))
+        self.assertEqual((small.pilot["r"], small.pilot["g"], one.pilot["temp"]), (255, 55, 2200))  # half on a screen is a fifth in a bulb
+        self.assertEqual((await self.lamps.look())["lamps"][2]["look"], "#ff7f00")  # and back, but for the rounding
         self.assertEqual((await self.lamps.look())["colour"], "")  # not the same everywhere
         with self.assertRaisesRegex(BulbError, "You have: Lamp 1, Lamp 2, Small lamp"):
             await self.lamps.change(on=True, lamp="kitchen")
@@ -118,10 +119,20 @@ class LampsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.lamps.change(pace=40), "The lights are faster.")
         self.assertEqual(two.pilot["speed"], 100)
         self.assertEqual(await self.lamps.change(scene="campfire", brightness=50), "The lights are on campfire.")
-        self.assertEqual([(bulb.pilot["sceneId"], bulb.pilot["dimming"]) for bulb in (one, two, small)], [(5, 40), (5, 28), (29, 35)])
+        self.assertEqual([(bulb.pilot["sceneId"], bulb.pilot["dimming"]) for bulb in (one, two, small)], [(5, 15), (5, 50), (29, 22)])
         self.assertEqual((await self.lamps.look())["scene"], "campfire")
         small.pilot = {"state": True, "sceneId": 0, "temp": 2700, "dimming": 10}  # changed in the WiZ app
         self.assertEqual((await self.lamps.look())["scene"], "")
+        await self.lamps.change(scene="film night")
+        self.assertEqual(([bulb.pilot["state"] for bulb in (one, two, small)], (await self.lamps.look())["scene"]), ([True, True, False], "film night"))
+        await self.lamps.change(brightness=30)  # twice as bright: the mix stays, and the lamp by the screen stays off
+        self.assertEqual([(bulb.pilot["state"], bulb.pilot["dimming"]) for bulb in (one, two)], [(True, 24), (True, 36)])
+        self.assertEqual((small.pilot["state"], (await self.lamps.look())["scene"]), (False, "film night"))
+        await self.lamps.change(scene="campfire")
+        await self.lamps.change(speed=150)
+        self.assertEqual((await self.lamps.look())["scene"], "campfire")
+        await self.lamps.change(scene="cauta")
+        self.assertTrue(all(bulb.pilot["g"] == 255 and bulb.pilot["b"] < 25 and bulb.pilot["r"] < 35 for bulb in (one, two, small)))  # green, not mint
         with self.assertRaisesRegex(BulbError, "these scenes"):
             await self.lamps.change(scene="volcano")
 
@@ -164,6 +175,7 @@ class LampsTest(unittest.IsolatedAsyncioTestCase):
         self.lamps.searched, before = -1e9, self.calls
         del self.home["192.168.0.1"]
         self.assertEqual(await self.lamps.change(colour="red"), "The lights are red. Lamp 1 does not answer. Is it switched on at the wall?")
+        self.assertEqual(await self.lamps.change(brightness=50), "The lights are at 50%.")
         await self.lamps.change(colour="green")
         self.assertEqual(self.calls - before, 1)  # not looked for again at every step
         self.assertEqual([row["there"] for row in (await self.lamps.look())["lamps"]], [False, True, True])
@@ -205,7 +217,7 @@ class WordsTest(unittest.TestCase):
         for text, action in {
             "Turn off all the lights": "off", "turn on both lamps": "on", "turn off the small lamp": "off @small", "lamp two to 30 percent": "level 30 @lamp 2",
             "make lamp 1 blue": "colour blue @lamp 1", "dim the small lamp": "by -25 @small", "fireplace effect": "scene fireplace",
-            "Set the lights to sunset.": "scene sunset", "put the flame effect on the small lamp": "scene fireplace @small", "start the party scene": "scene party",
+            "Set the lights to sunset.": "scene sunset", "put the flame effect on the small lamp": "scene fireplace @small", "start the party scene": "scene party", "set the lights to deep work": "scene deep work", "film night scene": "scene film night",
             "turn on the christmas lights": "scene christmas", "make the flames slower": "pace -40", "lights to northern lights": "scene northern lights",
             "turn on the candle": "on @candle", "candle light off": "off @candle", "candle effect": "scene candlelight", "put the candle on fireplace": "scene fireplace @candle",
             "candlelight effect on the candle": "scene candlelight @candle", "make the big desk lamp red": "colour red @big desk",

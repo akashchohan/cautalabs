@@ -73,26 +73,68 @@ SCENES = {
 }  # fmt: skip
 
 
+# A screen shows half a step of green as a fifth of the light, a bulb as a half. Told the numbers of a screen, a bulb looks pale:
+# Cauta's green #14ff78 came out as mint (seen by the owner, 2026-12-24). So numbers are bent on the way to the bulb and back.
+BEND = 2.2
+
+
 def rgb(look: str) -> dict:
-    return dict(zip("rgb", bytes.fromhex(look.lstrip("#"))))
+    """The colour of a screen, as strong as it goes, in the bulb's numbers. How bright is said apart."""
+    parts = bytes.fromhex(look.lstrip("#"))
+    if not (most := max(parts)):
+        raise BulbError("Black is no light. Switch it off instead.")
+    return {name: round((part / most) ** BEND * 255) for name, part in zip("rgb", parts)}
 
 
-# Cauta's own: the first lamp gets the first part, the second lamp the second, and so on.
+def dim(level: int, look: str = "", scene: str = "", speed: int = 0) -> dict:
+    """One lamp's part in a look over all lamps: a colour, a white such as "2700K" or a scene."""
+    if scene:
+        return {"sceneId": SCENES[scene].number, "dimming": level} | ({"speed": speed} if speed else {})
+    return ({"temp": int(look[:-1])} if look.endswith("K") else rgb(look)) | {"dimming": level}
+
+
+OFF = {"state": False}
+AS_SEEN = {"orange": "#ff8a00", "purple": "#a028ff"}  # the others are the names' own colours from core/bulb.py
+
+
+class Look(NamedTuple):
+    group: str
+    up: dict  # shines up to the ceiling: the light of the whole room, it dazzles nobody
+    behind: dict  # behind the desk, in a grey shade that swallows light: colour and depth
+    desk: dict  # small and close to the desk: it falls on hands, paper and face, so it is mostly low and warm
+
+
+# Cauta's own, made for a small room. By day bright and cool, in the last hours before bed
+# dim and warm (Brown and others, PLOS Biology 2022: above 250 melanopic lux by day, below 10 in the last three hours).
+# By a screen the light comes from the ceiling and from behind, and the lamp beside the screen stays low (av.se, office lighting).
 TOGETHER = {
-    "campfire": [{"sceneId": 5, "speed": 90, "dimming": 80}, {"sceneId": 5, "speed": 130, "dimming": 55}, {"sceneId": 29, "dimming": 70}],
-    "northern lights": [rgb("#00ff8c") | {"dimming": 70}, rgb("#7a28ff") | {"dimming": 60}, rgb("#00c8ff") | {"dimming": 70}],
-    "golden hour": [rgb("#ff7a14") | {"dimming": 80}, rgb("#ff3c50") | {"dimming": 55}, {"temp": 2200, "dimming": 70}],
-    "neon city": [rgb("#ff1493") | {"dimming": 85}, rgb("#00d2ff") | {"dimming": 85}, rgb("#8a2bff") | {"dimming": 90}],
-    "film night": [rgb("#1e28ff") | {"dimming": 15}, rgb("#7814ff") | {"dimming": 12}, {"temp": 2200, "dimming": 10}],
-    "cauta": [rgb("#14ff78") | {"dimming": 75}, rgb("#00ffaa") | {"dimming": 60}, rgb("#78ff3c") | {"dimming": 65}],
-    "reading": [{"temp": 4000, "dimming": 100}, {"temp": 2700, "dimming": 45}, {"temp": 2700, "dimming": 60}],
+    "deep work": Look("Your desk", dim(100, "5000K"), dim(60, "4000K"), dim(70, "4500K")),
+    "evening work": Look("Your desk", dim(60, "2700K"), dim(45, "2200K"), dim(45, "3000K")),
+    "reading": Look("Your desk", dim(60, "3000K"), dim(40, "2700K"), dim(100, "4000K")),
+    "video call": Look("Your desk", dim(90, "4000K"), dim(60, "#ff8a1f"), dim(35, "4000K")),
+    "gaming": Look("Your desk", dim(35, "#3a1cff"), dim(100, "#ff1478"), dim(12, "#00b4ff")),
+    "film night": Look("Your evening", dim(12, "#2a1cff"), dim(18, "2200K"), OFF),
+    "campfire": Look("Your evening", dim(30, scene="fireplace", speed=60), dim(100, scene="fireplace", speed=120), dim(45, scene="candlelight")),
+    "wind down": Look("Your evening", dim(18, "2200K"), dim(35, "2200K"), dim(8, "2200K")),
+    "nearly asleep": Look("Your evening", OFF, dim(8, "#ff7a1e"), OFF),
+    "christmas eve": Look("Your evening", dim(30, "2200K"), dim(100, scene="christmas", speed=50), dim(55, scene="candlelight")),
+    "diwali night": Look("Your evening", dim(45, "#ffb400"), dim(100, scene="diwali", speed=60), dim(55, scene="candlelight")),
+    "cauta": Look("Your colours", dim(80, "#00ff00"), dim(100, "#00ff50"), dim(35, "#64ff00")),
+    "northern lights": Look("Your colours", dim(70, "#00ff5a"), dim(100, "#7a28ff"), dim(12, "#00dcff")),
+    "golden hour": Look("Your colours", dim(65, "#ffa03c"), dim(100, "#ff4664"), dim(30, "2200K")),
+    "neon city": Look("Your colours", dim(65, "#ff1493"), dim(100, "#00d2ff"), dim(18, "#8a2bff")),
+    "under water": Look("Your colours", dim(75, scene="ocean", speed=40), dim(100, "#00ffb4"), dim(12, "#0078ff")),
+    "sunset sky": Look("Your colours", dim(75, scene="sunset", speed=30), dim(100, "#ff6414"), dim(25, "2200K")),
+    "deep forest": Look("Your colours", dim(65, scene="forest", speed=30), dim(100, "#3cff00"), dim(22, "2700K")),
+    "rose garden": Look("Your colours", dim(50, "#ff78a0"), dim(100, "#c83cff"), dim(22, "2200K")),
+    "house party": Look("Your colours", dim(100, scene="party", speed=120), dim(100, scene="club", speed=140), dim(35, scene="party", speed=80)),
 }  # fmt: skip
 OTHER_WORDS = {
     "fire": "fireplace", "flame": "fireplace", "flames": "fireplace", "flame effect": "fireplace", "fire place": "fireplace", "camp fire": "campfire", "candle": "candlelight",
     "candles": "candlelight", "candle light": "candlelight", "cosy": "cozy", "relaxing": "relax", "romantic": "romance", "aurora": "northern lights", "movie": "film night",
-    "movie night": "film night", "cinema": "film night", "film": "film night", "tv": "tv time", "sleep": "bedtime", "bed time": "bedtime", "sunrise": "wake-up", "wake up": "wake-up",
+    "movie night": "film night", "cinema": "film night", "film": "film night", "tv": "tv time", "sleep": "bedtime", "work": "deep work", "working": "deep work", "study": "deep work", "call": "video call", "meeting": "video call", "game": "gaming", "chill": "wind down", "northern light": "northern lights", "forest night": "deep forest", "bed time": "bedtime", "sunrise": "wake-up", "wake up": "wake-up",
     "nightlight": "night light", "fall": "autumn", "pastel": "pastel colours", "pastel colors": "pastel colours", "true colors": "true colours", "plants": "plant growth",
-    "neon": "neon city", "disco": "party", "xmas": "christmas", "study": "focus", "underwater": "deep dive", "sea": "ocean", "snow": "snowy sky",
+    "neon": "neon city", "disco": "party", "xmas": "christmas", "underwater": "deep dive", "sea": "ocean", "snow": "snowy sky",
 }  # fmt: skip
 
 
@@ -106,7 +148,7 @@ def scene_named(words: str) -> str:
 
 def catalogue() -> list[dict]:
     """Every scene, for the pages."""
-    own = [{"name": name, "group": "For all lamps", "moves": name == "campfire", "looks": [shine(part)["look"] for part in parts]} for name, parts in TOGETHER.items()]
+    own = [{"name": name, "group": look.group, "together": True, "moves": any("speed" in part for part in look[1:]), "looks": [shine(part)["look"] if part is not OFF else "#1c1a18" for part in look[1:]]} for name, look in TOGETHER.items()]
     return own + [{"name": name, "group": scene.group, "moves": scene.moves, "looks": scene.looks} for name, scene in SCENES.items()]
 
 
@@ -120,15 +162,13 @@ def paint(colour: str) -> dict:
         return {"temp": KELVIN[colour]}
     if warmth := re.fullmatch(r"(\d{4,5}) ?k", colour):
         return {"temp": min(COLDEST, max(WARMEST, int(warmth[1])))}
+    if colour in AS_SEEN:
+        return rgb(AS_SEEN[colour])
     if colour in COLOURS:
-        red, green, blue = colorsys.hsv_to_rgb(*COLOURS[colour], 1)
-    elif re.fullmatch(r"#?[0-9a-f]{6}", colour):
-        red, green, blue = rgb(colour).values()
-    else:
-        raise BulbError(f"I know these colours: {', '.join([*COLOURS, *WHITES])}, and any other as #ff8800 or 3000K.")
-    if not (most := max(red, green, blue)):
-        raise BulbError("Black is no light. Switch it off instead.")
-    return {"r": round(red / most * 255), "g": round(green / most * 255), "b": round(blue / most * 255)}  # how bright is said apart
+        return rgb("#" + "".join(f"{round(part * 255):02x}" for part in colorsys.hsv_to_rgb(*COLOURS[colour], 1)))
+    if re.fullmatch(r"#?[0-9a-f]{6}", colour):
+        return rgb(colour)
+    raise BulbError(f"I know these colours: {', '.join([*COLOURS, *WHITES])}, and any other as #ff8800 or 3000K.")
 
 
 def shine(pilot: dict) -> dict:
@@ -143,7 +183,7 @@ def shine(pilot: dict) -> dict:
         colour = min(KELVIN, key=lambda name: abs(KELVIN[name] - kelvin))
         look = "#ffb866" if kelvin < 2450 else {"warm white": "#ffd9a0", "white": "#fff4e0", "cold white": "#e3efff"}[colour]
     elif any(pilot.get(part) for part in "rgb"):
-        red, green, blue = (pilot.get(part, 0) for part in "rgb")
+        red, green, blue = (round((pilot.get(part, 0) / 255) ** (1 / BEND) * 255) for part in "rgb")
         look = f"#{red:02x}{green:02x}{blue:02x}"
         hue, strong, _ = colorsys.rgb_to_hsv(red, green, blue)
         colour = "white" if strong < 0.15 else min(COLOURS, key=lambda name: min(abs(COLOURS[name][0] - hue), 1 - abs(COLOURS[name][0] - hue)))
@@ -305,18 +345,31 @@ class Lamps:
             return self._told(await self.look(search=True), chosen)
         paint(colour) if colour else None  # a wrong word is said before any lamp changes
         async with self.one_at_a_time:
-            wishes = await asyncio.gather(*(self._wish(one, on, brightness, by, colour, scene, speed, pace) for one in chosen), return_exceptions=True)
+            levels = [brightness] * len(chosen)
+            if len(chosen) > 1 and on is None and not (scene or colour):  # brighter, darker, faster: what is off stays off, and the mix stays
+                chosen, levels = await self._lit(chosen, brightness)
+            wishes = await asyncio.gather(*(self._wish(one, on, level, by, colour, scene, speed, pace) for one, level in zip(chosen, levels)), return_exceptions=True)
             done = await asyncio.gather(*(self._do(one, wish) for one, wish in zip(chosen, wishes)), return_exceptions=True)
         failed = [error for error in done if isinstance(error, BaseException)]
         if other := [error for error in failed if not isinstance(error, BulbError)]:
             raise other[0]
         if len(failed) == len(chosen):
             raise failed[0] if len(failed) == 1 or NEEDS_KEY in str(failed[0]) else BulbError(silent([one["name"] for one in chosen]))
-        self.together = (scene, {one["mac"]: wish for one, wish in zip(chosen, wishes)}) if scene in TOGETHER and not lamp else ("", {})
+        if scene or colour:
+            self.together = (scene, {one["mac"]: wish for one, wish in zip(chosen, wishes)}) if scene in TOGETHER and not lamp else ("", {})
         who = "The lights are" if len(chosen) > 1 else f"{chosen[0]['name']} is"
         level = min(100, max(1, round(brightness))) if brightness is not None else wishes[0].get("dimming") if by and isinstance(wishes[0], dict) else None
         what = "off" if on is False else scene and f"on {scene}" or colour.lower().strip() or level and f"at {level}%" or (speed is not None or pace) and ("faster" if pace > 0 else "slower" if pace else f"at speed {round(speed)}") or "on"  # fmt: skip
         return " ".join([f"{who} {what}.", *map(str, failed)])
+
+    async def _lit(self, chosen: list[dict], brightness: float | None) -> tuple[list[dict], list[float | None]]:
+        """The lamps that are on, or all if none is, and how bright each gets so that they shine as wished on average."""
+        answers = await asyncio.gather(*(self._ask(one, "getPilot", {}) for one in chosen), return_exceptions=True)
+        lit = [(one, answer["result"].get("dimming", 100)) for one, answer in zip(chosen, answers) if isinstance(answer, dict) and answer.get("result", {}).get("state")]
+        if not lit:
+            return chosen, [brightness] * len(chosen)
+        usual = sum(level for _, level in lit) / len(lit)
+        return [one for one, _ in lit], [brightness and (100 if brightness >= 100 else level * brightness / usual) for _, level in lit]
 
     def _chosen(self, name: str) -> list[dict]:
         name = re.sub(r"^(the|my) ", "", name.lower().strip())
@@ -333,8 +386,10 @@ class Lamps:
             return {"state": False}
         wish = {"state": True}
         if scene in TOGETHER:
-            part = TOGETHER[scene][self.lamps.index(one) % len(TOGETHER[scene])]
-            wish |= part | {"dimming": max(1, round(part["dimming"] * (100 if brightness is None else brightness) / 100))}
+            wish |= TOGETHER[scene][1 + self.lamps.index(one) % 3]  # the lamps are kept in this order: up, behind, desk
+            if not wish["state"]:
+                return wish
+            wish["dimming"] = max(1, round(wish["dimming"] * (100 if brightness is None else brightness) / 100))
         elif scene:
             wish |= {"sceneId": SCENES[scene].number}
         elif colour:
