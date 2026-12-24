@@ -100,6 +100,7 @@ CONTEXT = web.AppKey("context", dict)  # how full Claude's conversation is
 # of it is old web pages and screens. Gemini reports all steps of an answer together, so its limit is higher.
 LONG_CONVERSATION, LONG_FOR_GEMINI = 40_000, 120_000
 LONGEST_PIECE = 600  # characters of speech in one piece; the page sends a long answer in several
+EARS_SECONDS = 15  # after a restart the ears are back within this time, so a microphone waits for them
 FLOOR_SECONDS = 20  # after its last word, only the device you talked with hears you
 ANSWER_SECONDS = 90  # the longest an answer may take until it is heard
 MAC_MEANT = re.compile(r"\b(mac|computer|laptop|tabs?|windows?|displays?|desktop|chrome|finder)\b", re.I)
@@ -1282,8 +1283,18 @@ async def listen(request: web.Request) -> web.WebSocketResponse:
         lines.pop(line, None)
 
 
+async def its_ears(app: web.Application) -> Link:
+    """The ears for a new microphone. If they left only just now, because the Pi or the Mac's program started again, it waits
+    for them instead of an error. The sound you make meanwhile stays in the line and is heard then."""
+    both = app[MAC_EARS], app[EARS]
+    until = max(ears.left for ears in both) + EARS_SECONDS
+    while not any(ears.connected for ears in both) and time.monotonic() < until:
+        await asyncio.sleep(0.1)
+    return app[MAC_EARS if app[MAC_EARS].connected else EARS]
+
+
 async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSocketResponse:
-    ears = request.app[MAC_EARS if request.app[MAC_EARS].connected else EARS]
+    ears = await its_ears(request.app)
     recordings, sound, voices, lines = request.app[RECORDINGS], Microphone(), [], request.app[LINES]
     through_ear = request.query.get("mic") == "ear"
     webcam, page, worn = request.query.get("mic") in ("pi", "ear"), request.query.get("page", ""), bool(request.get("glasses")) and request.query.get("mic") != "pendant"

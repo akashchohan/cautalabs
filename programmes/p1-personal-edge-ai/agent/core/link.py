@@ -6,6 +6,7 @@ so there is no open port and no extra password. Each message is one line of JSON
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 
@@ -21,6 +22,7 @@ class Link:
         self.helper: asyncio.StreamWriter | None = None
         self.waiting: dict[int, asyncio.Queue] = {}
         self.count = 0
+        self.left = time.monotonic()  # when it was last here. A helper comes back by itself within seconds
         self.always = {}  # goes along with every message, such as the owner's Chrome profile
 
     @property
@@ -86,7 +88,7 @@ class Link:
             pass
         finally:
             if self.helper is writer:
-                self.helper = None
+                self.helper, self.left = None, time.monotonic()
                 for answers in self.waiting.values():
                     answers.put_nowait({"error": f"{self.name} disconnected"})
             writer.close()

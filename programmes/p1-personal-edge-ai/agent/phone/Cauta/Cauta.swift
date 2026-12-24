@@ -338,6 +338,7 @@ final class Cauta {
         if !waiting { gate.text("mine"); wakeVoice() }
         tookSpeaking = ""
         tellMood()
+        line.sendPing { [weak self] error in if error == nil { Task { @MainActor in self?.lineWorks(line) } } } // the Pi answers once it hears us
         Task { [weak self] in
             do {
                 while true {
@@ -364,10 +365,22 @@ final class Cauta {
         }
     }
 
+    /// The Pi hears this phone again, so an old message about the line must go.
+    private func lineWorks(_ now: URLSessionWebSocketTask) {
+        guard line === now, listens else { return }
+        if note == refused || note.hasPrefix("Lost the line") { setNote(waiting ? "Say “Hey Cauta”" : "Listening") }
+        refused = ""
+    }
+
     private func lostLine(_ old: URLSessionWebSocketTask) {
         guard line === old, listens else { return }
         gate.open(nil)
-        if waiting { line = nil; return } // it opens again as soon as somebody speaks
+        if waiting { // it opens again as soon as somebody speaks
+            line = nil
+            let reason = refused
+            if !reason.isEmpty { Task { try? await Task.sleep(for: .seconds(5)); if waiting, note == reason { setNote("Say “Hey Cauta”") } } }
+            return
+        }
         setNote(refused.isEmpty ? "Lost the line. Trying again" : refused) // the Pi's own reason, if it gave one
         Task {
             try? await Task.sleep(for: .seconds(2))

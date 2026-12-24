@@ -19,4 +19,5 @@ echo "1. Building"
 xcodebuild -project Cauta.xcodeproj -scheme Cauta -configuration Release -destination generic/platform=iOS -derivedDataPath "$built" -allowProvisioningUpdates -quiet build
 echo "2. Installing on the iPhone"
 xcrun devicectl device install app --device "$phone" "$built/Build/Products/Release-iphoneos/Cauta.app" >/dev/null
-echo "Done. It works until $(date -v+7d '+%A %d %B') with a free account."
+ends=$(security cms -D -i "$built/Build/Products/Release-iphoneos/Cauta.app/embedded.mobileprovision" 2>/dev/null | plutil -extract ExpirationDate raw - || true)
+echo "Done. It works until ${ends:-seven days after the last new certificate}."

@@ -969,8 +969,19 @@ class CoreTest(AioHTTPTestCase):
                         line = await self.client.ws_connect(page, headers=ours)
                         self.assertEqual(await line.receive_json(), {"call": call})
                         await line.close()
-        line = await self.client.ws_connect("/listen", headers=ours)
-        self.assertIn("not connected", (await line.receive_json())["error"])
+        with patch("core.app.EARS_SECONDS", 0):
+            line = await self.client.ws_connect("/listen", headers=ours)
+            self.assertIn("not connected", (await line.receive_json())["error"])
+
+    async def test_a_microphone_waits_for_the_ears_after_a_restart(self):
+        await self.log_in()
+        ours = {"Origin": str(self.client.make_url("/")).rstrip("/")}
+        line = await self.client.ws_connect("/listen?phone=1", headers=ours)
+        await line.send_bytes(b"\0" * 3200)  # you speak before the Mac is back
+        await asyncio.sleep(0.2)
+        async with self.helper(MAC_EARS, lambda message: [{"final": "hello there"}] if "audio" in message else []):
+            self.assertEqual(await line.receive_json(), {"final": "hello there"})
+            await line.close()
 
     async def test_a_call_on_the_iphone_stops_the_mac_listening(self):
         await self.log_in()
