@@ -91,8 +91,8 @@ class LampsTest(unittest.IsolatedAsyncioTestCase):
     async def test_one_by_name(self):
         one, _, small = await self.ready()
         self.assertEqual(await self.lamps.change(colour="#804000", lamp="the small lamp"), "Small lamp is #804000.")
-        self.assertEqual((small.pilot["r"], small.pilot["g"], one.pilot["temp"]), (255, 55, 2200))  # half on a screen is a fifth in a bulb
-        self.assertEqual((await self.lamps.look())["lamps"][2]["look"], "#ff7f00")  # and back, but for the rounding
+        self.assertEqual((small.pilot["r"], small.pilot["g"], one.pilot["temp"]), (255, 116, 2200))  # in the bulb's own numbers
+        self.assertEqual((await self.lamps.look())["lamps"][2]["look"], "#ff8000")  # and back
         self.assertEqual((await self.lamps.look())["colour"], "")  # not the same everywhere
         with self.assertRaisesRegex(BulbError, "You have: Lamp 1, Lamp 2, Small lamp"):
             await self.lamps.change(on=True, lamp="kitchen")

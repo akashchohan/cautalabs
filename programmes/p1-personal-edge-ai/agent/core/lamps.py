@@ -73,17 +73,27 @@ SCENES = {
 }  # fmt: skip
 
 
-# A screen shows half a step of green as a fifth of the light, a bulb as a half. Told the numbers of a screen, a bulb looks pale:
-# Cauta's green #14ff78 came out as mint (seen by the owner, 2026-12-24). So numbers are bent on the way to the bulb and back.
+# A screen shows half a step of green as a fifth of the light, a bulb as a half. And in these bulbs red is about twice and blue
+# three times as strong as green, while their green is a little blue by itself. Told the numbers of a screen, Cauta's green
+# came out teal and cyan came out blue. Measured with the room camera on 2026-12-24, its white balance and exposure held still.
 BEND = 2.2
+RED, BLUE, BLUE_IN_GREEN = 0.48, 0.33, 0.25
 
 
 def rgb(look: str) -> dict:
     """The colour of a screen, as strong as it goes, in the bulb's numbers. How bright is said apart."""
     parts = bytes.fromhex(look.lstrip("#"))
-    if not (most := max(parts)):
+    if not any(parts):
         raise BulbError("Black is no light. Switch it off instead.")
-    return {name: round((part / most) ** BEND * 255) for name, part in zip("rgb", parts)}
+    red, green, blue = ((part / 255) ** BEND for part in parts)
+    light = red * RED, green, max(0, blue - green * BLUE_IN_GREEN) * BLUE
+    return {name: round(part / max(light) * 255) for name, part in zip("rgb", light)}
+
+
+def on_screen(red: int, green: int, blue: int) -> str:
+    """And back: how a screen shows the bulb's numbers."""
+    light = red / RED, green, blue / BLUE + green * BLUE_IN_GREEN if blue else 0
+    return "#" + "".join(f"{round((part / (max(light) or 1)) ** (1 / BEND) * 255):02x}" for part in light)
 
 
 def dim(level: int, look: str = "", scene: str = "", speed: int = 0) -> dict:
@@ -116,16 +126,16 @@ TOGETHER = {
     "film night": Look("Your evening", dim(12, "#2a1cff"), dim(18, "2200K"), OFF),
     "campfire": Look("Your evening", dim(30, scene="fireplace", speed=60), dim(100, scene="fireplace", speed=120), dim(45, scene="candlelight")),
     "wind down": Look("Your evening", dim(18, "2200K"), dim(35, "2200K"), dim(8, "2200K")),
-    "nearly asleep": Look("Your evening", OFF, dim(8, "#ff7a1e"), OFF),
+    "nearly asleep": Look("Your evening", OFF, dim(18, "#ff7a1e"), OFF),
     "christmas eve": Look("Your evening", dim(30, "2200K"), dim(100, scene="christmas", speed=50), dim(55, scene="candlelight")),
     "diwali night": Look("Your evening", dim(45, "#ffb400"), dim(100, scene="diwali", speed=60), dim(55, scene="candlelight")),
-    "cauta": Look("Your colours", dim(80, "#00ff00"), dim(100, "#00ff50"), dim(35, "#64ff00")),
+    "cauta": Look("Your colours", dim(80, "#14ff78"), dim(100, "#14ffaa"), dim(35, "#78ff14")),
     "northern lights": Look("Your colours", dim(70, "#00ff5a"), dim(100, "#7a28ff"), dim(12, "#00dcff")),
-    "golden hour": Look("Your colours", dim(65, "#ffa03c"), dim(100, "#ff4664"), dim(30, "2200K")),
+    "golden hour": Look("Your colours", dim(65, "#ffa03c"), dim(100, "#ff8264"), dim(30, "2200K")),
     "neon city": Look("Your colours", dim(65, "#ff1493"), dim(100, "#00d2ff"), dim(18, "#8a2bff")),
     "under water": Look("Your colours", dim(75, scene="ocean", speed=40), dim(100, "#00ffb4"), dim(12, "#0078ff")),
     "sunset sky": Look("Your colours", dim(75, scene="sunset", speed=30), dim(100, "#ff6414"), dim(25, "2200K")),
-    "deep forest": Look("Your colours", dim(65, scene="forest", speed=30), dim(100, "#3cff00"), dim(22, "2700K")),
+    "deep forest": Look("Your colours", dim(60, "#28dc3c"), dim(100, "#8cff28"), dim(22, "2700K")),
     "rose garden": Look("Your colours", dim(50, "#ff78a0"), dim(100, "#c83cff"), dim(22, "2200K")),
     "house party": Look("Your colours", dim(100, scene="party", speed=120), dim(100, scene="club", speed=140), dim(35, scene="party", speed=80)),
 }  # fmt: skip
@@ -183,9 +193,8 @@ def shine(pilot: dict) -> dict:
         colour = min(KELVIN, key=lambda name: abs(KELVIN[name] - kelvin))
         look = "#ffb866" if kelvin < 2450 else {"warm white": "#ffd9a0", "white": "#fff4e0", "cold white": "#e3efff"}[colour]
     elif any(pilot.get(part) for part in "rgb"):
-        red, green, blue = (round((pilot.get(part, 0) / 255) ** (1 / BEND) * 255) for part in "rgb")
-        look = f"#{red:02x}{green:02x}{blue:02x}"
-        hue, strong, _ = colorsys.rgb_to_hsv(red, green, blue)
+        look = on_screen(*(pilot.get(part, 0) for part in "rgb"))
+        hue, strong, _ = colorsys.rgb_to_hsv(*bytes.fromhex(look[1:]))
         colour = "white" if strong < 0.15 else min(COLOURS, key=lambda name: min(abs(COLOURS[name][0] - hue), 1 - abs(COLOURS[name][0] - hue)))
     return {"on": bool(pilot.get("state")), "brightness": pilot.get("dimming") or 100, "colour": colour, "look": look, "kelvin": kelvin, "scene": scene, "speed": pilot.get("speed") if scene else None}
 
