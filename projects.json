@@ -19,9 +19,9 @@
       "name": "Cauta",
       "problem": "Sensors and tools make more signals than a person can follow.",
       "fix": "An AI with its own ears, eyes, voice and memory. Next: turning signals into something a person can feel.",
-      "status": "early, used daily by its author",
+      "status": "early beta, used daily by its author",
       "links": {
-        "code": "https://github.com/akashchohan/cautalabs/tree/main/programmes/p1-personal-edge-ai/agent"
+        "code": "https://github.com/akashchohan/Cauta"
       },
       "next": "Drive Experiment 1 of new senses",
       "results": [],

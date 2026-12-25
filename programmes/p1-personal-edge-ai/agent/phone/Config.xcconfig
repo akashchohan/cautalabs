@@ -1,5 +1,0 @@
-// Your Apple team number stays on your Mac: Local.xcconfig is not in git. Two lines:
-//   DEVELOPMENT_TEAM = ABCDE12345
-//   CAUTA_PI = 100.x.y.z:8420     your Pi's number, from: tailscale ip -4 <name of your Pi>
-CAUTA_PI =
-#include? "Local.xcconfig"

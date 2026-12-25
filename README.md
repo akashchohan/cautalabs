@@ -18,7 +18,7 @@ CautaLabs is an independent research lab run by one person, [Akash Chohan](https
 
 | | What it is | Status |
 | --- | --- | --- |
-| **[Cauta](programmes/p1-personal-edge-ai/agent/)** | The lab's own AI, with ears, eyes, a voice and its own memory. Claude or Gemini can be swapped behind it | Works every day for its author. Early, not ready for others |
+| **[Cauta](https://github.com/akashchohan/Cauta)** | The lab's own AI and main tool, with ears, eyes, a voice and its own memory. Claude or Gemini can be swapped behind it | Early beta. Works every day for its author; nobody else has set it up yet |
 | **[New senses](programmes/p4-new-senses/)** | Experiment 1: feel where a sound comes from, and find out whether that becomes natural | Planned, next |
 | **[Twin](https://github.com/akashchohan/Twin)** | A small tool made along the way: two accounts of the same Mac app at the same time | Public beta. Free and open source |
 
@@ -30,7 +30,7 @@ Cauta's core runs on a Raspberry Pi 5. It listens and speaks, keeps its own memo
 
 **Where it is going:** sensors make far more data than a person can feel. Cauta is being built as the layer between the signal and the body: it decides what matters now, turns it into one simple feeling, sound or picture, and changes that as the person learns. This part does not exist yet.
 
-It is written with the help of AI coding tools. What works and what does not: [progress notes](programmes/p1-personal-edge-ai/agent/docs/PROGRESS.md).
+It is written with the help of AI coding tools. What works and what does not: [its own page](https://github.com/akashchohan/Cauta).
 
 ## Research programmes
 
@@ -49,7 +49,7 @@ It is written with the help of AI coding tools. What works and what does not: [p
 | P1.2 | [silent-speech](programmes/p1-personal-edge-ai/silent-speech/) – commands nobody can hear | A skin-contact sensor, an open dataset, a fine-tuned speech model, a preprint. Murmur first, then muscle signals (EMG) | Starting: first recordings next |
 | P1.3 | [wear](programmes/p1-personal-edge-ai/wear/) – behind-the-ear wearable | Hidden audio out and silent-speech in, linked to the home system | After the P1.2 sensor gate |
 | P1.4 | [ring](programmes/p1-personal-edge-ai/ring/) – control ring | Press to wake, double press to stop, hold to mute | Later |
-| P1.5 | [agent](programmes/p1-personal-edge-ai/agent/) – action layer | Commands carried out on the Mac; local vs cloud vs router measured | **Working, early** |
+| P1.5 | [agent](programmes/p1-personal-edge-ai/agent/) – action layer, now [Cauta](https://github.com/akashchohan/Cauta) | Commands carried out on the Mac; local vs cloud vs router measured | **Working, early** |
 
 ## Layout
 

@@ -22,7 +22,7 @@ Cauta's mark is the main character. It is drawn as SVG and stays with the visito
 | 5. Remember | Loose dots find each other and form one thread; the visitor can pull it | "Keep more than one head can hold." |
 | 6. Cauta | Many thin signals enter from the left, one calm pulse leaves on the right. The visitor can add more signals; the output stays calm | "Cauta decides what matters." |
 | 7. What could come | Three small drawings that answer to touch: food turning, a magnetic field, a friend's heartbeat | Each one has the label "Idea" |
-| 8. In the workshop | Cauta, Cauta Ear, the pendant, Twin: one large line each with a small moving drawing and a status | From `projects.json` and `PROGRESS.md` |
+| 8. In the workshop | Cauta, Cauta Ear, the pendant, Twin: one large line each with a small moving drawing and a status | From `projects.json` and [Cauta's page](https://github.com/akashchohan/Cauta) |
 | 9. Experiment 1 | Its three parts, and an empty chart that says "No results yet" | From `programmes/p4-new-senses` |
 | 10. Promises | Plain large list, no animation | From `VISION.md` |
 | 11. Founder | "Built by Akash Chohan, founder." One real photo, one sentence, links to akashchohan.com and GitHub | |

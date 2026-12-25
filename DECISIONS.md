@@ -184,3 +184,10 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 - **Unchanged:** independent research, not a company (D-001). Privacy stays a promise.
 - **Focus:** one experiment at a time.
 - **Revisit:** the line, not before June 2027. Programme 4 after Experiment 1, part B.
+
+### D-027 · 2026-12-25 · Cauta has its own repository (carries out D-013)
+- **What:** Cauta's code, the Cauta Ear and the pendant moved to [`akashchohan/Cauta`](https://github.com/akashchohan/Cauta), Apache-2.0, as an early beta. This repository keeps the research: programmes, decisions, benchmarks.
+- **Why:** Cauta is a tool that supports the lab, like Twin. A tool that others may try needs its own first page, issues and releases.
+- **Considered:** waiting until it passes the release list in `VISION.md` (D-026, a note of the same day). Not chosen: it is called an early beta until it passes.
+- **New history:** it starts without the old one. The old history stays here.
+- **Private:** working notes, recordings and what Cauta makes for its owner never go into either repository.
