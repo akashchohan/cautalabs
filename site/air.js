@@ -6,7 +6,7 @@
 (() => {
   const STILL = document.documentElement.classList.contains('still');
   const INK = '#071c14', DEEP = '#054d38', GREEN = ['#0fc79a', '#33f29e', '#a3f56a'], TAU = Math.PI * 2;
-  const sections = [...document.querySelectorAll('[data-scene]')], names = sections.map(s => s.dataset.scene);
+  const sections = [...document.querySelectorAll('[data-scene]')], names = sections.map(s => s.dataset.scene), words = sections.map(s => s.querySelector('.words'));
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), mix = (a, b, t) => a + (b - a) * t, soft = t => { t = clamp(t); return t * t * (3 - 2 * t); };
   const spring = (x = 0) => ({ x, v: 0, to(goal, k, c, dt) { this.v += (k * (goal - this.x) - c * this.v) * dt; this.x += this.v * dt; return this.x; } });
   const random = seed => { const x = Math.sin(seed * 127.1) * 43758.5453; return x - Math.floor(x); };
@@ -14,11 +14,23 @@
 
   /* ---------- Where the sound is: pointer, finger or arrow keys. By itself until somebody moves. ---------- */
   const S = { x: innerWidth / 2, y: innerHeight / 2, tx: innerWidth / 2, ty: innerHeight / 2, auto: true, left: 0, touch: false, pan: 0 };
-  let w = 1, h = 1;
+  // h is the screen with a phone's address bar, whole the screen without it. Pictures use h, lines run through whole, so nothing jumps when the bar goes away.
+  let w = 1, h = 1, whole = 1;
+  const SWIPE = matchMedia('(pointer: coarse), (max-aspect-ratio: 1/1)'), ruler = document.createElement('div');
+  ruler.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;width:0;height:100svh;padding-top:0'; document.body.append(ruler);
+  const tallest = unit => { ruler.style.height = `100${unit}`; return Math.round(ruler.getBoundingClientRect().height) || innerHeight; };
   if (!STILL) {
     const go = e => { S.tx = e.clientX; S.ty = e.clientY; S.auto = false; S.left = 0; S.touch = e.pointerType === 'touch'; }, away = () => S.left = performance.now();
-    addEventListener('pointermove', go, { passive: true }); addEventListener('pointerdown', go, { passive: true });
-    addEventListener('pointerup', e => { if (e.pointerType === 'touch') away(); }); addEventListener('pointercancel', away);
+    // A finger that swipes to the next screen must not shake the air. It is the sound only when it rests, taps or moves across.
+    let rest = 0, from = null; const lift = () => { clearTimeout(rest); from = null; };
+    addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') return go(e); lift(); from = e; rest = setTimeout(() => { if (from) go(from); from = null; }, 160); }, { passive: true });
+    addEventListener('pointermove', e => {
+      if (!from || e.pointerType !== 'touch') return go(e);
+      const dx = Math.abs(e.clientX - from.clientX), dy = Math.abs(e.clientY - from.clientY);
+      if (dx > 8 && dx > dy) { lift(); go(e); } else if (dy > 8) clearTimeout(rest);
+    }, { passive: true });
+    addEventListener('pointerup', e => { if (e.pointerType !== 'touch') return; if (from) go(from); lift(); away(); });
+    addEventListener('pointercancel', () => { lift(); away(); });
     document.documentElement.addEventListener('pointerleave', away);
     addEventListener('keydown', e => {
       const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
@@ -32,13 +44,13 @@
   /* ---------- The pictures, drawn once and then read line by line. ---------- */
   let tall = false, pic = {}, em = 0, wrists = [], throat = {}, word = {}, full = {}, wire = {}, slots = {}, base = 0, face = {};
   function measure() {
-    w = document.documentElement.clientWidth; h = innerHeight; tall = w <= h;
+    w = document.documentElement.clientWidth; h = tallest('svh'); whole = Math.max(h, tallest('lvh')); tall = w <= h;
     const gut = Math.max(20, w * .026);
     pic = { x: gut, y: h * (tall ? .13 : .1), w: w - 2 * gut, h: h * (tall ? .46 : .54), gut };
     // Boxes in the text that wait for a drawing.
     for (const name of ['ideas', 'shop', 'lab']) slots[name] = [...document.querySelectorAll(`.${name} .slot`)].map(el => { const b = el.closest('.words').getBoundingClientRect(), r = el.getBoundingClientRect(), s = { x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height }; return { ...s, cx: s.x + s.w / 2, cy: s.y + s.h / 2, r: Math.min(s.w, s.h) / 2 }; });
     // The portrait: from the top edge on a wide screen, under the name on a phone.
-    const high = tall ? Math.min(h * .47, w * 1.02) : Math.min(h * .87, w * .56), wide = high * .93;
+    const high = tall ? Math.min(h * .47, w * 1.02, words.at(-1).querySelector('h2').getBoundingClientRect().top - words.at(-1).getBoundingClientRect().top - h * .075 - 8) : Math.min(h * .87, w * .56), wide = high * .93;
     face = { y: tall ? h * .075 : 0, h: high, w: wide, x: tall ? (w - wide) / 2 : w - pic.gut - wide };
     base = slots.lab[0].y + slots.lab[0].h * .9;
   }
@@ -48,7 +60,7 @@
       const wide = (s, f) => { pen.font = `700 ${f}px Geist`; return [...s].reduce((a, c) => a + pen.measureText(c).width + f * track, 0) - f * track; };
       em = Math.min(pic.w / Math.max(...text.map(s => wide(s, 100))) * 100, h * (tall ? .2 : .36));
       pen.font = `700 ${em}px Geist`;
-      text.forEach((s, i) => { let x = pic.gut; const y = h / 2 + em * .36 + (i - (text.length - 1) / 2) * em * .98; for (const c of s) { pen.fillText(c, x, y); x += pen.measureText(c).width + em * track; } });
+      text.forEach((s, i) => { let x = pic.gut; const y = h * (tall ? .44 : .5) + em * .36 + (i - (text.length - 1) / 2) * em * .98; for (const c of s) { pen.fillText(c, x, y); x += pen.measureText(c).width + em * track; } });
     },
     what() {},
     // A simple person with open arms.
@@ -179,7 +191,7 @@
     else for (wait += dt; wait > 0; wait -= 1 / RATE) { phase += hz * TAU / RATE; past.unshift({ ...now, p: phase }); if (past.length > 2 * RATE) past.pop(); }
     const strong = L + A * 1.05 + W * .12 + M * .1 + F * .55 + I * .1 + Y * .1 + X * .45;                       // screen 4 is silent: the air stands still
 
-    air.clearRect(0, 0, w, h);
+    air.clearRect(0, 0, w, whole);
     // Screen 4: the word appears where the voice has already been.
     if (V > 0) say = one ? 1.2 : S.auto ? (t * .3 % 1.7) * 1.15 : mix(say, clamp((S.x - w * .3) / (w * .5)) * 1.2, 1 - Math.exp(-dt * 7));
     const cx = w / 2, calmX = cx + wire.r, beatX = calmX + ((t * .42) % 1.25) * (w - calmX) / 1;
@@ -196,8 +208,8 @@
       if (I > 0) { const o = Math.abs(l.x - heart.cx); if (o < heart.w * .5) lit = Math.max(lit, I * (tall ? .3 : .8) * (.25 + .75 * love) * thump(beat - o / (heart.w * 1.6)) * (1 - o / (heart.w * .5))); }
       const x = l.x + u; l.u = u;
       if (P > .98) continue;                                             // screen 10 is plain paper
-      air.fillStyle = INK; air.globalAlpha = .13 * (1 - P); air.fillRect(x - .5, 0, 1, h);
-      if (lit > .02) { air.fillStyle = GREEN[1]; air.globalAlpha = clamp(lit); air.fillRect(x - pitch * .31, 0, pitch * .62, h); }
+      air.fillStyle = INK; air.globalAlpha = .13 * (1 - P); air.fillRect(x - .5, 0, 1, whole);
+      if (lit > .02) { air.fillStyle = GREEN[1]; air.globalAlpha = clamp(lit); air.fillRect(x - pitch * .31, 0, pitch * .62, whole); }
       // The thick parts slide from one picture to the next, starting near the dot.
       const q = soft(p * 1.7 - .7 * Math.abs(l.x - dot.x.x) / w), pairs = l.pairs[Math.min(k, names.length - 2)], list = k === next ? l.runs[k] : pairs;
       if (!list || !list.length) continue;
@@ -216,7 +228,7 @@
     const each = Math.max(w * .011, 6);
     edges.forEach((list, s) => {
       const e = then((s ? w - S.x : S.x) / c), g = (s ? e.right : e.left) * L, level = g ** 1.2 * (.45 + .55 * Math.max(0, Math.cos(e.p)));
-      list.forEach((b, i) => { const goal = clamp(level * 10 - i), v = clamp(one ? goal : b.to(goal, 380, 28, dt), 0, 1.05), x = s ? w - each * (i + .5) : each * (i + .5); if (v > .01) { air.globalAlpha = 1; air.fillStyle = GREEN[Math.floor(i / 3)]; air.fillRect(x - each * v / 2, 0, each * v + .5, h); } });
+      list.forEach((b, i) => { const goal = clamp(level * 10 - i), v = clamp(one ? goal : b.to(goal, 380, 28, dt), 0, 1.05), x = s ? w - each * (i + .5) : each * (i + .5); if (v > .01) { air.globalAlpha = 1; air.fillStyle = GREEN[Math.floor(i / 3)]; air.fillRect(x - each * v / 2, 0, each * v + .5, whole); } });
     });
     const news = then((L > .5 ? (S.pan < 0 ? S.x : w - S.x) : Math.abs(wrists[side].x - source)) / c), n = Math.floor(news.p / TAU), touched = Math.max(0, Math.cos(news.p)) ** 2;
     if (n !== felt) { felt = n; buzz(L * far + A * .7); }
@@ -230,7 +242,7 @@
     }
 
     // Screen 5: loose dots find each other. The thread follows the hand.
-    formed = one ? 1 : clamp(formed + dt * (M > .75 ? .5 : -1.2)); const f = soft(formed);
+    formed = one ? 1 : clamp(formed + dt * (M > .6 ? (SWIPE.matches ? .95 : .5) : -1.2)); const f = soft(formed);
     let middle = null;
     if (M > .01) {
       const by = pic.y + pic.h * .5, lean = one || S.auto ? 0 : 1;
@@ -334,7 +346,7 @@
   }
 
   /* ---------- Scrolling ---------- */
-  const sign = document.querySelector('.name'), words = sections.map(s => s.querySelector('.words'));
+  const sign = document.querySelector('.name');
   let tops = [];
   const place = () => {                                                   // which scene the reader is in
     const y = scrollY, hold = i => tops[i].height - h; let i = tops.length - 1;
@@ -342,7 +354,7 @@
     if (i === tops.length - 1) return i;
     return i + clamp((y - tops[i].top - hold(i)) / h);
   };
-  const paper = (canvas) => { const dense = Math.min(2, devicePixelRatio || 1), air = canvas.getContext('2d'); canvas.width = w * dense; canvas.height = h * dense; air.setTransform(dense, 0, 0, dense, 0, 0); return air; };
+  const paper = (canvas) => { const dense = Math.min(2, devicePixelRatio || 1), air = canvas.getContext('2d'); canvas.width = w * dense; canvas.height = whole * dense; if (!STILL) canvas.style.height = `${whole}px`; air.setTransform(dense, 0, 0, dense, 0, 0); return air; };
 
   function stills() {                                                     // reduced motion: one still picture for each scene
     sections.forEach((s, i) => {
@@ -354,22 +366,25 @@
   Promise.allSettled([document.fonts.load('700 100px Geist'), photo.decode()]).then(() => {
     let air, last = performance.now(), before = 0;
     const size = () => {
-      if (innerWidth === before && Math.abs(innerHeight - h) < 130 && S.touch) return;   // a phone's address bar comes and goes
+      if (before && document.documentElement.clientWidth === w && tallest('svh') === h) return;   // only a phone's address bar came or went
       const fx = S.tx / w, fy = S.ty / h, first = !before; before = innerWidth; measure(); cut(); engrave();
       tops = sections.map(s => ({ top: s.offsetTop, height: s.offsetHeight }));
       if (STILL) return stills();
       if (!first) { S.tx = S.x = fx * w; S.ty = S.y = fy * h; } air = paper(document.getElementById('air'));
     };
     size(); addEventListener('resize', size); if (STILL) return;
-    source = S.x;
+    source = S.x; let shown = place();
     const loop = time => {
       const dt = clamp((time - last) / 1000, .001, .034); last = time; clock += dt;
       if (S.left && time - S.left > 2500) { S.auto = true; S.left = 0; }
-      if (S.auto) { S.tx = w * (.5 + .44 * Math.sin(clock * .62 + .5)); S.ty = h * (.5 + .1 * Math.sin(clock * .9)); if (tall && names[Math.round(place())] === 'ideas') { S.ty = h * (.42 + .28 * Math.sin(clock * .7)); S.tx = w * (.26 + .1 * Math.sin(clock)); } }
+      if (S.auto) { S.tx = w * (.5 + .44 * Math.sin(clock * .62 + .5)); S.ty = h * (.5 + .1 * Math.sin(clock * .9)); if (tall && names[Math.round(place())] === 'ideas') { S.ty = h * (.42 + .28 * Math.sin(clock * .7)); S.tx = w * (.26 + .1 * Math.sin(clock)); } if (tall && names[Math.round(place())] === 'founder') { S.tx = w * (.8 + .07 * Math.sin(clock * .8)); S.ty = h * (.85 + .02 * Math.sin(clock * .9)); } }   // on a phone it stays off the words
       const e = 1 - Math.exp(-dt * (S.auto ? 3 : 16)); S.x += (S.tx - S.x) * e; S.y += (S.ty - S.y) * e; S.pan = clamp(S.x / w * 2 - 1, -1, 1);
-      const at = place(); draw(air, at, dt, false);
+      const at = place(), swipe = SWIPE.matches;
+      shown = swipe && Math.abs(at - shown) < 1.6 ? shown + (at - shown) * (1 - Math.exp(-dt * 16)) : at; if (Math.abs(at - shown) < .002) shown = at;   // the picture follows the finger softly
+      draw(air, shown, dt, false);
       const plain = names.indexOf('promises'), seen = clamp(Math.abs(at - plain) * 2.5 - .6); if (sign.o !== seen) { sign.style.opacity = sign.o = seen; }   // the name leaves room for the list
-      words.forEach((el, i) => { const o = i === Math.floor(at) ? 1 - soft((at % 1) * 3.2) : i === Math.floor(at) + 1 ? soft((at % 1) * 3.2 - 2.2) : 0; if (el.o !== o) { el.style.opacity = o; el.o = o; } });
+      const out = p => swipe ? 1 - soft((p - .18) / .42) : 1 - soft(p * 3.2), come = p => swipe ? soft((p - .25) / .4) : soft(p * 3.2 - 2.2);
+      words.forEach((el, i) => { const o = i === Math.floor(at) ? out(at % 1) : i === Math.floor(at) + 1 ? come(at % 1) : 0; if (el.o !== o) { el.style.opacity = o; el.o = o; } });
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
