@@ -3,7 +3,14 @@
 New session or another Claude account: read only this file, then continue. Details by topic (listening, control, screen, voice, lessons, measurements, privacy) are in `NOTES.md`; open it when a task touches one. Update it after every step.
 Last updated: 2026-12-25
 
-## Newest (2026-12-25, 14:05): an alarm at 8:00 with a rising song, and "Where you left off"
+## Newest (2026-12-25, 16:50): the voice stopped in the middle of sentences
+
+- **Cause:** Cauta's own window. Its drifting fog, shine and ring made macOS redraw the 49" screen all the time: 41 to 47% of the graphics chip with the window shown, 11% with it hidden. The studio voices then made 0.6 to 1.1 s of speech a second, so the sound ran out. On top, the second piece of sound was too big and came too late.
+- **Fix:** the background moves only while the page is used and Cauta has nothing to do (`settleDown` in `app.js`, `body.still`); the ring draws 30 pictures a second, 10 after 20 s without use. The first pieces of sound are smaller (`Vox.PIECES`), and `Reserve` (`mac/acting.py`) holds the beginning back as long as the last sentences say is needed.
+- **Measured** with the window shown: 1.25 to 1.32 times real time, no silence in four long answers (before: 1 or 2 in each), first sound after 1.1 to 1.2 s (0.6 to 0.8 before). Made silently; not yet heard by the author.
+- Tried without gain: preparing the next step early, compiled steps, a higher priority.
+
+## Before (2026-12-25, 14:05): an alarm at 8:00 with a rising song, and "Where you left off"
 
 - **Every day at 8:00** (a reminder on the Pi, `does = {"bright": 60, "song": "", "loud": 45}`): the screens come on at 60%, a note shows the weather and the day, and a song starts at 30% (the owner found less too low to wake up) and rises over 4 minutes to 45% (`mac/alarm.py`). By voice: “wake me at 7 with my music” (tool `mac_screens`, `song`, `loud`, at most 60). Any word about the sound, or a hand on the volume, stops the rising.
 - **Which song:** one of the last 40 that were asked for (`songs.json`, only on the Mac), not the same twice in a row, then the owner's own YouTube mix (`list=RDMM`) in their own Chrome.

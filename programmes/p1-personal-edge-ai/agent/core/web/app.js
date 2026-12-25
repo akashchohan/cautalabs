@@ -79,9 +79,19 @@ const calmly = matchMedia("(prefers-reduced-motion: reduce)");
 const SPRING = getComputedStyle(document.documentElement).getPropertyValue("--spring");
 // The ring shows what Cauta is doing. It sits in the middle at the start, and beside the text later.
 let inMyVoice = false; // does it speak with a copy of your voice? Then the ears close until it is silent again
+// The moving background shares the graphics chip with Cauta's voice: on a big screen it took a third of it, and the voice stopped
+// in the middle of sentences (2026-12-25). So it moves only while you use the page and Cauta has nothing to do.
+let touched = performance.now();
+for (const kind of ["pointermove", "pointerdown", "keydown", "wheel"]) addEventListener(kind, () => { touched = performance.now(); if (ring.resting) settleDown(); }, { passive: true });
+function settleDown() {
+  ring.resting = performance.now() - touched > 20_000;
+  document.body.classList.toggle("still", ring.resting || ring.state !== "idle");
+}
+setInterval(settleDown, 2000);
 function mood() {
   const state = document.body.dataset.state;
   ring.state = playing ? "speaking" : waiting ? "idle" : state === "idle" && listening ? "listening" : state;
+  settleDown();
   // The ears must know, because Cauta's own voice can reach the microphone, above all when it is a copy of yours.
   const speaks = playing > 0 && (inMyVoice ? "speaking mine" : "speaking");
   if (listening && listening.speaks !== speaks && listening.line.readyState === WebSocket.OPEN) {

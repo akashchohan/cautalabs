@@ -14,6 +14,7 @@ import base64
 import contextlib
 import gc
 import io
+import itertools
 import json
 import logging
 import os
@@ -35,7 +36,7 @@ from mlx_audio.lm.models.cache import KVCache
 from mlx_audio.tts.models.chatterbox_turbo.chatterbox_turbo import S3GEN_SIL, punc_norm
 from mlx_audio.tts.utils import load_model
 
-from acting import as_spoken
+from acting import Reserve, as_spoken
 
 PI = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
       os.environ.get("CAUTA_PI", "cauta@rasp5"), "exec cauta/.venv/bin/python cauta/core/bridge.py "
@@ -210,6 +211,7 @@ class Vox:
                 yield self.model.sample_rate, sound
         mx.clear_cache()
 
+    PIECES = (3, 3, 4, 6, 9, 12)  # steps in each piece of sound: small ones first, so that the next one is there before the last one was heard
     BEFORE = 4  # steps decoded again before each piece, so that the joins cannot be heard
     STEPS = 8  # how carefully each step is drawn
 
@@ -230,7 +232,7 @@ class Vox:
         out = m.fsq_layer(out) * is_sound + out * (1 - is_sound)
         rest, rest_cache = m.residual_lm(m.fusion_concat_proj(mx.concatenate([out, heard], axis=-1)))
         now, more = out[:, -1], rest[:, -1]
-        steps, given, goal = [recording[None, i] for i in range(-self.BEFORE, 0)], self.BEFORE, 3
+        steps, given, piece = [recording[None, i] for i in range(-self.BEFORE, 0)], self.BEFORE, 0
         for n in range(40 + 3 * len(text)):
             drawn = m.feat_decoder.sample(
                 mu=mx.concatenate([m.lm_to_dit_proj(now), m.res_to_dit_proj(more)], axis=-1), n_timesteps=self.STEPS,
@@ -238,10 +240,10 @@ class Vox:
             ).transpose(0, 2, 1)  # fmt: skip
             steps.append(drawn)
             last = n > 2 and mx.argmax(m.stop_head(nn.silu(m.stop_proj(now))), axis=-1).item() == 1
-            if last or len(steps) - given >= goal:
+            if last or len(steps) - given >= self.PIECES[piece]:
                 sound = m.audio_vae.decode(mx.concatenate(steps[given - self.BEFORE :], axis=1)).flatten()
                 yield np.array(sound[self.BEFORE * m.patch_size * m.audio_vae.decode_chunk_size :])
-                given, goal = len(steps), min(goal * 2, 12)
+                given, piece = len(steps), min(piece + 1, len(self.PIECES) - 1)
             if last:
                 return
             heard = m.enc_to_lm_proj(m.feat_encoder(drawn[:, None].astype(kind)))
@@ -436,7 +438,7 @@ def serve(voices: Voices, usual: str) -> None:
             line.stdin.flush()
 
         threading.Thread(target=listen, daemon=True).start()
-        used = time.monotonic()
+        used, reserve = time.monotonic(), Reserve()
         while True:
             try:
                 *_, job = jobs.get(timeout=AWAKE_SECONDS)
@@ -470,7 +472,9 @@ def serve(voices: Voices, usual: str) -> None:
             try:
                 speaker = job.get("speaker") or "1"
                 voice = voices.get(name, speaker)
-                for rate, sound in voice.pieces(as_spoken(job["text"], thinks(name, speaker)), speaker):
+                words = as_spoken(job["text"], thinks(name, speaker))
+                wanted = itertools.takewhile(lambda _, number=number: number not in skipped, voice.pieces(words, speaker))
+                for rate, sound in reserve.hold(wanted, words):
                     if number in skipped:
                         break  # you interrupted
                     first = first or time.perf_counter() - start

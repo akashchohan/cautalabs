@@ -84,6 +84,7 @@ img { -webkit-user-drag: none; }
 .fog i:nth-child(3) { --light: light-dark(#c9e8a82b, #5fce9821); left: 30vmax; bottom: -46vmax; --to: 16vmax, -20vmax; animation-duration: 75s; animation-timing-function: steps(600); }
 @keyframes drift { to { transform: translate(var(--to)); } }
 @media (prefers-reduced-motion: reduce) { .fog i { animation: none; } }
+body.still .fog i, body.still .box::after { animation-play-state: paused; } /* the voice needs the graphics chip more */
 
 #live { background: var(--side); }
 .rail { grid-area: rail; background: var(--side); width: 5.8rem; border-radius: 1.8rem; z-index: 3; padding: .9rem .5rem; display: flex; flex-direction: column; align-items: center; gap: .35rem; }

@@ -2,7 +2,7 @@
 // to your voice, turns while a model thinks, and ripples while Cauta speaks.
 "use strict";
 
-const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
+const ring = { state: "idle", loud: 0, light: false, resting: false }; // app.js sets these
 {
   const canvas = document.getElementById("ring"), pen = canvas.getContext("2d"), marks = document.querySelectorAll("canvas.mark");
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -23,7 +23,7 @@ const ring = { state: "idle", loud: 0, light: false }; // app.js sets these
   const ask = next => (canvas.ownerDocument.defaultView ?? window).requestAnimationFrame(next);
 
   function draw(now) {
-    if (canvas.ownerDocument.hidden || Math.abs(now - before) < (ring.state === "idle" ? 30 : 14)) return; // 60 pictures a second, and 30 while it rests
+    if (canvas.ownerDocument.hidden || Math.abs(now - before) < (ring.resting && ring.loud < .03 ? 95 : 30)) return; // 30 pictures a second, and 10 while nobody uses the page
     const step = Math.max(0, Math.min(.1, (now - before) / 1000));
     before = now;
     const size = Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio));

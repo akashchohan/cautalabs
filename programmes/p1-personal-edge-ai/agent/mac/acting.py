@@ -3,6 +3,7 @@
 Until 2026-12-23 it also put in breaths, sighs and laughs. They sounded acted, so the voice now only speaks."""
 
 import re
+import time
 
 SPOKEN = [(re.compile(rf"\b{a}" + (r"\b" if a[-1].isalpha() else "")), b) for a, b in {
     "However,": "But", "Therefore,": "So", "Additionally,": "Also,", "Furthermore,": "And", "In addition,": "Also,",
@@ -26,3 +27,46 @@ def as_spoken(text: str, thinks: bool = False) -> str:
         text = written.sub(lambda m, said=said: said[0].upper() + said[1:] if m[0][0].isupper() else said, text)
     text = re.sub(r"\s+", " ", text).strip()
     return (mood[0].strip().lower() + " " if mood and text else "") + text[:1].upper() + text[1:]
+
+
+class Reserve:
+    """Speech is heard while it is still being made. When the Mac is busy, making it takes longer than saying it, and the voice
+    stopped in the middle of a sentence. So the beginning is held back just long enough that the rest arrives in time."""
+
+    LETTERS = 13  # spoken in a second
+    LONGEST = 5  # seconds of speech, more is never held back
+
+    def __init__(self):
+        self.speeds = [1.3]  # seconds of speech made in one second, for the last sentences
+
+    def needed(self, text: str) -> float:
+        """Seconds of speech to have before the first one is heard."""
+        speed = min(self.speeds) * 0.9  # a little less than it was, because it goes up and down
+        least = 0.6 if speed < 1.6 else 0.0  # the first piece alone is over before the second one is made
+        return min(self.LONGEST, max(least, len(text) / self.LETTERS * (1 - speed)))
+
+    def learn(self, speech: float, took: float) -> None:
+        if speech > 1.5 and took > 0:  # short ones say little about it
+            self.speeds = [*self.speeds[-1:], speech / took]
+
+    def hold(self, sounds, text: str, clock=time.perf_counter):
+        """The same pieces (rate, sound), the first ones together once there are enough."""
+        needed, kept, ready, start, made = self.needed(text), [], 0.0, None, 0.0
+        for rate, sound in sounds:
+            if start is None:
+                start = clock()  # the time before the first sound says nothing about the speed
+            else:
+                made += len(sound) / rate
+                now = clock()
+            ready += len(sound) / rate
+            if kept is not None:
+                kept.append((rate, sound))
+                if ready < needed:
+                    continue
+                yield from kept
+                kept = None
+            else:
+                yield rate, sound
+        yield from kept or ()
+        if made:
+            self.learn(made, now - start)

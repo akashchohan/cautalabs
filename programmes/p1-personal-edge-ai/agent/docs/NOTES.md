@@ -156,7 +156,7 @@ The voice copies the *manner* of its clip, not only its sound. The first clips w
 
 Orpheus runs through its own loop in `mac/voice.py`: it is shrunk from 8 to 4 bits when it loads, and needs the two marks in `BEGIN` before the sound; without them it rambled.
 
-**The graphics chip is shared.** The page's animated background once took 28 to 42% of it and slowed every voice, so the background now stands still. Two copies of Drama at once (a test beside the running one) fill the memory and the Mac starts swapping.
+**The graphics chip is shared.** The page's animated background once took 28 to 42% of it and slowed every voice, so the background stood still. The look of 2026-12-24 made it move again, with the same result; since 2026-12-25 it moves only while the page is used and Cauta is idle. Before adding anything that moves, compare the share of `WindowServer` (`ioreg -r -c IOAccelerator -l`, `accumulatedGPUTime`) with the window shown and hidden. Two copies of Drama at once (a test beside the running one) fill the memory and the Mac starts swapping.
 
 Ideas not tried yet for Drama: its sound decoder at half precision (about 1 GB less), its largest part at 3 bits (about 4.5 GB less; the sound must be compared by ear).
 
