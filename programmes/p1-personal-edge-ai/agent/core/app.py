@@ -120,7 +120,7 @@ EXPECTED = ["Cauta", "Claude", "Opus", "Sonnet", "Haiku", "Gemini", "Raspberry P
             "Codex", "Antigravity", "Finder", "Safari", "Chrome", "BBC", "Freeform", "Downloads", "tab", "window", "scroll", "Chrome profile", "AirPods"]  # fmt: skip
 NOT_THERE = "Play something like it instead"  # what the Mac's helper says when a song has no next one
 SHARED = ("voice", "speak", "loud", "pace", "answer-when", "wake", "theme")  # choices every page follows
-OWNER = ("name", "chrome", "town")
+OWNER = ("name", "chrome", "town", "accent")
 # Put before a sentence that the open microphone picked up without the name "Cauta" in it.
 OVERHEARD = (
     "(The open microphone picked this up without your name in it, {since}. First judge this sentence alone, whatever "
@@ -557,6 +557,12 @@ async def carry_out(
         due = datetime.now() + timedelta(seconds=seconds)
         app[REMINDERS].add(words, due)
         return "pi", f"Okay, I'll tell you at {due:%H:%M}{f':{due:%S}' if seconds < 600 else ''}."
+    if decision.node == "mac" and decision.action == "screens on":
+        start, result = time.perf_counter(), await good_morning(app)
+        app[STORE].add_step(command_id, "mac", decision.action, (time.perf_counter() - start) * 1000)
+        with contextlib.suppress(LinkError):  # on the screens themselves, for who looks there
+            await app[MAC].ask({"do": "notify", "text": result}, 5)
+        return "mac", result
     if decision.node == "mac":
         start = time.perf_counter()
         try:
@@ -592,6 +598,30 @@ async def carry_out(
     return "none", decision.reason
 
 
+def screens_job(wish: str) -> dict:
+    """ "on", "on 60", "off", "at 40" or "by -20"."""
+    way, _, number = wish.partition(" ")
+    return {"do": "screens", "way": way if way in ("on", "off") else "bright", "by" if way == "by" else "percent": float(number) if number else None}
+
+
+async def good_morning(app: web.Application, wish: str = "on") -> str:
+    """The Mac's screens come on, and a note on them says what the day brings. The note is there on a locked Mac too."""
+
+    async def day() -> str:
+        now, today = await facts_now(app), datetime.now().date()
+        said = [f"{now['weather']['now']}°, {now['weather']['sky']}, up to {now['weather']['high']}°."] if now.get("weather") else []
+        coming = [(datetime.fromisoformat(one["due"]), one["text"]) for one in app[REMINDERS].coming() if not one["does"]]
+        return " ".join(said + [f"{due:%H:%M} {text.rstrip('.')}." for due, text in coming if due.date() == today][:3]) or "Nothing is planned for today."
+
+    screens, news = await asyncio.gather(app[MAC].ask(screens_job(wish), 40), day(), return_exceptions=True)
+    news = news if isinstance(news, str) else ""
+    if isinstance(screens, LinkError):
+        return f"Good morning. {news} I can't reach your Mac now, so its screens stay as they are."
+    if isinstance(screens, BaseException):
+        raise screens
+    return f"Good morning. {news} {screens['text']}"
+
+
 async def use_mac(mac: Link, action: str) -> str:
     """The quick commands, such as "open safari" or "volume 30"."""
     what, _, detail = action.partition(" ")
@@ -604,6 +634,7 @@ async def use_mac(mac: Link, action: str) -> str:
         "scroll": {"do": "screen", "action": "scroll", "brief": True, "way": display, "times": place or 1},
         "tab": {"do": "screen", "action": "tab", "brief": True, "way": display, "words": place},
         "status": {"do": "status"},
+        "screens": screens_job(detail),
         "open": {"do": "open", "target": detail},
         "media": {"do": "media", "action": detail},
         "volume": {"do": "media", "action": "volume", "percent": detail},
@@ -1270,7 +1301,7 @@ def must_be_our_page(request: web.Request) -> None:
 
 def expected_words(app: web.Application) -> list[str]:
     """What speech recognition should expect: names from the newest answers first, then programs, then the memory."""
-    names = [word for word in (app[STORE].setting(what) for what in OWNER) if word]
+    names = [word for word in (app[STORE].setting(what) for what in ("name", "chrome", "town")) if word]
     said = app[STORE].recent(8)
     recent = " ".join(f"so {command['text']} {(command.get('result') or {}).get('text', '')[:1500]}" for command in said)
     codes = re.findall(r"\b[A-Z]{1,4}\d{1,4}\b", recent)  # "E14" was heard as "a fourteen"
@@ -1329,7 +1360,7 @@ async def hear(request: web.Request, line: web.WebSocketResponse) -> web.WebSock
 
     def owner() -> dict:
         near = (through_ear and recordings.ear()) or recordings.owner(room=True) if webcam else recordings.worn() if worn else None
-        return {"owner": recordings.owner(), "near": near, "used": recordings.used(), "worn": worn, "called": recordings.called()}
+        return {"owner": recordings.owner(), "near": near, "used": recordings.used(), "worn": worn, "called": recordings.called(), "accent": request.app[STORE].setting("accent")}
 
     try:
         number, words = ears.open()
@@ -1856,6 +1887,8 @@ async def own_file(request: web.Request) -> web.StreamResponse:
 
 
 async def announce(app: web.Application, reminder: dict) -> bool:
+    if (wish := reminder.get("does", "")).startswith("wake"):
+        reminder = {**reminder, "text": await good_morning(app, wish.replace("wake", "on"))}
     open_pages = [mine for mine, request in app[PAGES].items() if request.transport and not request.transport.is_closing()]
     for page in open_pages:
         page.put_nowait(reminder)
@@ -2095,7 +2128,7 @@ def make_app(token: str, database: Path, claude: Path, gemini: Path) -> web.Appl
     app[MEMORY] = Memory(home / "memory", app[STORE])
     app[TALKS] = Talks(
         home / "talks", app[MEMORY], app[MAC], lambda: app[MAC_EARS if app[MAC_EARS].connected or not app[EARS].connected else EARS],
-        lambda: {"owner": app[RECORDINGS].owner(), "near": None, "used": app[RECORDINGS].used(), "names": expected_words(app)},
+        lambda: {"owner": app[RECORDINGS].owner(), "near": None, "used": app[RECORDINGS].used(), "names": expected_words(app), "accent": app[STORE].setting("accent")},
     )  # fmt: skip
     app[KEEPER] = Keeper(app[MEMORY], app[STORE], claude, home / "keeper", lambda: shorten(app))
     app[CONTEXT] = {}

@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS reminders (
     text   TEXT NOT NULL,
     due    TEXT NOT NULL,             -- the Pi's own clock, to the second
     repeat TEXT NOT NULL DEFAULT '',  -- '', daily, weekdays or weekly
-    state  TEXT NOT NULL DEFAULT 'waiting'  -- waiting, due (nobody has seen it yet) or done
+    state  TEXT NOT NULL DEFAULT 'waiting',  -- waiting, due (nobody has seen it yet) or done
+    does   TEXT NOT NULL DEFAULT ''   -- 'wake', or 'wake 60': the Mac's screens come on then, at 60%
 )"""
 REPEATS = ("", "daily", "weekdays", "weekly")
 NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
@@ -30,17 +31,19 @@ class Reminders:
     def __init__(self, db: sqlite3.Connection, announce: Callable[[dict], Awaitable[bool]]):
         self.db, self.announce = db, announce  # announce says whether someone was there
         self.db.execute(SCHEMA)
+        if "does" not in [row[1] for row in self.db.execute("PRAGMA table_info(reminders)")]:  # made before 2026-12-25
+            self.db.execute("ALTER TABLE reminders ADD COLUMN does TEXT NOT NULL DEFAULT ''")
         self.changed = asyncio.Event()
         self.task: asyncio.Task | None = None
 
-    def add(self, text: str, due: datetime, repeat: str = "") -> int:
+    def add(self, text: str, due: datetime, repeat: str = "", does: str = "") -> int:
         if repeat not in REPEATS:
             raise ValueError("repeat must be daily, weekdays or weekly")
         if due < datetime.now() - timedelta(minutes=1):
             raise ValueError(f"That time has passed. Now it is {datetime.now():%Y-%m-%d %H:%M}")
         with self.db:
             row = self.db.execute(
-                "INSERT INTO reminders (text, due, repeat) VALUES (?, ?, ?)", (text[:300], _write(due), repeat)
+                "INSERT INTO reminders (text, due, repeat, does) VALUES (?, ?, ?, ?)", (text[:300], _write(due), repeat, does)
             )
         self.changed.set()
         return row.lastrowid

@@ -1677,7 +1677,7 @@ function tag(id, words, kind = "") {
   byId(id).className = `tag ${kind}`;
 }
 
-for (const name of ["name", "town", "chrome"]) byId(`your-${name}`).addEventListener("change", async event => {
+for (const name of ["name", "town", "accent", "chrome"]) byId(`your-${name}`).addEventListener("change", async event => {
   await ask("/owner", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [name]: event.target.value }) }).catch(error => (byId("your-note").textContent = error.message));
   showStatus();
 });
@@ -1735,7 +1735,7 @@ async function showStatus() {
     showFull(status.context);
     fill("control", ["ask", "full"], status.control, value => value === "ask" ? "Ask me first" : "Full control");
     byId("control-note").textContent = CONTROL[status.control];
-    for (const name of ["name", "town", "chrome"]) if (document.activeElement !== byId(`your-${name}`)) byId(`your-${name}`).value = status[name] ?? "";
+    for (const name of ["name", "town", "accent", "chrome"]) if (document.activeElement !== byId(`your-${name}`)) byId(`your-${name}`).value = status[name] ?? "";
     byId("model-name").textContent = title(status.model);
     const gemini = status.gemini.state;
     tag("gemini-state", gemini, gemini === "signed in" ? "" : "off");

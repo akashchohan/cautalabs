@@ -1,9 +1,17 @@
 # Cauta: progress and handover
 
 New session or another Claude account: read only this file, then continue. Details by topic (listening, control, screen, voice, lessons, measurements, privacy) are in `NOTES.md`; open it when a task touches one. Update it after every step.
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
-## Newest (2026-12-24, 23:30): it did not hear the author, was slow, and the iPhone app stayed awake
+## Newest (2026-12-25, 13:45): the screens wake by themselves, and the ears know the owner's accent
+
+- **Screens** (`mac/displays.py`): “good morning”, “wake my Mac”, “turn off the screens”, “brightness 40”, “make the screen darker”, without a model. At a set time: “wake my Mac at 7:30 every day at 60 percent” (tool `mac_screens`, kept as a reminder with `does = 'wake 60'`). The screens come on, a note shows the weather and today's reminders, and on an unlocked Mac Cauta opens. Tested for real with a one-time wake-up: 2.4 s. An outside screen is set over its own cable (DDC); one switched off with its button does not answer. **No time is set yet.**
+- **It never unlocks the Mac.** No password is stored or typed, on purpose. The owner can choose in System Settings, Lock Screen, how long after the screen goes dark the password is asked (now: at once), or use an Apple Watch.
+- **Accent:** Settings > You > “Your accent” (setting `accent`) goes to the careful reader as a hint. 52 real sentences: 12.4% of the words wrong before, 9.7% with it; the wording matters. Its name was still never heard where nobody said it (0 of 166).
+- **Tried and left out:** the recogniser of macOS for the same accent (17.1% wrong; as a second opinion it did not help Claude: 10.6 and 14.2% with one, 12.6 and 15.3% with two). Letting the reader choose the language itself was worse too (16 to 18%).
+- **Next step for hearing:** the owner reads about ten minutes of known sentences and song names, so errors can be measured exactly and the reader can be trained on that voice.
+
+## 2026-12-24, 23:30: it did not hear the author, was slow, and the iPhone app stayed awake
 
 - **iPhone: closed means closed.** The app no longer waits for its name by default. Microphone, line to the Pi, Bluetooth and background work are off unless the app is open or a live talk (or long recording) goes on; a talk goes on with the phone locked and ends after a quiet minute. Settings > “Listen in the background” brings the old way back (new key `background`, so the old choice does not count). Found on the way: the old sound engine took the sound back after `stop()`, and the ring kept drawing in the pocket; both fixed (`Sound.halt`, `SleepyView`). Installed at 23:20, valid until 2026-12-30 09:17 UTC. **Not measured on the real iPhone:** the battery itself (iOS Settings > Battery).
 - **Your voice:** 0.25 to 0.9 alike, and the limit was 0.30. In a talk that goes on (30 s after a sure sentence, no music on the Mac) 0.20 is enough (`Listener._limit`). A yes to something risky still needs 0.30.

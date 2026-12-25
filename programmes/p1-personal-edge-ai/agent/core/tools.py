@@ -71,6 +71,13 @@ TOOLS = {
          "repeat": ("string", "daily, weekdays or weekly; leave out for once")},
         ["text", "when"],
     ),
+    "mac_screens": (
+        "The screens of the user's Mac: switch them on or off, or set how bright they are, now. With when they come on by themselves at that time, "
+        "with the weather and the day on them: for waking up. It cannot unlock the Mac. Never ask for, keep or type its password.",
+        {"on": ("boolean", "true: on, false: off"), "percent": ("number", "brightness, 0 to 100"),
+         "when": ("string", "only for later: local time, like 2026-12-31T07:30"), "repeat": ("string", "with when: daily, weekdays or weekly; leave out for once")},
+        [],
+    ),
     "list_reminders": ("The reminders and timers that are still to come, with their numbers.", {}, []),
     "remove_reminder": ("Cancel a reminder or timer.", {"number": ("integer", "from list_reminders")}, ["number"]),
     "remember": (
@@ -551,6 +558,18 @@ class Tools(ToolServer):
         self.reminders.add(text, due.astimezone().replace(tzinfo=None) if due.tzinfo else due, repeat)
         await self._working(f"Reminder for {due:%A %H:%M}: {text}"[:120])
         return f"Set for {due:%A %d %B, %H:%M}{', ' + repeat if repeat else ''}."
+
+    async def _mac_screens(self, on: bool | None = None, percent: float | None = None, when: str = "", repeat: str = "") -> str:
+        level = None if percent is None else max(0, min(100, round(percent)))
+        if when:
+            if on is False:
+                raise ValueError("Only switching on works at a set time")
+            due, bright = datetime.fromisoformat(when), "" if level is None else f" at {level}%"
+            self.reminders.add(f"Your Mac's screens come on{bright}", due.astimezone().replace(tzinfo=None) if due.tzinfo else due, repeat, "wake" if level is None else f"wake {level}")
+            return f"Set for {due:%A %d %B, %H:%M}{', ' + repeat if repeat else ''}: the screens come on{bright}. The Mac stays locked until the user unlocks it. It is in the list of reminders."
+        await self._working("Changing your Mac's screens")
+        way = "off" if on is False else "on" if on else "bright"
+        return (await self.mac.ask({"do": "screens", "way": way, "percent": level}, 40))["text"]
 
     async def _list_reminders(self) -> str:
         return "\n".join(f"{r['id']}: {r['due']} {r['repeat']} {r['text']}" for r in self.reminders.coming()) or "There are none."

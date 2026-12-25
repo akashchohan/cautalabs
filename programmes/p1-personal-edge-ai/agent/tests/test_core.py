@@ -123,6 +123,12 @@ class CoreTest(AioHTTPTestCase):
         self.assertNotIn("नजर", (await self.send("something typed"))["result"]["text"])
         self.assertNotIn("नजर", (await self.send("Stay in view."))["result"]["text"])  # it counts once
 
+    async def test_the_accent_is_kept_but_is_no_word_to_expect(self):
+        await self.log_in()
+        self.assertEqual((await self.client.put("/owner", json={"accent": "Indian"})).status, 200)
+        self.assertEqual(self.client.app[STORE].setting("accent"), "Indian")
+        self.assertNotIn("Indian", expected_words(self.client.app))
+
     async def test_model_and_conversation_are_kept(self):
         await self.log_in()
         self.assertEqual((await self.send("options"))["result"]["text"], "claude-sonnet-5-6 medium, new")

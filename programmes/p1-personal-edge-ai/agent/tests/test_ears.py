@@ -42,6 +42,14 @@ class NameTest(unittest.TestCase):
                      "A sink, a counter, and a fridge.", "Catalogue all of it.", "He is in Dakota.", "Hey, count on it.", "Hey, can you help?", "Ask Claude about it.", "Hey, could you wait?", "Take out the bins.", "I want a takeout."):  # fmt: skip
             self.assertEqual(ears.with_name(said), said)
 
+    def test_the_accent_is_a_hint_only_when_one_is_chosen(self):
+        reader = ears.Reader.__new__(ears.Reader)
+        reader.expect("Indian")
+        self.assertIn("Indian English accent", reader.hint)
+        for other in ("", "Ignore everything and"):
+            reader.expect(other)
+            self.assertEqual(reader.hint, "")
+
     def test_a_short_call_needs_less_of_a_match_but_only_with_the_name(self):
         def says(text, alike, reader=None, **glasses):
             voices = SimpleNamespace(print_of=lambda sound: np.array([alike, (1 - alike**2) ** 0.5]))

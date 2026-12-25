@@ -112,6 +112,15 @@ TAB = re.compile(r"(?:please )?(?:(?P<new>(?:open )?(?:a )?new tab)|(?:go to |sw
                  r"(?P<close>close) (?:this|the|that|my) (?:(?P<shut>[\w .&-]{2,40}?) )?tab|(?:go to|switch to|show me|show|open) (?:the |my )?(?P<go>(?!new\b)[\w .&-]{2,40}?) tab)(?: please)?")
 
 
+# The Mac's screens: "wake my Mac", "good morning", "brightness 40", "make the screen darker", "turn off the screens".
+MAC_SCREEN = r"(?:(?:the |my |both |all |of )*(?:mac(?:book)?(?:'s)?(?: screens?| displays?)?|computer screens?|screens?|displays?|monitors?))"
+SCREENS_ON = re.compile(rf"good morning|(?:wake(?: up)?|turn on|switch on) {MAC_SCREEN}(?: up)?(?: (?:from|out of) sleep)?(?: please)?|(?:wake|turn|switch) {MAC_SCREEN} (?:up|on)(?: please)?")
+SCREENS_OFF = re.compile(r"(?:turn|switch) (?:off (?:the |my |both |all )*(?:mac )?(?:screens?|displays?|monitors?)|(?:the |my |both |all )*(?:mac )?(?:screens?|displays?|monitors?) off)(?: please)?")
+BRIGHT = re.compile(rf"(?:set |turn |put |make )?(?:the |my )?(?:{MAC_SCREEN} )?brightness(?: (?:of|on|for) {MAC_SCREEN})? ?(?:to |at |up to |down to )?(?P<level>\d{{1,3}}|half|full)(?: ?%| ?percent)?(?: please)?"
+                    rf"|(?:set|turn|put|make) {MAC_SCREEN} (?:to )?(?P<level2>\d{{1,3}}) ?(?:%|percent)(?: bright)?(?: please)?"
+                    rf"|(?:make |turn )?{MAC_SCREEN} {LITTLE}(?P<way>brighter|darker|dimmer)(?: please)?|(?:turn )?(?:the |my )?(?:{MAC_SCREEN} )?brightness {LITTLE}(?P<way2>up|down)(?: a (?:little|bit))?(?: please)?")
+
+
 # The light: "turn on the light", "light off", "dim the light to 30%", "make the light blue", "set the lights to warm white".
 # With several lamps: "turn off the small lamp", "fireplace effect", "set the lights to sunset", "make the flames slower".
 HUE = r"(?P<hue>red|orange|yellow|green|turquoise|cyan|blue|purple|pink|(?:warm |cold |cool )?white)"
@@ -253,6 +262,12 @@ def route(text: str, lamps: tuple[str, ...] = ()) -> Route:
         return Route("mac", f"play {play[1] or play[2]}", "You asked for music or a video")
     if screen := on_screen(tidy):
         return Route("mac", screen, "A quick window command for the Mac")
+    if SCREENS_ON.fullmatch(tidy) or SCREENS_OFF.fullmatch(tidy):
+        return Route("mac", "screens on" if SCREENS_ON.fullmatch(tidy) else "screens off", "A quick command for the Mac's screens")
+    if bright := BRIGHT.fullmatch(digits(tidy)):
+        level, way = bright["level"] or bright["level2"], bright["way"] or bright["way2"]
+        wish = f"at {({'half': 50, 'full': 100}).get(level) or min(100, int(level))}" if level else "by 20" if way in ("brighter", "up") else "by -20"
+        return Route("mac", f"screens {wish}", "A quick command for the Mac's screens")
     if model := MODEL.fullmatch(tidy):
         return Route("choice", model["model"].replace("automatic", "auto"), "You chose the model")
     if light := lamp(tidy, lamps):

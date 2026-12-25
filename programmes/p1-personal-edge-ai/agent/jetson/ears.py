@@ -41,6 +41,8 @@ PAUSE_SECONDS = 0.2  # a pause this long is judged: have you finished?
 # joins the two parts, so a wrong guess costs little.
 WAITS = ((0.85, 0), (0.5, 0.1), (0.15, 0.45), (0, 1.0))
 READER_SECONDS = 0.8  # longer than this nobody waits for the careful reader; the quick text is good too
+ACCENTS = ("American", "Australian", "British", "Canadian", "Indian", "Irish", "New Zealand", "Singapore", "South African")
+SINGS = {"Indian": " and often name Hindi and Punjabi songs, singers and films"}  # what else to expect
 ENGLISH_SECONDS = 1.5  # how long to wait until Hindi has become English. After that your own words go on: Claude knows Hindi
 # Words in the letters of Hindi, Punjabi or Urdu, and common ones in English letters that mean nothing in English
 HINDI = re.compile(r"[\u0900-\u097f\u0a00-\u0a7f\u0600-\u06ff]+|\b(?:kar ?(?:do|de|na|ke|ega)|karo|karna|kardo|thod[ai]|mujhe|mer[ai]|tum|tumhar[ai]|nahin?|kya|kyun?|kaise|kais[ai]|"
@@ -192,6 +194,8 @@ class Voices:
 class Reader:
     """Qwen3-ASR: slower and more exact, and it can be told which names to expect. Only on a Mac (MLX)."""
 
+    hint = ""  # how the owner speaks
+
     def __init__(self, folder: str):
         self.worker = ThreadPoolExecutor(1)  # the model stays in one thread of its own
         self.worker.submit(self._load, folder).result()
@@ -201,6 +205,11 @@ class Reader:
 
         self.model = load_model(folder)
         self._read(np.zeros(RATE, dtype=np.float32), ["Cauta"])  # the first one is slow, so do it now
+
+    def expect(self, accent: str) -> None:
+        """Measured on 2026-12-25 with 52 sentences of the author: 12.4% of the words wrong without it, 9.7% with it. The wording
+        matters: only "Indian English accent." made it worse."""
+        self.hint = f"The speaker is {accent} and has an {accent} English accent, talking to their voice assistant Cauta. They give short commands{SINGS.get(accent, '')}." if accent in ACCENTS else ""
 
     def start(self, sound: np.ndarray, names: list[str], any_language: bool = False) -> Future:
         return self.worker.submit(self._read_any if any_language else self._read, sound, names)
@@ -213,7 +222,7 @@ class Reader:
 
     def _read(self, sound: np.ndarray, names: list[str]) -> str:
         longest = min(400, 30 + int(len(sound) / RATE * 12))  # in noise it can go on writing for seconds, and everybody waits
-        return self.model.generate(sound, language="English", hotwords=names, max_tokens=longest).text.strip()
+        return self.model.generate(sound, language="English", hotwords=names, system_prompt=self.hint or None, max_tokens=longest).text.strip()
 
 
 class English:
@@ -895,6 +904,8 @@ def serve(models: Models) -> None:
                     listeners[number].near = np.array(message["near"]) if message.get("near") else None
                     listeners[number].used = np.array(message["used"]) if message.get("used") else None
                     listeners[number].worn = bool(message.get("worn"))
+                if "accent" in message and models.reader:
+                    models.reader.expect(message["accent"])
                 if "waits" in message:
                     listeners[number].waits = message["waits"]
                 if message.get("pressed"):

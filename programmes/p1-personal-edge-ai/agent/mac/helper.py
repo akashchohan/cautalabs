@@ -17,6 +17,7 @@ import threading
 import time
 
 import diary
+import displays
 import room
 import sound
 import talks
@@ -165,6 +166,20 @@ def keep(text: str) -> str:
     return "It is on your Mac's clipboard."
 
 
+def screens(job: dict) -> str:
+    """On, off, or how bright. Unlocking stays with the owner: no password is kept here or typed."""
+    percent, by = job.get("percent"), float(job.get("by") or 0)
+    if job["way"] == "off":
+        return displays.off()
+    if job["way"] == "bright":
+        return displays.brightness(None if percent is None else float(percent), by)
+    said = displays.on(None if percent is None else float(percent))
+    if is_locked():
+        return said + " The Mac is still locked, only the user can unlock it."
+    run("open", "-a", "Cauta")  # its start page has the weather, the next reminder and the light
+    return said
+
+
 def shortcut(name: str, input: str = "") -> str:
     if name not in run("shortcuts", "list").splitlines():
         raise ValueError(f"There is no Shortcut called {name}")
@@ -177,6 +192,7 @@ ACTIONS = {
     "media": lambda job: media(job["action"], job.get("percent"), str(job.get("words") or "")),
     "play": lambda job: screen.play(job["words"]),
     "status": lambda job: status(),
+    "screens": screens,
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",
     "notify": lambda job: notify(job["text"]),
