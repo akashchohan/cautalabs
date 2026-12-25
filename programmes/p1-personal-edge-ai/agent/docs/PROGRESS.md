@@ -5,13 +5,13 @@ Last updated: 2026-12-25
 
 ## Newest (2026-12-25, 14:05): an alarm at 8:00 with a rising song, and "Where you left off"
 
-- **Every day at 8:00** (a reminder on the Pi, `does = {"bright": 60, "song": "", "loud": 45}`): the screens come on at 60%, a note shows the weather and the day, and a song starts at 6% and rises over 4 minutes to 45% (`mac/alarm.py`). By voice: “wake me at 7 with my music” (tool `mac_screens`, `song`, `loud`, at most 60). Any word about the sound, or a hand on the volume, stops the rising.
+- **Every day at 8:00** (a reminder on the Pi, `does = {"bright": 60, "song": "", "loud": 45}`): the screens come on at 60%, a note shows the weather and the day, and a song starts at 30% (the owner found less too low to wake up) and rises over 4 minutes to 45% (`mac/alarm.py`). By voice: “wake me at 7 with my music” (tool `mac_screens`, `song`, `loud`, at most 60). Any word about the sound, or a hand on the volume, stops the rising.
 - **Which song:** one of the last 40 that were asked for (`songs.json`, only on the Mac), not the same twice in a row, then the owner's own YouTube mix (`list=RDMM`) in their own Chrome.
 - **It tries four times**, ten seconds apart, if the Mac's line is gone. Misses are in the Pi's log ("The morning on the Mac").
 - **Start page:** “Where you left off”: current work (`now.md`), the last three steps of the project (git on the Mac) and the pages open longest on the last day. The alarm opens Cauta there. It opens **no tabs**: the owner leaves their windows open and wants that only when they say so.
 - **The owner set the lock to 8 hours** after the screen goes dark, so in the morning no password is asked. Still none is stored or typed.
 - **Faults found:** “open” with two or more words crashed from 13:43 to 13:54 (`use_mac` read the second word as a brightness). Notes from Cauta never showed on the Mac: `words` is a reserved name in AppleScript now. The quick test script of the session had left out `tests.test_core` since 2026-12-24, 23:06; always run it too: `uv run python -m unittest tests.test_core` (76 tests).
-- **Tested** once on the real Mac, unlocked, up to 20%: screens 0.1 s, song after 4.7 s, rising, stopped by hand. **Not tested:** behind the lock, the whole way to 45%, and a real morning.
+- **Tested** once on the real Mac, unlocked, then still from 6 to 20%: screens 0.1 s, song after 4.7 s, rising, stopped by hand. **Not tested:** behind the lock, the whole way to 45%, and a real morning.
 - An entry written into the Pi's database by hand is seen only after a restart of the service.
 
 ## 2026-12-25, 13:45: the screens wake by themselves, and the ears know the owner's accent

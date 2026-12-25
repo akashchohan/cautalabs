@@ -609,7 +609,7 @@ RETRY = 10  # seconds
 
 async def good_morning(app: web.Application, bright: int | None = None, song: str | None = None, loud: int = 45) -> str:
     """The Mac's screens come on, and a note on them says what the day brings. The note is there on a locked Mac too.
-    song: also play something, from very quiet up to loud. Empty: a song of their own."""
+    song: also play something, from 30% up to loud. Empty: a song of their own."""
 
     async def day() -> str:
         now, today = await facts_now(app), datetime.now().date()

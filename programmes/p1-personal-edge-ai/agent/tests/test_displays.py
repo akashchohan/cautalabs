@@ -100,7 +100,8 @@ class AlarmTest(unittest.TestCase):
     def test_it_rises_slowly_and_never_above_its_goal(self):
         way = alarm.levels(45)
         self.assertEqual((way[-1], max(way), way == sorted(way)), (45, 45, True))
-        self.assertLessEqual(max(b - a for a, b in zip([alarm.QUIET, *way], way)), 2)
+        self.assertEqual((way[0], set(alarm.levels(20))), (30, {20}))
+        self.assertLessEqual(max(b - a for a, b in zip([alarm.START, *way], way)), 2)
 
     def test_a_hand_on_the_knob_stops_it(self):
         now, waker = [6], alarm.Alarm(None)

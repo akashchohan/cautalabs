@@ -73,7 +73,7 @@ TOOLS = {
     ),
     "mac_screens": (
         "The screens of the user's Mac: switch them on or off, or set how bright they are, now. With when it is their alarm clock: at that time they come on by themselves, "
-        "with the weather and the day on them, and with song also music that rises slowly from very quiet. To change an alarm, set the new one and remove the old. It cannot unlock the Mac. Never ask for, keep or type its password.",
+        "with the weather and the day on them, and with song also music that rises slowly from 30%. To change an alarm, set the new one and remove the old. It cannot unlock the Mac. Never ask for, keep or type its password.",
         {"on": ("boolean", "true: on, false: off"), "percent": ("number", "brightness, 0 to 100"),
          "when": ("string", "only for later: local time, like 2026-12-31T07:30"), "repeat": ("string", "with when: daily, weekdays or weekly; leave out for once"),
          "song": ("string", "with when: mine for music of their own (a song they played before, then their YouTube mix), or a song, singer or mood"),
