@@ -81,9 +81,19 @@ class CableTest(unittest.TestCase):
             read = lambda self: None
 
         one = Screen()
-        with mock.patch.object(displays, "outside", lambda: [one, Dark()]), mock.patch.object(displays, "_built_in", lambda *_: []), mock.patch.object(displays.base, "CFRelease"):
+        with mock.patch.object(displays, "outside", lambda: [one, Dark()]), mock.patch.object(displays, "_built_in", lambda *_: []), mock.patch.object(displays.base, "CFRelease"), mock.patch.object(displays, "better", lambda name, new=None: None):
             self.assertEqual(displays.brightness(patience=0), "Wide: 38%. Small does not answer, it may be switched off.")
             displays.brightness(by=20, patience=0)
             self.assertEqual(one.now, 58)
             displays.brightness(150, patience=0)
             self.assertEqual(one.now, 100)
+
+    def test_a_silent_screen_goes_through_betterdisplay(self):
+        class Silent:
+            line, name, read = None, "Small", lambda self: None
+
+        kept = {"Small": 1.0}
+        better = lambda name, new=None: kept.update({name: kept[name] if new is None else new}) or kept[name]
+        with mock.patch.object(displays, "outside", lambda: [Silent()]), mock.patch.object(displays, "_built_in", lambda *_: []), mock.patch.object(displays.base, "CFRelease"), mock.patch.object(displays, "better", better):
+            self.assertEqual(displays.brightness(40, patience=0), "Small: 40%, if it is switched on.")
+            self.assertEqual(displays.brightness(by=20, patience=0), "Small: 60%, if it is switched on.")

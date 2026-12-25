@@ -1,16 +1,18 @@
 """The screens of this Mac: switch them on or off, and change how bright they are.
 
-An outside screen is asked over its own cable (DDC, the language of its own menu buttons). One that was switched off with
-its button does not answer. This never unlocks the Mac: only the owner does that.
+An outside screen is asked over its own cable (DDC, the language of its own menu buttons). One that does not answer
+(the HP here never does, on or off) goes through the BetterDisplay app, if it runs: that steers it, but nobody can check it. This never unlocks the Mac: only the owner does that.
 """
 
 from __future__ import annotations  # the Python that comes with macOS is an older one
 
 import ctypes
+import os
 import subprocess
 import threading
 import time
 
+BETTER = "/Applications/BetterDisplay.app/Contents/MacOS/BetterDisplay"
 SCREEN, HOST, BRIGHTNESS = 0x37, 0x51, 0x10
 ON_SECONDS, PATIENCE = 900, 8  # a locked Mac darkens again by itself; a screen needs some seconds to wake
 P, U = ctypes.c_void_p, ctypes.c_uint32
@@ -89,13 +91,25 @@ def outside() -> list[Cable]:
     return found
 
 
+def better(name: str, new: float | None = None) -> float | None:
+    """The brightness as BetterDisplay knows it, 0 to 1, or None. Its program only passes a word on to the app and ends."""
+    if not name or not os.path.exists(BETTER) or subprocess.run(["pgrep", "-x", "BetterDisplay"], capture_output=True).returncode:
+        return None
+    try:
+        for what in ([] if new is None else [["set", f"--name={name}", f"--hardwareBrightness={new:.2f}"]]) + [["get", f"--name={name}", "--hardwareBrightness"]]:
+            said = subprocess.run([BETTER, *what], capture_output=True, text=True, timeout=5).stdout
+        return float(said)
+    except (subprocess.TimeoutExpired, ValueError):
+        return None
+
+
 def wanted(now: float, percent: float | None, by: float) -> int:
     return max(0, min(100, round(now + by if percent is None else percent)))
 
 
 def brightness(percent: float | None = None, by: float = 0, patience: float = 1) -> str:
     """Make every screen so bright, or a step brighter or darker, or only tell how bright they are."""
-    change, said, silent = percent is not None or bool(by), {}, []
+    change, said, unsure, silent = percent is not None or bool(by), {}, {}, []
     with busy:
         screens = outside()
         for screen, seen in zip(screens, _ask(screens, patience)):
@@ -104,13 +118,15 @@ def brightness(percent: float | None = None, by: float = 0, patience: float = 1)
             base.CFRelease(screen.line)
             if seen:
                 said[screen.name] = round(seen[0] * 100 / seen[1])
+            elif (now := better(screen.name)) is not None and (not change or (now := better(screen.name, wanted(now * 100, percent, by) / 100)) is not None):
+                unsure[screen.name] = round(now * 100)
             else:
                 silent.append(screen.name or "One screen")
         for level in _built_in(percent, by, change):
             said["The MacBook's own screen"] = level
-    if not said and not silent:
+    if not said and not unsure and not silent:
         raise ValueError("No screen answers. They may be asleep")
-    return " ".join([f"{name}: {level}%." for name, level in said.items()] + [f"{name} does not answer, it may be switched off." for name in silent])
+    return " ".join([f"{name}: {level}%." for name, level in said.items()] + [f"{name}: {level}%, if it is switched on." for name, level in unsure.items()] + [f"{name} does not answer, it may be switched off." for name in silent])
 
 
 def _ask(screens: list[Cable], patience: float) -> list[tuple[int, int] | None]:
