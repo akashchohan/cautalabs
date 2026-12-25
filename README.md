@@ -1,22 +1,47 @@
 # CautaLabs
 
-Independent research by Akash Chohan on private, on-device AI that extends what a person can do.
+## Evolution is slow. We're not waiting.
 
-CautaLabs is a personal research programme. It is not a company and has no products, customers or sales. Code is Apache-2.0; writing, figures and datasets are CC BY 4.0 unless a folder says otherwise.
+**CautaLabs builds new human abilities, and tests whether people can really learn them.**
 
-## Programmes
+A bat hunts by echo. A bird finds north. Most people can do neither, and evolution will not change that in a lifetime. But the brain is good at learning new signals, so a sensor, a way to feel it, and practice may be enough for an ability that nobody was born with. We build these one at a time and measure whether they become natural.
+
+| Direction | The question |
+| --- | --- |
+| **Sense** | Can we feel what our bodies cannot? |
+| **Act** | Can we do things without hands or voice? |
+| **Remember** | Can we keep and find more than one head can hold? |
+
+CautaLabs is an independent research lab run by one person, [Akash Chohan](https://www.akashchohan.com/). It is not a company. Code is Apache-2.0; writing, figures and datasets are CC BY 4.0 unless a folder says otherwise.
+
+## Where things stand
+
+| | What it is | Status |
+| --- | --- | --- |
+| **[Cauta](programmes/p1-personal-edge-ai/agent/)** | The lab's own AI, with ears, eyes, a voice and its own memory. Claude or Gemini can be swapped behind it | Works every day for its author. Early, not ready for others |
+| **[New senses](programmes/p4-new-senses/)** | Experiment 1: feel where a sound comes from, and find out whether that becomes natural | Planned, next |
+| **[Twin](https://github.com/akashchohan/Twin)** | A small tool made along the way: two accounts of the same Mac app at the same time | Public beta. Free and open source |
+
+The full vision and the promises to people who take part are in [VISION.md](VISION.md). Tests and results are in [BENCHMARKS.md](BENCHMARKS.md).
+
+## Cauta, the lab's assistant
+
+Cauta's core runs on a Raspberry Pi 5. It listens and speaks, keeps its own memory, looks through a camera that it can turn, sets reminders, and controls a Mac. Speech recognition and the voice run locally. The thinking is done by Claude or Gemini in the cloud, so parts of its memory are sent to them when they answer.
+
+**Where it is going:** sensors make far more data than a person can feel. Cauta is being built as the layer between the signal and the body: it decides what matters now, turns it into one simple feeling, sound or picture, and changes that as the person learns. This part does not exist yet.
+
+It is written with the help of AI coding tools. What works and what does not: [progress notes](programmes/p1-personal-edge-ai/agent/docs/PROGRESS.md).
+
+## Research programmes
 
 | # | Programme | Question | Status |
 | --- | --- | --- | --- |
 | 1 | [Personal edge AI](programmes/p1-personal-edge-ai/) | Can an assistant whose memory, voice and control stay on hardware I own listen, remember, see and act well enough to use every day? | Active |
 | 2 | [Heterogeneous orchestration](programmes/p2-hetero-orchestration/) | Which model should run on which processor (CPU, NPU, GPU) to minimise latency and energy? | Parked |
 | 3 | [New compute substrates](programmes/p3-new-substrates/) | Quantum sensing, neuromorphic computing, DNA storage | Reading only |
+| 4 | [New senses](programmes/p4-new-senses/) | Can a person learn a new sense, and faster when an AI adapts the signal? | **Next** |
 
-## Working now: Cauta
-
-[Cauta](programmes/p1-personal-edge-ai/agent/) is a personal assistant whose core runs on a Raspberry Pi 5. It listens and speaks, keeps its own memory, looks through a camera that it can turn, sets reminders, and controls a Mac. Speech recognition and the voice run locally. The thinking is done by Claude or Gemini in the cloud, and the model can be swapped without losing the memory. It is an early personal build, written with the help of AI coding tools. What works and what does not: [progress notes](programmes/p1-personal-edge-ai/agent/docs/PROGRESS.md).
-
-## Programme 1 projects
+### Programme 1 projects
 
 | Code | Project | What it should produce | Status |
 | --- | --- | --- | --- |
@@ -31,6 +56,9 @@ CautaLabs is a personal research programme. It is not a company and has no produ
 ```
 cautalabs/
 ├── README.md          this page
+├── VISION.md          the vision, the promises and the release list
+├── BENCHMARKS.md      how the tools are tested against others, and the results
+├── projects.json      every project with its status; the website and portfolio read it
 ├── DECISIONS.md       every design decision, with the reason and when to revisit it
 ├── ROADMAP.md         milestones to mid-2027
 ├── programmes/        one folder per programme, one subfolder per project

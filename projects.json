@@ -1,0 +1,59 @@
+{
+  "headline": "Evolution is slow. We're not waiting.",
+  "promise": "CautaLabs builds new human abilities, and tests whether people can really learn them.",
+  "updated": "2026-12-25",
+  "projects": [
+    {
+      "name": "New senses, Experiment 1",
+      "kind": "research",
+      "problem": "People cannot learn a sense they were not born with, or can they?",
+      "fix": "Turn the direction of a sound into touch, and measure whether it becomes natural.",
+      "status": "planned",
+      "links": {
+        "plan": "https://github.com/akashchohan/cautalabs/tree/main/programmes/p4-new-senses"
+      },
+      "next": "Part A: 80 tries in two days",
+      "results": []
+    },
+    {
+      "name": "Cauta",
+      "problem": "Sensors and tools make more signals than a person can follow.",
+      "fix": "An AI with its own ears, eyes, voice and memory. Next: turning signals into something a person can feel.",
+      "status": "early, used daily by its author",
+      "links": {
+        "code": "https://github.com/akashchohan/cautalabs/tree/main/programmes/p1-personal-edge-ai/agent"
+      },
+      "next": "Drive Experiment 1 of new senses",
+      "results": [],
+      "kind": "core"
+    },
+    {
+      "name": "Twin",
+      "problem": "Two accounts, one Mac app: people keep signing out and in.",
+      "fix": "A second copy of the app with its own sign-in, data and icon.",
+      "status": "public beta",
+      "links": {
+        "code": "https://github.com/akashchohan/Twin",
+        "download": "https://github.com/akashchohan/Twin/releases/latest"
+      },
+      "next": "Five outside testers, then the benchmark against similar tools",
+      "results": [],
+      "kind": "side tool"
+    }
+  ],
+  "result_format": {
+    "test": "",
+    "value": 0,
+    "unit": "",
+    "others": [
+      {
+        "name": "",
+        "version": "",
+        "value": 0
+      }
+    ],
+    "date": "",
+    "raw_data": "",
+    "note": "Pages draw a chart only when this list has entries."
+  }
+}

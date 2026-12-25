@@ -173,3 +173,14 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 - **Measure:** 30 tasks, three rounds from a clean snapshot: success, steps and time with and without saved skills.
 - **Order:** after the first silent-speech recordings.
 - **Changed on 2026-12-24 by the author:** built now, before the silent-speech recordings. Results for the author's own phone, page and chat come out without a yes. Paying, messaging, posting and making accounts are not allowed at all until it gets accounts of its own.
+
+### D-025 · 2026-12-25 · CautaLabs builds new human abilities; Cauta is the layer between signals and people (widens D-023)
+- **What:** the headline becomes "Evolution is slow. We're not waiting." with the line "CautaLabs builds new human abilities, and tests whether people can really learn them." Full wording in `VISION.md`.
+- **Why:** it joins work that looked separate: sensing, silent speech, wearables and memory. The old line, "private, on-device AI that extends what a person can do", named a method and not a goal.
+- **Considered:** "tools for problems people got used to". It fits Twin, but it describes a tool maker and not the research.
+- **New Programme 4, new senses.** Experiment 1: feel where a sound comes from. Feeling direction is known; the open part is how it becomes natural, and whether an adapting signal teaches faster.
+- **Cauta:** a working assistant today. Its next purpose is to choose and translate signals for a person.
+- **Twin:** a useful side tool, not the direction. It gets testers and a fair benchmark, and few new features.
+- **Unchanged:** independent research, not a company (D-001). Privacy stays a promise.
+- **Focus:** one experiment at a time.
+- **Revisit:** the line, not before June 2027. Programme 4 after Experiment 1, part B.
