@@ -72,10 +72,12 @@ TOOLS = {
         ["text", "when"],
     ),
     "mac_screens": (
-        "The screens of the user's Mac: switch them on or off, or set how bright they are, now. With when they come on by themselves at that time, "
-        "with the weather and the day on them: for waking up. It cannot unlock the Mac. Never ask for, keep or type its password.",
+        "The screens of the user's Mac: switch them on or off, or set how bright they are, now. With when it is their alarm clock: at that time they come on by themselves, "
+        "with the weather and the day on them, and with song also music that rises slowly from very quiet. To change an alarm, set the new one and remove the old. It cannot unlock the Mac. Never ask for, keep or type its password.",
         {"on": ("boolean", "true: on, false: off"), "percent": ("number", "brightness, 0 to 100"),
-         "when": ("string", "only for later: local time, like 2026-12-31T07:30"), "repeat": ("string", "with when: daily, weekdays or weekly; leave out for once")},
+         "when": ("string", "only for later: local time, like 2026-12-31T07:30"), "repeat": ("string", "with when: daily, weekdays or weekly; leave out for once"),
+         "song": ("string", "with when: mine for music of their own (a song they played before, then their YouTube mix), or a song, singer or mood"),
+         "loud": ("number", "with song: how loud it gets in the end, usually 45, at most 60")},
         [],
     ),
     "list_reminders": ("The reminders and timers that are still to come, with their numbers.", {}, []),
@@ -559,13 +561,17 @@ class Tools(ToolServer):
         await self._working(f"Reminder for {due:%A %H:%M}: {text}"[:120])
         return f"Set for {due:%A %d %B, %H:%M}{', ' + repeat if repeat else ''}."
 
-    async def _mac_screens(self, on: bool | None = None, percent: float | None = None, when: str = "", repeat: str = "") -> str:
+    async def _mac_screens(self, on: bool | None = None, percent: float | None = None, when: str = "", repeat: str = "", song: str = "", loud: float = 45) -> str:
         level = None if percent is None else max(0, min(100, round(percent)))
         if when:
             if on is False:
                 raise ValueError("Only switching on works at a set time")
             due, bright = datetime.fromisoformat(when), "" if level is None else f" at {level}%"
-            self.reminders.add(f"Your Mac's screens come on{bright}", due.astimezone().replace(tzinfo=None) if due.tzinfo else due, repeat, "wake" if level is None else f"wake {level}")
+            does = {"bright": level}
+            if song:
+                does |= {"song": "" if song.strip().lower() in ("mine", "my mix", "my own", "my playlist") else song[:80], "loud": max(10, min(60, round(loud)))}
+                bright += f", with {does['song'] or 'your own music'} rising to {does['loud']}%"
+            self.reminders.add(f"Good morning. Your Mac's screens come on{bright}", due.astimezone().replace(tzinfo=None) if due.tzinfo else due, repeat, json.dumps(does, ensure_ascii=False))
             return f"Set for {due:%A %d %B, %H:%M}{', ' + repeat if repeat else ''}: the screens come on{bright}. The Mac stays locked until the user unlocks it. It is in the list of reminders."
         await self._working("Changing your Mac's screens")
         way = "off" if on is False else "on" if on else "bright"

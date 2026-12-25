@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import alarm
 import player
 import tabs
 from browser import RISKY, NeedsYes
@@ -519,6 +520,7 @@ class Screen:
         """The first YouTube result, in the owner's own Chrome profile, where they are signed in: YouTube stops after a
         minute in every window of Cauta's own (2026-12-24). A new video takes the tab of the old one."""
         address, title = player.find(words)
+        alarm.note(address, title)
         if is_locked():
             with self.lock:
                 self.music.pause(only=True)

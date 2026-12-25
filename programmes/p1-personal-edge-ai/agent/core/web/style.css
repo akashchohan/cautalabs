@@ -219,6 +219,9 @@ main { grid-area: 1 / 2 / 4 / 3; margin: -1rem 0; overflow-y: auto; overscroll-b
 .fact svg { width: 1.9rem; height: 1.9rem; padding: .35rem; border-radius: 50%; background: var(--lamp, var(--accent-tone)); color: var(--accent); }
 .fact[style*="#"] svg { color: #1a1b20; }
 .fact small { color: var(--soft); font-size: .9rem; font-weight: 400; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#left { width: 100%; margin-top: 1.6rem; padding: 1.3rem 1.5rem 1.4rem; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 1.6rem; animation: rise .7s .1s var(--spring) both; }
+#left h2 { font-size: 1.15rem; font-weight: 500; } #left p { margin-top: .5rem; line-height: 1.55; } #left div { display: flex; flex-wrap: wrap; gap: 1.1rem 2rem; } #left div > div { display: block; flex: 1 1 17rem; min-width: 0; margin-top: 1.1rem; }
+#left h3 { font-size: .9rem; font-weight: 500; color: var(--soft); } #left ul { list-style: none; margin: .3rem 0 0; padding: 0; } #left li { padding: .35rem 0; line-height: 1.45; overflow-wrap: anywhere; } #left li + li { border-top: 1px solid var(--line); }
 .ideas { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8rem; width: 100%; margin-top: 1.6rem; }
 .ideas button { display: grid; align-content: start; justify-items: start; gap: .1rem; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 1.3rem; padding: 1rem 1.1rem 1.1rem; animation: rise .7s var(--spring) both; }
 .ideas button:nth-child(1) { animation-delay: .12s; } .ideas button:nth-child(2) { animation-delay: .17s; } .ideas button:nth-child(3) { animation-delay: .22s; } .ideas button:nth-child(4) { animation-delay: .27s; }
@@ -608,7 +611,7 @@ body.pip #talk-pin, body.pip #talk-small { display: none; }
   .rail :is(#fold, #open-live) { display: none; } .rail :is(#new, .places button) { padding: .45rem 0 .4rem; font-size: .76rem; gap: .15rem; min-height: 3.3rem; align-content: center; } #open-settings { margin: 0; }
   #new svg { width: 1.7rem; height: 1.7rem; padding: .3rem; }
   .typing .rail { display: none; }
-  .typing #welcome { align-content: end; } .typing :is(#stage, .ideas, #glance) { display: none; }
+  .typing #welcome { align-content: end; } .typing :is(#stage, .ideas, #glance, #left) { display: none; }
   .controls { padding: .15rem; } .pill { min-height: 2.6rem; } .round { width: 2.6rem; } #state-button { padding: .5rem .4rem; }
   .box { padding: .4rem .45rem; border-radius: 2rem; } #mic { width: 3.1rem; height: 3.1rem; } #send { width: 2.75rem; height: 2.75rem; }
   .key { display: none; }

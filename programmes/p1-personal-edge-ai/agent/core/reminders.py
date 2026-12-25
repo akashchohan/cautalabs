@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS reminders (
     due    TEXT NOT NULL,             -- the Pi's own clock, to the second
     repeat TEXT NOT NULL DEFAULT '',  -- '', daily, weekdays or weekly
     state  TEXT NOT NULL DEFAULT 'waiting',  -- waiting, due (nobody has seen it yet) or done
-    does   TEXT NOT NULL DEFAULT ''   -- 'wake', or 'wake 60': the Mac's screens come on then, at 60%
+    does   TEXT NOT NULL DEFAULT ''   -- JSON, such as {"bright": 60, "song": "", "loud": 45}: the Mac wakes up then (good_morning in app.py)
 )"""
 REPEATS = ("", "daily", "weekdays", "weekly")
 NUMBERS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,

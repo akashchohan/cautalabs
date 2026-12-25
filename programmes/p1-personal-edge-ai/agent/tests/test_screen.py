@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "mac"))
+import alarm  # noqa: E402
 import tabs  # noqa: E402
 from browser import NeedsYes  # noqa: E402
 from screen import Screen  # noqa: E402
@@ -19,6 +20,7 @@ DISPLAYS = [
 
 
 patch("screen.RING", Path("/nowhere")).start()  # no ring beside the cursor while testing
+alarm.SONGS = Path("/dev/null")  # the owner's own list of songs stays as it is
 
 
 class Pretend(Screen):

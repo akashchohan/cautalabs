@@ -1420,6 +1420,7 @@ function listenForNews() {
     if (news.choices) return follow(news.choices);
     if (news.chat) return catchUp();
     if (news.job) return showWork(news.job);
+    if (news.morning) return void (busy || playing || box.value || (listening && !waiting) || openChat());
     const card = make("div", "reminder"), words = make("span", "", text), svg = CHECK.cloneNode(true);
     words.append(make("small", "", `${missed ? "While you were away, " : ""}${new Date(due).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`));
     card.append(svg, words);
@@ -2180,11 +2181,14 @@ document.querySelectorAll(".copy button").forEach(button => button.addEventListe
 
 async function showGlance() {
   if (byId("welcome").hidden) return;
-  drawGlance(JSON.parse(localStorage.getItem("glance") ?? "{}")); // at once, as it was last time
+  const last = JSON.parse(localStorage.getItem("glance") ?? "{}"); // at once, as it was last time
+  drawGlance(last);
+  drawLeft(last.left);
   const [now, devices] = await Promise.all(["/glance", "/devices"].map(async path => (await ask(path)).json()));
   now.batteries = devices.filter(one => one.percent != null);
   localStorage.setItem("glance", JSON.stringify(now));
   drawGlance(now);
+  drawLeft(now.left);
 }
 // Your devices, with their batteries. The start page shows only what has a battery.
 function howIs(one) {
@@ -2207,6 +2211,19 @@ async function showDevices() {
   byId("devices-card").hidden = !list.length;
 }
 
+// Current work, the last steps of the project and yesterday's longest pages, so you can go on where you stopped
+function drawLeft({ now = "", steps = [], longest = [] } = {}) {
+  const place = byId("left"), [, words, lists] = place.children;
+  place.hidden = !(now || steps.length || longest.length);
+  words.textContent = now;
+  words.hidden = !now;
+  lists.replaceChildren(...[["Last steps in your project", steps], ["Longest on", longest]].filter(([, list]) => list.length).map(([name, list]) => {
+    const part = make("div"), rows = make("ul");
+    rows.append(...list.map(row => make("li", "", row)));
+    part.append(make("h3", "", name), rows);
+    return part;
+  }));
+}
 let glanced = "";
 function drawGlance({ learn, weather, lamp: light, reminder, diary, idea, batteries = [] }) {
   const looks = JSON.stringify([learn, weather, light, reminder, diary, idea, batteries]);

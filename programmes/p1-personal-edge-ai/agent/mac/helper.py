@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 
+import alarm
 import diary
 import displays
 import room
@@ -36,6 +37,7 @@ chrome = Browser()
 window = Browser(BRAVE, MUSIC) if os.path.exists(BRAVE) else chrome
 music = Music(window)
 screen = Screen(chrome, music)
+waker = alarm.Alarm(screen)
 
 
 def to_front(pid: int) -> None:
@@ -100,6 +102,7 @@ def in_players(level: int) -> str:
 
 def media(action: str, percent: float | None = None, words: str = "") -> str:
     global asked
+    waker.stop()  # a wake-up song does not go on rising once you have said something about the sound
     if action == "volume":
         asked = max(0, min(100, round(float(percent))))
         now = sound.volume(asked)
@@ -153,7 +156,7 @@ def status() -> str:
 
 def notify(text: str) -> str:
     """A notification from Cauta. The words are passed as data, never as part of the script."""
-    run("osascript", "-e", "on run words", "-e", 'display notification (item 1 of words) with title "Cauta" sound name "Glass"', "-e", "end run", text[:200])
+    run("osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Cauta" sound name "Glass"', "-e", "end run", text[:200])
     return "Shown."
 
 
@@ -174,9 +177,9 @@ def screens(job: dict) -> str:
     if job["way"] == "bright":
         return displays.brightness(None if percent is None else float(percent), by)
     said = displays.on(None if percent is None else float(percent))
+    run("open", "-a", "Cauta")  # its start page has the weather, the day and where you left off. Behind the lock it waits there
     if is_locked():
         return said + " The Mac is still locked, only the user can unlock it."
-    run("open", "-a", "Cauta")  # its start page has the weather, the next reminder and the light
     return said
 
 
@@ -193,6 +196,8 @@ ACTIONS = {
     "play": lambda job: screen.play(job["words"]),
     "status": lambda job: status(),
     "screens": screens,
+    "last_steps": lambda job: json.dumps(alarm.last_steps()),
+    "wake_song": lambda job: waker.ring(str(job.get("words") or ""), float(job.get("percent") or 45)),
     "shortcut": lambda job: shortcut(job["name"], job.get("input", "")),
     "applescript": lambda job: script(job["script"]) or "Done.",
     "notify": lambda job: notify(job["text"]),
@@ -247,7 +252,7 @@ def main() -> None:
                 answer = {"error": f"{str(error.cmd[0])[:40]} did not work on the Mac"}
             except (KeyError, TypeError, ValueError, OSError) as error:
                 answer = {"error": str(error) or "It did not work"}
-            if job.get("do") not in ("call", "now", "may", "wants", "diary", "to_drive", "talk", "room"):  # asked all the time
+            if job.get("do") not in ("call", "now", "may", "wants", "diary", "to_drive", "talk", "room", "last_steps"):  # asked all the time
                 logging.info("%s: %.0f ms", job.get("do"), (time.perf_counter() - start) * 1000)
             tell(job["id"], answer)
 

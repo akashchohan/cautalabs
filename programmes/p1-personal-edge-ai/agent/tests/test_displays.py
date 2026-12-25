@@ -1,18 +1,25 @@
 """Run with: uv run python -m unittest tests.test_displays"""
 
+import json
 import sqlite3
 import sys
+import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from core.app import good_morning, screens_job
+from core.app import MAC, REMINDERS, good_morning, screens_job
 from core.reminders import Reminders
+from core.link import LinkError
 from core.router import route
+from core.tools import Tools
 
 if sys.platform == "darwin":
     sys.path.insert(0, str(Path(__file__).parent.parent / "mac"))
+    import alarm
     import displays
 
 
@@ -52,12 +59,73 @@ class WakeTest(unittest.IsolatedAsyncioTestCase):
             return True
 
         reminders = Reminders(db, announce)
-        number = reminders.add("Your Mac's screens come on", datetime.now() - timedelta(seconds=1), "daily", "wake 60")
+        number = reminders.add("Your Mac's screens come on", datetime.now() - timedelta(seconds=1), "daily", '{"bright": 60}')
         await reminders._ring(reminders.coming()[0])
-        self.assertEqual(rang[0]["does"], "wake 60")
+        self.assertEqual(rang[0]["does"], '{"bright": 60}')
         again = next(one for one in reminders.coming() if one["id"] == number)
-        self.assertEqual((again["does"], again["due"] > datetime.now().isoformat()), ("wake 60", True))
+        self.assertEqual((again["does"], again["due"] > datetime.now().isoformat()), ('{"bright": 60}', True))
         self.assertEqual({one["text"]: one["does"] for one in reminders.coming()}["tea"], "")
+
+
+    async def test_an_alarm_wakes_the_mac_with_a_song(self):
+        jobs = []
+
+        async def ask(job, seconds=30):
+            jobs.append(job)
+            return {"text": "Done."}
+
+        reminders = Reminders(sqlite3.connect(":memory:"), None)
+        reminders.db.row_factory = sqlite3.Row
+        tools = Tools.__new__(Tools)
+        tools.reminders = reminders
+        said = await tools._mac_screens(percent=60, when="2099-01-01T08:00", repeat="daily", song="mine", loud=100)
+        self.assertIn("your own music rising to 60%", said)  # never at full strength
+        does = json.loads(reminders.coming()[0]["does"])
+        app = {MAC: SimpleNamespace(ask=ask), REMINDERS: reminders}
+        with mock.patch("core.app.facts_now", mock.AsyncMock(return_value={"weather": {"now": 7, "sky": "cloudy", "high": 9}})):
+            told = await good_morning(app, **does)
+        self.assertTrue(told.startswith("Good morning. 7°, cloudy, up to 9°."))
+        self.assertEqual(jobs, [{"do": "screens", "way": "on", "percent": 60}, {"do": "wake_song", "words": "", "percent": 60}])
+
+
+    async def test_an_alarm_tries_again(self):
+        ask = mock.AsyncMock(side_effect=[LinkError("gone"), {"text": "On."}, LinkError("gone"), {"text": "It plays."}])
+        app = {MAC: SimpleNamespace(ask=ask), REMINDERS: SimpleNamespace(coming=list)}
+        with mock.patch("core.app.facts_now", mock.AsyncMock(return_value={})), mock.patch("core.app.RETRY", 0), self.assertLogs(level="WARNING"):
+            self.assertTrue((await good_morning(app, song="")).endswith("On. It plays."))
+
+
+@unittest.skipUnless(sys.platform == "darwin", "the sound of a Mac")
+class AlarmTest(unittest.TestCase):
+    def test_it_rises_slowly_and_never_above_its_goal(self):
+        way = alarm.levels(45)
+        self.assertEqual((way[-1], max(way), way == sorted(way)), (45, 45, True))
+        self.assertLessEqual(max(b - a for a, b in zip([alarm.QUIET, *way], way)), 2)
+
+    def test_a_hand_on_the_knob_stops_it(self):
+        now, waker = [6], alarm.Alarm(None)
+
+        def volume(new=None):
+            now[0] = now[0] if new is None else new
+            return now[0]
+
+        with mock.patch.object(alarm.sound, "volume", volume), mock.patch.object(alarm, "STEP_SECONDS", 0):
+            with mock.patch.object(alarm, "levels", lambda goal: [7, 8, 9]):
+                waker._rise(9, threading.Event())
+                self.assertEqual(now[0], 9)
+                stopped = threading.Event()
+                stopped.set()  # "stop the music"
+                waker._rise(45, stopped)
+                self.assertEqual(now[0], 9)
+
+    def test_songs_are_remembered_once_each(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(alarm, "SONGS", Path(folder) / "songs.json"):
+            for address, title in (("https://y/1", "One"), ("https://y/2", "Two"), ("https://y/1&list=RDMM", "One")):
+                alarm.note(address, title)
+            self.assertEqual([one["title"] for one in alarm.songs()], ["Two", "One"])
+            waker = alarm.Alarm(None)
+            waker.latest = "https://y/1"
+            self.assertEqual(waker._choose("")[1], "Two")  # not the same as yesterday
 
 
 @unittest.skipUnless(sys.platform == "darwin", "the screens of a Mac")

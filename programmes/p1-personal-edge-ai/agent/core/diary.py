@@ -101,6 +101,15 @@ class Diary:
     def minutes(self, day: str) -> float:
         return sum(_minutes(row) for row in self._rows(day))
 
+    def longest(self, most: int = 3) -> list[str]:
+        """The pages and apps that took the most time on the last day at the Mac, without music and videos."""
+        last = self.db.execute("SELECT max(substr(start, 1, 10)) FROM seen WHERE start < ?", (f"{datetime.now():%Y-%m-%dT04}",)).fetchone()[0]
+        counts: Counter = Counter()
+        for row in self._rows(last) if last else []:
+            if row["title"] and not row["search"] and "youtube" not in row["site"]:
+                counts[f"{row['title'][:70]} ({row['site']})"] += _minutes(row)
+        return [f"{name}, {_length(time)}" for name, time in counts.most_common(most) if time >= 2]
+
     def write(self, day: str) -> str:
         """Count the day and write its page. What a model wrote about it (after the line) is kept."""
         file = self.folder / f"{day}.md"

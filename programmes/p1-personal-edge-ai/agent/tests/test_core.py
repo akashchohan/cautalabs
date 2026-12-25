@@ -830,8 +830,7 @@ class CoreTest(AioHTTPTestCase):
         app = self.client.app
         with patch("core.app.use_mac", AsyncMock(return_value="Done.")) as mac, patch("core.app.ask_model", AsyncMock(return_value=("claude", "I looked"))) as model:
             async def says(text):
-                store = app[STORE].add_command(text)
-                return await carry_out(app, store["id"], text, route(text), None, None)
+                return await carry_out(app, app[STORE].add_command(text), text, route(text), None, None)
             self.assertEqual(await says("Volume to thirty to forty percent, and next song."), ("mac", "Done. Done."))
             self.assertEqual([call.args[1] for call in mac.await_args_list], ["volume 35", "media next"])
             model.assert_not_awaited()
@@ -1118,6 +1117,7 @@ class CoreTest(AioHTTPTestCase):
         done = lambda job: [{"text": json.dumps(job)}]  # noqa: E731
         async with self.helper(MAC, done):
             self.assertIn('"target": "safari"', (await self.send("Open Safari"))["result"]["text"])
+            self.assertIn('"target": "google chrome"', (await self.send("Open Google Chrome"))["result"]["text"].lower())
         async with self.helper(MAC, lambda job: [{"error": "no such app"}]):
             self.assertEqual((await self.send("open my mind"))["result"]["node"], "claude")  # a model tries
 

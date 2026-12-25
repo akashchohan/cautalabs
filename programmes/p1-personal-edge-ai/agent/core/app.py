@@ -604,8 +604,12 @@ def screens_job(wish: str) -> dict:
     return {"do": "screens", "way": way if way in ("on", "off") else "bright", "by" if way == "by" else "percent": float(number) if number else None}
 
 
-async def good_morning(app: web.Application, wish: str = "on") -> str:
-    """The Mac's screens come on, and a note on them says what the day brings. The note is there on a locked Mac too."""
+RETRY = 10  # seconds
+
+
+async def good_morning(app: web.Application, bright: int | None = None, song: str | None = None, loud: int = 45) -> str:
+    """The Mac's screens come on, and a note on them says what the day brings. The note is there on a locked Mac too.
+    song: also play something, from very quiet up to loud. Empty: a song of their own."""
 
     async def day() -> str:
         now, today = await facts_now(app), datetime.now().date()
@@ -613,13 +617,30 @@ async def good_morning(app: web.Application, wish: str = "on") -> str:
         coming = [(datetime.fromisoformat(one["due"]), one["text"]) for one in app[REMINDERS].coming() if not one["does"]]
         return " ".join(said + [f"{due:%H:%M} {text.rstrip('.')}." for due, text in coming if due.date() == today][:3]) or "Nothing is planned for today."
 
-    screens, news = await asyncio.gather(app[MAC].ask(screens_job(wish), 40), day(), return_exceptions=True)
+    async def ask(job: dict, seconds: float) -> dict:
+        """An alarm must not fail because the line to the Mac was gone for a moment."""
+        for left in (3, 2, 1, 0) if song is not None else (0,):
+            try:
+                return await app[MAC].ask(job, seconds)
+            except LinkError as error:
+                logging.warning("The morning on the Mac, %s: %s", job["do"], error)
+                if not left:
+                    raise
+                await asyncio.sleep(RETRY)
+
+    screens, news = await asyncio.gather(ask({"do": "screens", "way": "on", "percent": bright}, 40), day(), return_exceptions=True)
     news = news if isinstance(news, str) else ""
     if isinstance(screens, LinkError):
         return f"Good morning. {news} I can't reach your Mac now, so its screens stay as they are."
     if isinstance(screens, BaseException):
         raise screens
-    return f"Good morning. {news} {screens['text']}"
+    said = f"Good morning. {news} {screens['text']}"
+    if song is None:
+        return said
+    try:
+        return f"{said} {(await ask({'do': 'wake_song', 'words': song, 'percent': loud}, 90))['text']}"
+    except LinkError as error:
+        return f"{said} {error}."
 
 
 async def use_mac(mac: Link, action: str) -> str:
@@ -627,6 +648,8 @@ async def use_mac(mac: Link, action: str) -> str:
     what, _, detail = action.partition(" ")
     if what == "play":
         return await play(mac, detail)
+    if what == "screens":
+        return (await mac.ask(screens_job(detail), 45))["text"]
     display, place, app = (detail.split("|") + ["", ""])[:3]
     job = {
         "window": {"do": "screen", "action": "window", "brief": True, "display": display, "place": place, "app": app},
@@ -634,7 +657,6 @@ async def use_mac(mac: Link, action: str) -> str:
         "scroll": {"do": "screen", "action": "scroll", "brief": True, "way": display, "times": place or 1},
         "tab": {"do": "screen", "action": "tab", "brief": True, "way": display, "words": place},
         "status": {"do": "status"},
-        "screens": screens_job(detail),
         "open": {"do": "open", "target": detail},
         "media": {"do": "media", "action": detail},
         "volume": {"do": "media", "action": "volume", "percent": detail},
@@ -700,7 +722,22 @@ async def light_lamps(request: web.Request) -> web.Response:
 
 
 async def glance(request: web.Request) -> web.Response:
-    return web.json_response(await facts_now(request.app))
+    facts, left = await asyncio.gather(facts_now(request.app), left_off(request.app))
+    return web.json_response(facts | ({"left": left} if left else {}))
+
+
+async def left_off(app: web.Application) -> dict:
+    """Where the owner stopped: what they work on, the last steps of their project, and what they looked at longest."""
+    if time.monotonic() - _steps.get("at", -600) >= 600 and app[MAC].connected:
+        _steps["at"] = time.monotonic()
+        with contextlib.suppress(LinkError, ValueError, KeyError):
+            _steps["list"] = json.loads((await app[MAC].ask({"do": "last_steps"}, 3))["text"])
+    diary = app[DIARY]
+    found = {"now": app[MEMORY].now().strip()[:400], "steps": _steps.get("list", []), "longest": diary.longest() if diary.choice != "off" else []}
+    return {name: value for name, value in found.items() if value}
+
+
+_steps: dict = {}  # the last steps, asked for at most every ten minutes
 
 
 async def facts_now(app: web.Application) -> dict:
@@ -1887,8 +1924,9 @@ async def own_file(request: web.Request) -> web.StreamResponse:
 
 
 async def announce(app: web.Application, reminder: dict) -> bool:
-    if (wish := reminder.get("does", "")).startswith("wake"):
-        reminder = {**reminder, "text": await good_morning(app, wish.replace("wake", "on"))}
+    if reminder.get("does"):
+        tell_pages(app, {"morning": True})
+        reminder = {**reminder, "text": await good_morning(app, **json.loads(reminder["does"]))}
     open_pages = [mine for mine, request in app[PAGES].items() if request.transport and not request.transport.is_closing()]
     for page in open_pages:
         page.put_nowait(reminder)
