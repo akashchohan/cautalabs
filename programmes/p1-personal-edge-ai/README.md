@@ -9,17 +9,15 @@ Room endpoint                               Wear endpoint (P1.3)
 Flex XVF3800 mic array ─USB─┐               silent-speech sensor + bone-conduction pad
 Edifier MR4 ◄─ USB DAC ─────┤               ESP32-S3 in a neckband ─ Wi-Fi/BLE ─┐
                             ▼                                                    │
-        Raspberry Pi 5 + Hailo-8  ◄──────────────────────────────────────────────┘
-        always on: wake word, audio I/O, camera, screens, scheduler, reminders, router
-                            │  gigabit LAN / Tailscale
-       ┌────────────────────┼──────────────────────────┐
-   jetson1               jetson2                    MacBook Pro M1 Max 64 GB
-   speech-to-text        small fast language model,  large language model, planning,
-                         memory, speech synthesis    computer use on the Mac
-   always on             always on                   when it is awake
+        Raspberry Pi 5  ◄────────────────────────────────────────────────────────┘
+        always on: core, memory, reminders, camera, router
+                            │  Tailscale
+                    MacBook Pro M1 Max 64 GB
+                    speech recognition, voice, actions on the Mac
+                    when it is awake
 ```
 
-Fast replies come from the always-on layer. Requests that need more thought go to the large model on the Mac; if the Mac is asleep or away, the assistant says so and falls back to the small model (decision D-009).
+The thinking is done by a cloud model that can be swapped.
 
 Both endpoints feed one pipeline (decision D-006).
 
@@ -27,7 +25,7 @@ Both endpoints feed one pipeline (decision D-006).
 
 | Code | Folder | Status |
 | --- | --- | --- |
-| P1.1 | [home](home/) | Waiting for the mic array and monitors |
+| P1.1 | [home](home/) | Voice working on the Raspberry Pi and the Mac |
 | P1.2 | [silent-speech](silent-speech/) | Starting, flagship |
 | P1.3 | [wear](wear/) | After the murmur gate |
 | P1.4 | [ring](ring/) | Later |

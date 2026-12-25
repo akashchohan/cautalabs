@@ -187,12 +187,12 @@ Format: **what** we decided, **why**, what else we considered, and **when to rev
 
 ### D-026 · 2026-12-25 · When a tool gets its own repository
 - **What:** a tool gets its own repository when strangers download and install it. Until then it lives in this one.
-- **So:** Twin has its own. Cauta, the wearables, the experiments and cautalabs.com stay here. The README here links to every tool.
+- **So:** Twin has its own. The experiments and cautalabs.com stay here. Cauta is the exception: it is private, see D-027.
 - **Why:** a release needs its own downloads, issues and version numbers. Research parts share code and decisions, and splitting them early only makes more work.
 - **Revisit:** when Cauta passes the release list in `VISION.md`.
 
 ### D-027 · 2026-12-25 · Cauta is private (replaces D-013 for now)
-- **What:** Cauta's code, the Cauta Ear and the pendant live in a private repository and are the intellectual property of CautaLabs. This repository keeps the research: programmes, decisions, benchmarks.
+- **What:** Cauta's code, the Cauta Ear and the pendant live in a private repository and are © Akash Chohan, under the name CautaLabs. (CautaLabs is not a company, so the rights are held by a person.) This repository keeps the research: programmes, decisions, benchmarks.
 - **Why:** Cauta is not being launched for others now, so a public repository has no use yet.
 - **Earlier versions:** what was published here under Apache-2.0 stays under that licence and in this history.
 - **Revisit:** when Cauta passes the release list in `VISION.md`.

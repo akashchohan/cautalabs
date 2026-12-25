@@ -18,9 +18,9 @@ The room endpoint and the backbone every other project plugs into.
 | --- | --- | --- |
 | Deciding the user has stopped talking (end-of-turn) | Pi | 200–400 |
 | Network hop | LAN | < 5 |
-| Final transcript from streaming speech-to-text | jetson1 | 150–300 |
-| Language model, time to first token | jetson2 | 150–400 |
-| Speech synthesis, first audio chunk | jetson2 | 100–250 |
+| Final transcript from streaming speech-to-text | Mac | 150–300 |
+| Language model, time to first token | Mac or cloud | 150–400 |
+| Speech synthesis, first audio chunk | Mac | 100–250 |
 | Output buffer | Pi | 20–50 |
 | **Total, end of speech → first sound** | | **≈ 0.6–1.4 s** |
 
@@ -43,7 +43,7 @@ The typical gap between turns in human conversation is about 200 ms (Stivers et 
 
 ## Measurements
 
-- Time every stage for every turn. Log on the Pi with one clock where possible; where a stage runs on a Jetson, sync clocks with chrony and record the offset.
+- Time every stage for every turn. Log on the Pi with one clock where possible; where a stage runs on another machine, sync clocks with chrony and record the offset.
 - Word error rate at 1, 3 and 5 m, normal and quiet voice, beamforming on and off.
 - Speaker check: false accepts and false rejects with a video playing at several volumes.
 - Echo: echo return loss enhancement (ERLE) for the array's AEC against AEC3 on the Pi.

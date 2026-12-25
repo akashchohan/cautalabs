@@ -75,7 +75,7 @@ Write the prediction in the last column **before** running each experiment.
 | RQ1 | Does a low-cost sensor capture murmur well enough for a person to understand it? | Listening test, signal-to-noise ratio | |
 | RQ2 | How badly does Whisper do zero-shot, and how fast does word error rate fall as personal training audio is added? | Word error rate against minutes of training audio | |
 | RQ3 | Which sensor design gives the lowest error per pound and per milliwatt? | Word error rate by sensor, same prompts | |
-| RQ4 | Does it run on the edge fast enough for conversation? | Real-time factor and latency on jetson1 | |
+| RQ4 | Does it run on the edge fast enough for conversation? | Real-time factor and latency on the Mac | |
 | RQ5 | How private is it really? | Sound level and a listener's transcription at 0.5 m and 1 m | |
 | RQ6 | Does it keep working in a loud room, and how does it compare with the room mic array? | Command accuracy with babble at 60, 70 and 80 dB SPL | |
 
@@ -126,9 +126,9 @@ These are starting thresholds; adjust them once after the first recordings and l
 
 1. **Baseline:** Whisper tiny, base and small, zero-shot, on held-out sessions. Report word and character error rate after text normalisation.
 2. **Fine-tune:** LoRA (and full fine-tuning for tiny and base) at 5, 15, 30, 60 and 120 min of training audio. Augment with recorded body and room noise and gain changes.
-3. **Deploy:** an INT8 build on jetson1. Report real-time factor and latency to the final word.
+3. **Deploy:** an INT8 build on the Mac. Report real-time factor and latency to the final word.
 
-Compute: tiny and base can train slowly on a Jetson or the Mac; small with LoRA wants a GPU with roughly 16–24 GB. Check current cloud GPU prices before budgeting.
+Compute: tiny and base can train slowly on the Mac; small with LoRA wants a GPU with roughly 16–24 GB. Check current cloud GPU prices before budgeting.
 
 ## Release
 

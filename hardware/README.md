@@ -10,7 +10,6 @@
 | HP 1080p (Mac) | Agent workspace: its browser, logs, approval prompts |
 | MSI 1080p (Pi) | Assistant's face: status, replies, graphs, reminders |
 | Raspberry Pi 5 8 GB + AI HAT+ (Hailo-8) | Coordinator: wake word, audio I/O, camera, screens |
-| 2 × Jetson Orin Nano Super 8 GB (JetPack 6.2, MAXN SUPER) | jetson1: speech-to-text. jetson2: language model, memory, speech synthesis |
 | reSpeaker Flex XVF3800, linear 4-mic | Room capture: beamforming, echo cancellation, direction of arrival |
 | UGREEN USB DAC + Edifier MR4 | Full-band speech output |
 | EMEET PIXY PTZ webcam | Vision, turns towards the speaker |

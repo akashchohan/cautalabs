@@ -30,7 +30,7 @@ Cauta's core runs on a Raspberry Pi 5. It listens and speaks, keeps its own memo
 
 **Where it is going:** sensors make far more data than a person can feel. Cauta is being built as the layer between the signal and the body: it decides what matters now, turns it into one simple feeling, sound or picture, and changes that as the person learns. This part does not exist yet.
 
-It is written with the help of AI coding tools. Its code is private and belongs to CautaLabs; it is not released.
+It is written with the help of AI coding tools. Its code is private and not released. © 2026 Akash Chohan, CautaLabs.
 
 ## Research programmes
 
@@ -79,5 +79,5 @@ cautalabs/
 ## Earlier work
 
 - [modular-odmr-silicon-carbide](https://github.com/akashchohan/modular-odmr-silicon-carbide): low-cost room-temperature ODMR on silicon carbide
-- [edge-ai-hardware-benchmark](https://github.com/akashchohan/edge-ai-hardware-benchmark): inference benchmarks on Jetson and Raspberry Pi
+- [edge-ai-hardware-benchmark](https://github.com/akashchohan/edge-ai-hardware-benchmark): a harness for timing AI models on small devices; first result on a Mac
 - [cautalabs-food-model](https://github.com/akashchohan/cautalabs-food-model): multimodal food quality sensing prototype
