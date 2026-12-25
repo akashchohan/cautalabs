@@ -64,3 +64,6 @@ programmes/p1-personal-edge-ai/agent/core/web/glasses/sdk.js
 Local.xcconfig
 xcuserdata/
 DerivedData/
+
+# Website sketches, only on this Mac
+/sketches/

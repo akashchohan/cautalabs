@@ -42,7 +42,7 @@ Cauta's mark is the main character. It is drawn as SVG and stays with the visito
 - First load under 300 KB without the photo. Smooth on a normal phone.
 
 ## Order of work
-1. Three sketches of screen 1 only, really different from each other, as separate files outside `site/`. The author chooses.
+1. Three sketches of screen 1 only, really different from each other, as separate files in `sketches/` (not in git). The author chooses.
 2. Screens 2 to 6. Look at them on a phone and on a large screen.
 3. The rest.
 4. Checks: phone, keyboard, reduced motion, JavaScript off, contrast, loading size, links.
