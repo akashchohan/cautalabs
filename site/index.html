@@ -2,95 +2,104 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CautaLabs · independent research by Akash Chohan</title>
-<meta name="description" content="Independent research on private, on-device AI that extends what a person can do. By Akash Chohan.">
-<meta property="og:title" content="CautaLabs">
-<meta property="og:description" content="Independent research on private, on-device AI. By Akash Chohan.">
-<meta name="theme-color" content="#f3f1ec">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23111'/%3E%3Cpath d='M5 16h4l2-6 3 12 3-9 2 5 2-2h7' fill='none' stroke='%23e8590c' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<style>
-  :root {
-    --bg: #f3f1ec; --ink: #141414; --body: #3a3a3a; --dim: #7a776f;
-    --line: #d9d5cc; --accent: #e8590c;
-    --sans: ui-sans-serif, -apple-system, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--body); font: 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
-  .wrap { max-width: 760px; margin: 0 auto; padding: 0 24px; }
-  header { padding: 40px 0 0; display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-  .mark { font-weight: 650; letter-spacing: -0.01em; color: var(--ink); font-size: 18px; }
-  .mark span { color: var(--accent); }
-  .byline { font-family: var(--mono); font-size: 12.5px; color: var(--dim); }
-  .hero { padding: 96px 0 56px; border-bottom: 1px solid var(--line); }
-  h1 { color: var(--ink); font-weight: 600; font-size: clamp(32px, 6vw, 52px); line-height: 1.08; letter-spacing: -0.025em; max-width: 17ch; }
-  .wave { display: block; width: 100%; height: 40px; margin-top: 40px; }
-  .wave path { fill: none; stroke: var(--accent); stroke-width: 1.5; }
-  section { padding: 48px 0; border-bottom: 1px solid var(--line); }
-  .label { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-bottom: 20px; }
-  h2 { color: var(--ink); font-size: 22px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; margin-bottom: 10px; }
-  p + p { margin-top: 12px; }
-  ul.projects { list-style: none; margin-top: 24px; }
-  ul.projects li { display: grid; grid-template-columns: 56px 1fr auto; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); align-items: baseline; }
-  .code { font-family: var(--mono); font-size: 13px; color: var(--dim); }
-  .name { color: var(--ink); font-weight: 550; }
-  .desc { display: block; font-size: 15px; color: var(--body); }
-  .status { font-family: var(--mono); font-size: 12px; color: var(--dim); white-space: nowrap; }
-  .status.live { color: var(--accent); }
-  .principles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
-  .principles h3 { color: var(--ink); font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-  .principles p { font-size: 15px; }
-  footer { padding: 40px 0 64px; font-family: var(--mono); font-size: 12.5px; color: var(--dim); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-  a { color: var(--ink); text-decoration-color: var(--accent); text-underline-offset: 3px; }
-  a:hover { color: var(--accent); }
-  @media (max-width: 640px) {
-    .hero { padding: 64px 0 40px; }
-    .principles { grid-template-columns: 1fr; }
-    ul.projects li { grid-template-columns: 44px 1fr; }
-    .status { grid-column: 2; }
-  }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CautaLabs · Evolution is slow. We’re not waiting.</title>
+<meta name="description" content="CautaLabs builds new human abilities, and tests whether people can really learn them. Independent research by Akash Chohan, not a company.">
+<meta property="og:title" content="Evolution is slow. We’re not waiting.">
+<meta property="og:description" content="CautaLabs builds new human abilities, and tests whether people can really learn them.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%230fc79a' stroke-width='6'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/Geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js', matchMedia('(prefers-reduced-motion: reduce)').matches ? 'still' : 'moving')</script>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="mark">Cauta<span>Labs</span></div>
-    <div class="byline">Independent research by Akash Chohan</div>
-  </header>
+<canvas id="air" aria-hidden="true"></canvas>
+<a class="name" href="#top">CautaLabs</a>
 
-  <div class="hero">
-    <h1>Private, on-device AI that extends what a person can do.</h1>
-    <svg class="wave" viewBox="0 0 760 40" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 20 H260 L270 14 L280 27 L290 6 L300 34 L310 11 L320 29 L330 16 L340 23 L350 19 L360 21 H760"/>
-    </svg>
-  </div>
+<main id="top">
+  <section class="line" data-scene="line"><div class="words">
+    <h1>Evolution is slow. We’re not waiting.</h1>
+    <div class="ends"><p class="note"><b>Independent research by Akash Chohan.</b><br>Not a company.</p><a class="down" href="#what">Scroll <span aria-hidden="true">↓</span></a><p class="note">You are the sound. Move.<br>A demonstration on a screen.</p></div>
+  </div></section>
 
-  <section>
-    <div class="label">Now · Programme 1 · Personal edge AI</div>
-    <h2>An assistant that runs only on hardware I own.</h2>
-    <p>It listens across the room, answers in a natural voice, remembers, sees, and acts on my screens. A behind-the-ear wearable takes it outside. Every stage is measured and the numbers are published with the code that produced them.</p>
-    <ul class="projects">
-      <li><span class="code">P1.2</span><span><span class="name">silent speech</span><span class="desc">Commands nobody nearby can hear, in a quiet room or a loud one. First a murmur picked up through the skin, later muscle signals alone.</span></span><span class="status live">starting</span></li>
-      <li><span class="code">P1.1</span><span><span class="name">home</span><span class="desc">A desk voice assistant on a Raspberry Pi and two Jetsons, timed stage by stage.</span></span><span class="status">hardware arriving</span></li>
-      <li><span class="code">P1.3</span><span><span class="name">wear</span><span class="desc">Hidden behind-the-ear audio, linked to the home system.</span></span><span class="status">next</span></li>
-      <li><span class="code">P1.4</span><span><span class="name">ring</span><span class="desc">Press to wake, hold to mute.</span></span><span class="status">later</span></li>
+  <section class="what" id="what" data-scene="what"><div class="words">
+    <h2>CautaLabs builds new human abilities, and tests whether people can really learn them<span class="stop">.</span></h2>
+  </div></section>
+
+  <section data-scene="sense"><div class="words">
+    <p class="note"><b>Sense</b> · Planned</p>
+    <h2>Feel what your body cannot.</h2>
+  </div></section>
+
+  <section data-scene="act"><div class="words">
+    <p class="note"><b>Act</b> · Planned. Move across to say it.</p>
+    <h2>Speak without a sound.</h2>
+  </div></section>
+
+  <section data-scene="remember"><div class="words">
+    <p class="note"><b>Remember</b> · Works today, in Cauta’s memory. Pull the thread.</p>
+    <h2>Keep more than one head can hold.</h2>
+  </div></section>
+
+  <section data-scene="cauta"><div class="words">
+    <div class="row"><button type="button" id="more">Add signals</button><p class="note"><b>Cauta</b> · Planned</p></div>
+    <h2>Cauta decides what matters.</h2>
+  </div></section>
+
+  <section class="ideas" data-scene="ideas"><div class="words">
+    <ul class="three">
+      <li><i class="slot"></i><p class="note"><b>Smell food going bad</b><br>Idea</p></li>
+      <li><i class="slot"></i><p class="note"><b>Feel magnetic fields</b><br>Idea</p></li>
+      <li><i class="slot"></i><p class="note"><b>Feel a friend’s heartbeat</b><br>Idea</p></li>
     </ul>
-  </section>
+    <h2>What could come.</h2>
+  </div></section>
 
-  <section>
-    <div class="label">How the work is done</div>
-    <div class="principles">
-      <div><h3>On my own hardware</h3><p>Nothing leaves the room unless I say yes.</p></div>
-      <div><h3>Numbers with sources</h3><p>Every result links to its script and raw log.</p></div>
-      <div><h3>Failures included</h3><p>Negative results go in the lab notebook too.</p></div>
+  <section class="shop" data-scene="shop"><div class="words">
+    <h2 class="note"><b>In the workshop</b></h2>
+    <ul>
+      <li><i class="slot"></i><h3>Cauta</h3><p class="note"><b>Works today</b><br>The lab’s own AI, private</p></li>
+      <li><i class="slot"></i><h3>Cauta Ear</h3><p class="note"><b>Works today</b><br>A small desk microphone</p></li>
+      <li><i class="slot"></i><h3>Pendant</h3><p class="note"><b>Planned</b><br>A round screen on a chain</p></li>
+      <li><i class="slot"></i><h3><a href="https://github.com/akashchohan/Twin">Twin</a></h3><p class="note"><b>Being tested</b><br>Two accounts, one Mac app</p></li>
+    </ul>
+  </div></section>
+
+  <section class="lab" data-scene="lab"><div class="words">
+    <div class="slot chart"><p>No results yet</p></div>
+    <p class="note"><b>Experiment 1</b> · Planned</p>
+    <h2>Feel where a sound is.</h2>
+    <ol>
+      <li><b>Does it work at all?</b> Two days</li>
+      <li><b>Does it become natural?</b> Two weeks</li>
+      <li><b>Does it teach faster when it adapts?</b> With volunteers</li>
+    </ol>
+  </div></section>
+
+  <section class="promises" data-scene="promises"><div class="words">
+    <h2 class="note"><b>Promises</b></h2>
+    <ul>
+      <li><h3>People first.</h3><p>Everybody who takes part knows what is tested, agrees to it, and can stop at any time. Nothing goes inside the body.</p></li>
+      <li><h3>For everyone.</h3><p>Start with abilities that help people who are missing something, and keep designs open and cheap to build.</p></li>
+      <li><h3>It can be taken off.</h3><p>No ability may leave a person worse without it. That is tested too.</p></li>
+      <li><h3>No claim without a test.</h3><p>A number, a method and a date, and the places where it fails.</p></li>
+      <li><h3>Say what is real.</h3><p>Working, early and planned are never mixed up.</p></li>
+      <li><h3>Your data is yours.</h3><p>Signals from a body stay on the person’s own devices unless they choose otherwise.</p></li>
+      <li><h3>No pretending.</h3><p>AI that speaks to people says that it is AI. Nobody’s voice, face or name is copied without clear permission.</p></li>
+      <li><h3>A person decides.</h3><p>Cauta never releases anything or changes a test on people by itself.</p></li>
+    </ul>
+  </div></section>
+
+  <section class="founder" data-scene="founder"><div class="words">
+    <img class="face" src="akash.webp" width="558" height="600" alt="Portrait of Akash Chohan">
+    <h2>Independent research.<br>Not a company.</h2>
+    <div class="ends">
+      <p class="note">A personal project by Akash Chohan.<br>Not a product, nothing for sale.</p>
+      <p class="links"><a href="https://github.com/akashchohan" rel="me noopener">GitHub</a> <a href="https://www.linkedin.com/in/akashchohan" rel="me noopener">LinkedIn</a> <a href="https://akashchohan.com" rel="me noopener">akashchohan.com</a></p>
     </div>
-  </section>
-
-  <footer>
-    <span>Lab notes from early 2027 · <a href="https://github.com/akashchohan/cautalabs">github.com/akashchohan/cautalabs</a></span>
-    <span>© 2026 Akash Chohan</span>
-  </footer>
-</div>
+  </div></section>
+</main>
+<script src="air.js"></script>
 </body>
 </html>

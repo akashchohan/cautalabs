@@ -1,0 +1,100 @@
+@font-face { font-family: Geist; src: url(fonts/Geist.woff2) format('woff2'); font-weight: 100 900; font-display: block; }
+:root { --ink: #071c14; --link: #0d3a2d; --gut: max(20px, 2.6vw); --big: clamp(46px, 6.6vw, 15vh); }
+* { box-sizing: border-box; margin: 0; }
+html { background: #fff; -webkit-text-size-adjust: 100%; }
+body { color: var(--ink); font: 500 clamp(15px, 1.15vw, 19px)/1.35 Geist, ui-rounded, system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow-x: clip; }
+a { color: var(--link); }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 4px; border-radius: 4px; }
+
+.moving .name { position: fixed; }
+.name { position: absolute; z-index: 3; top: max(20px, 2.2vw); left: var(--gut); color: var(--link); font-weight: 650; font-size: 1.25em; letter-spacing: -.02em; text-decoration: none; }
+
+/* One picture behind everything. The words are ordinary text on top. */
+#air { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+section { position: relative; }
+.words { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.1em; padding: 6em var(--gut) max(26px, 2.6vw); }
+h1, h2 { font-size: var(--big); font-weight: 650; line-height: .96; letter-spacing: -.05em; text-wrap: balance; }
+h3 { text-wrap: balance; }
+.note { color: var(--link); }
+.note b { font-weight: 650; }
+
+/* With movement: every scene holds still for a moment, then turns into the next one. */
+.moving section { height: 185vh; }
+.moving section:last-of-type { height: 150vh; }
+.moving .words { position: sticky; top: 0; height: 100vh; height: 100svh; }
+.moving, .moving body { touch-action: pan-y; }
+.moving body { user-select: none; -webkit-user-select: none; }
+
+/* Without movement: every scene has its own still picture. */
+.still #air { display: none; }
+.still section canvas { position: absolute; inset: 0; width: 100%; height: 100vh; z-index: -1; }
+
+.line h1 { font-size: 11vw; }
+.js .line h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); font-size: 20px; }
+.ends { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 1em 2em; }
+.line .ends { display: grid; grid-template-columns: 1fr auto 1fr; }
+.line .note:last-child { text-align: right; margin-left: auto; }
+.down { color: var(--ink); font-weight: 650; font-size: 1.6em; letter-spacing: -.02em; text-decoration: none; min-height: 48px; display: inline-flex; align-items: center; gap: .35em; }
+.down span { display: inline-block; }
+.moving { scroll-behavior: smooth; }
+.moving .down span { animation: fall 1.6s cubic-bezier(.5, 0, .3, 1) infinite; }
+@keyframes fall { 0% { transform: translateY(-.35em); opacity: 0; } 40%, 60% { transform: none; opacity: 1; } 100% { transform: translateY(.35em); opacity: 0; } }
+
+.face { width: min(60vw, 55vh); height: auto; align-self: flex-end; }
+.js .face { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.founder h2 { font-size: min(4.1vw, 10vh); }
+.links { display: flex; flex-wrap: wrap; gap: 0 1.3em; font-size: 1.5em; font-weight: 650; letter-spacing: -.02em; }
+.links a { display: inline-flex; align-items: center; min-height: 48px; color: var(--ink); text-decoration-color: #0fc79a; text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.links a:hover { text-decoration-thickness: 6px; }
+.what .words { justify-content: center; }
+.what h2 { max-width: 13.5em; line-height: 1; }
+.js .what .stop { color: transparent; }
+
+ul, ol { list-style: none; padding: 0; }
+.slot { display: block; }
+h2.note { font-size: inherit; line-height: inherit; letter-spacing: 0; }
+
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 var(--gut); }
+.three .slot { height: 50vh; height: 50svh; margin-bottom: 1em; }
+
+.shop .words { justify-content: center; }
+.shop h3 { font-size: min(8.6vw, 15.5vh); font-weight: 650; line-height: 1; letter-spacing: -.055em; white-space: nowrap; }
+.shop h3 a { color: inherit; text-decoration-color: #0fc79a; text-decoration-thickness: .05em; text-underline-offset: .12em; }
+.shop li { display: grid; grid-template-columns: min(13vw, 24vh) 1fr minmax(11em, auto); align-items: center; gap: var(--gut); padding: .55vh 0; }
+.shop .slot { height: min(8.6vw, 15.5vh); }
+
+.chart { flex: 1; min-height: 0; margin-top: -1em; text-align: center; }
+.chart p { font-size: 1.5em; font-weight: 650; letter-spacing: -.02em; }
+.lab ol { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: .4em 2em; color: var(--link); }
+.lab li b { display: block; font-weight: 650; color: var(--ink); font-size: 1.15em; }
+
+/* The promises are plain: a list, no movement, no air. */
+.moving .promises { height: auto; }
+.moving .promises .words { position: static; height: auto; }
+.promises .words { padding-top: 22vh; padding-bottom: 14vh; padding-right: calc(var(--gut) + 60px); user-select: text; -webkit-user-select: text; }
+.promises li { display: grid; grid-template-columns: 1.7fr 1fr; align-items: baseline; gap: .3em 2em; padding: .9vw 0; }
+.promises h3 { font-size: clamp(34px, 5.4vw, 110px); font-weight: 650; line-height: 1; letter-spacing: -.05em; }
+.promises li p { color: var(--link); max-width: 34em; }
+
+button { font: inherit; font-weight: 650; color: #fff; background: var(--ink); border: 0; border-radius: 99px; padding: .8em 1.5em; min-height: 48px; cursor: pointer; }
+html:not(.js) button { display: none; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: .8em 1.4em; }
+
+@media (max-aspect-ratio: 1/1) {
+  :root { --big: clamp(40px, 13vw, 92px); }
+  .three { grid-template-columns: 1fr; gap: 1vh; }
+  .three li { display: grid; grid-template-columns: 48% 1fr; align-items: center; gap: 1.2em; }
+  .three .slot { height: 19vh; height: 19svh; margin: 0; }
+  .shop li { grid-template-columns: 21vw 1fr; gap: 0 5vw; padding: 1.6vh 0; }
+  .shop .slot { grid-row: span 2; height: 11vh; }
+  .shop h3 { font-size: 14.5vw; }
+  .lab ol { grid-template-columns: 1fr; }
+  .lab li b { font-size: 1em; display: inline; }
+  .promises li { grid-template-columns: 1fr; padding: 2.2vh 0; }
+  .promises h3 { font-size: 10.4vw; }
+  .founder h2 { font-size: 11.4vw; }
+  .line .ends { grid-template-columns: 1fr; }
+  .down { order: -1; justify-self: center; }
+  .line h1 { font-size: 19vw; }
+  .what h2 { font-size: clamp(36px, 11.6vw, 84px); }
+}
